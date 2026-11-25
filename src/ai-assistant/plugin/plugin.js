@@ -1,0 +1,3073 @@
+/**
+ * AI 助手 · plugin.js
+ *
+ * 面板型联网插件（action=panel, ui=frame, net.enabled=true）。
+ * 三个功能：
+ *   ① 词典：读输入框全文（ctx.query），AI 给出解释
+ *   ② 回复：读最近 10 分钟内复制的**全部**文本（ctx.clipboard，按时间顺序、换行分隔），
+ *      AI 据此理解上下文并生成回复
+ *   ③ 润色：读输入框全文，AI 按所选风格润色（9 种风格 + 自定义）
+ *
+ * 【关键约定：跨轮状态】
+ *   net 多轮渲染时，宿主每轮用同一份 ctx 重新调用 renderPanel——
+ *   脚本内对 ctx.action 的修改**不会跨轮保留**。
+ *   因此状态机不依赖 action.stage，改为按 netResponses 里响应的 id 判断：
+ *   - 收到 id="search" 的响应 → 搜索已完成 → 发 AI 请求
+ *   - 收到 id="ai" 的响应 → AI 已完成 → 渲染结果
+ *   这样无论走「搜索→AI」两轮还是「直问 AI」一轮，逻辑都自洽。
+ *
+ * 协议（NetForwarder）：
+ *   请求 {id, method, url, headers, body}
+ *   响应 [{id, status, body} | {id, status:0, error}]
+ *   - status=0：网络层失败/被拒（开关/限额/超时），error 有原因
+ *   - 其他非 200：HTTP 错误（401 密钥无效/402 余额尽/429 限流等），body 有服务端信息
+ */
+
+var AI_PREFIX = "\uE002ACTION\uE002";
+// 宿主通用「面板写设置」通道前缀（必须与宿主 PluginPanelWindow.SETTINGS_PREFIX 逐字符一致）
+var SETTINGS_PREFIX = "\uE003SETTING\uE003";
+var REPLACE = "\uE000REPLACE\uE000";
+// 版本横幅：必须与 manifest.json 的 version 同步。
+// 排版进首屏底部，用户一眼能确认「设备上跑的到底是哪一版」——避免改了代码却
+// 因为包没装上而反复看到旧行为，把时间浪费在错误的方向上。
+var PLUGIN_VERSION = "1.6";
+
+// ===== 词典默认提示词 =====
+// 三条硬约束，都是实测踩出来的：
+//  ①「只输出释义本身」——不这么写，模型爱加「以下是释义：」开场和「希望有帮助」结尾；
+//  ②「不要解释你的思考过程」——推理型模型会把 Thinking Process 直接写进正文，
+//    而词典结果是**直接替换输入框**的，泄漏进去就是灾难；
+//  ③「不要用代码块包裹」——模型习惯给答案套 ```，上屏后用户看到的就是反引号。
+//
+// 【为什么不写"控制在 N 字内"】推理型模型会把「60 字」当成一个要逐字数一遍的任务：
+// 思维链里出现「让我数一下字数：1、2、3…」，白烧几百 token、拖慢十几秒，
+// 而且经常数错、还为了凑字数删掉关键信息。
+// 用语义化长度（「一句话」「尽量简短」）约束，模型理解意图即可，不必执行计数。
+var DEFAULT_DICT_PROMPT = "你是权威词典。对输入的词语或概念给出简洁、准确的解释：先用一句话给出核心定义，再用一句话补充必要说明。语言精炼，尽量简短，使用中文。只输出释义本身，不要加开场白或结束语，不要解释你的思考过程，不要用代码块包裹。";
+
+// 【不做历史默认值迁移】宿主 settingOf 的语义是「存过就用存的，没存就用 manifest 默认值」，
+// 所以改默认值本身就能覆盖绝大多数用户。只有真去设置页存过字符串的人才留有旧值，
+// 那属于他自己的设置，原样尊重。为这种边角情况写一大坨 LEGACY_* 匹配是纯浪费。
+function dictPromptOf(cfg) {
+  return (cfg.dictPrompt || "").trim() || DEFAULT_DICT_PROMPT;
+}
+
+// ===== 提供商的显示名（首屏「当前模型」行用）=====
+var PROVIDER_LABEL = {
+  "deepseek": "DeepSeek",
+  "zhipu": "智谱 GLM",
+  "doubao": "豆包",
+  "moonshot": "Kimi",
+  "ollama": "Ollama",
+  "custom": "自定义"
+};
+
+// ===== 搜索提供商的显示名（首屏「搜索」行用）=====
+var SEARCH_LABEL = {
+  "anysearch": "AnySearch",
+  "bocha": "博查",
+  "zhipu": "智谱搜索",
+  "metaso": "秘塔",
+  "deepseek": "DeepSeek 搜索",
+  "searxng": "SearXNG",
+  "none": "不联网"
+};
+
+// ===== 润色风格：风格名 → 风格提示（拼在润色提示词后） =====
+var POLISH_STYLES = {
+  "通用": "",
+  "正式": "风格要求：正式书面语。使用规范书面措辞，适合公文、报告、正式邮件；避免口语化表达、语气词与网络用语。",
+  "商务": "风格要求：商务专业。措辞精炼有力，适合提案、汇报、方案；多用结构化表述，突出重点与价值。",
+  "口语": "风格要求：口语自然。像日常说话一样轻松自然，可用语气词，句子短，适合聊天消息。",
+  "文雅": "风格要求：文雅书面。措辞考究、不卑不亢，书面雅致但不过分古奥，适合正式书信与文章。",
+  "文艺": "风格要求：文艺细腻。散文式表达，善用意象与通感，节奏舒缓，有画面感。",
+  "简洁": "风格要求：极简凝练。删除一切冗余字词，短句优先，一词能达意不用两句。",
+  "营销": "风格要求：营销文案。有卖点、有感染力，节奏明快，善用短句与设问，激发行动欲。",
+  "学术": "风格要求：学术规范。术语准确、表述严谨，逻辑连接词规范，适合论文与学术报告。"
+};
+
+// 与词典同理：润色结果也是**直接替换输入框**，思维链泄漏进来会毁掉用户原文。
+var POLISH_BASE_PROMPT = "你是文字润色专家。对输入的文本进行润色：保持原意不变，让表达更流畅、用词更精准。只输出润色后的文字，不要任何解释或前后缀，不要解释你的思考过程，不要用代码块包裹。";
+
+// ===== AI 提供商端点（chat/completions，OpenAI 兼容）=====
+/**
+ * 把用户填的地址规范化为完整的 chat/completions 端点。
+ *
+ * 用户习惯填「base_url」（如 https://chat.intern-ai.org.cn/api/v1），
+ * 而本插件要求完整端点；两者只差一段路径，自动补齐比让用户记格式更可靠。
+ *
+ * 判定顺序（先命中先返回）：
+ *   1. 已带 /chat/completions（可带尾斜杠/查询串）→ 去掉斜杠与查询串后原样返回
+ *   2. 以版本段结尾（/v1、/v2、/api/v1、/openai/v1 …）→ 追加 /chat/completions
+ *   3. 其余路径 → 原样返回（用户可能填了网关自定义路径，不再自作聪明改）
+ */
+function normalizeAiUrl(url) {
+  var u = (url || "").trim();
+  if (!u) return "";
+  // 去掉查询串/锚点：端点判定只看路径
+  u = u.replace(/[?#].*$/, "").replace(/\/+$/, "");
+  if (/\/chat\/completions$/i.test(u)) return u;
+  // base_url 形式：路径最后一段是版本号（v1 / v2 / v1beta …）
+  if (/\/v\d+[a-z]*$/i.test(u)) return u + "/chat/completions";
+  return u;
+}
+
+/** 端点来源：'custom-url' | 内置商名 | 'missing'（自定义但没填地址） */
+function aiEndpointSource(cfg) {
+  var raw = (cfg.aiUrl || "").trim();
+  if (raw) return "custom-url";
+  var prov = cfg.aiProvider || "deepseek";
+  if (prov === "custom") return "missing";
+  if (prov === "ollama") return "missing"; // Ollama 也必须填电脑地址，回环没用
+  return prov;
+}
+
+function aiEndpoint(cfg) {
+  var raw = (cfg.aiUrl || "").trim();
+  if (raw) return normalizeAiUrl(raw); // 用户填的地址优先（含 base_url 自动补齐）
+  switch (cfg.aiProvider) {
+    case "zhipu": return "https://open.bigmodel.cn/api/paas/v4/chat/completions";
+    case "doubao": return "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
+    case "moonshot": return "https://api.moonshot.cn/v1/chat/completions";
+    // Ollama 在手机上 localhost 指向手机自身；必须由用户填电脑局域网 IP（aiUrl）
+    case "ollama": return "";
+    // 自定义但没填地址：返回空串，由调用方报错。
+    // 绝不能落到 default 的 deepseek —— 那会把请求静默发到别家，只得到一个
+    // 莫名其妙的 401（密钥不匹配），用户根本看不出是地址没配。
+    case "custom": return "";
+    case "deepseek":
+    default: return "https://api.deepseek.com/v1/chat/completions";
+  }
+}
+
+// ===== 【新增】多提供商配置槽：一个插件存多套「商+地址+密钥+模型」=====
+/**
+ * 【为什么需要】单套配置的痛点很具体：
+ *   - 主力商余额用尽/限流时，只能进设置页手改密钥和地址，改完还得改回来；
+ *   - 不同任务适合不同模型（问答用小快模型、润色用强模型），来回切换极其麻烦。
+ *
+ * 【存储设计：为什么不新增一堆设置项】
+ * 宿主设置项是扁平的 key→string，动态数量的配置槽没法用固定 key 表达。
+ * 因此把所有槽序列化进**一个** JSON 字符串设置项 `aiProfiles`：
+ *   {"active":"0","items":[{"name":"主力","provider":"deepseek","url":"","key":"sk-..","model":".."},...]}
+ *
+ * 【用户看不到这个 JSON】宿主设置页对 type=profiles 的设置项会出原生列表界面
+ * （新建/编辑/设为主力/删除，逐字段弹窗填写），序列化和容错全在宿主侧做。
+ * 插件这边只负责读。
+ *
+ * 【两个键名都要认】宿主现在写 `items`；1.1.x 时期的包写的是 `slots`。
+ * 两个都读，才不会出现「用户明明配了，插件却说没有」。
+ *
+ * 【与旧配置的兼容：不迁移、不破坏】
+ * 槽的字段为空时**回落到**旧的扁平设置（aiProvider/aiUrl/aiKey/aiModel）。
+ * 这样：
+ *   - 老用户升级后什么都没变（旧配置继续生效）；
+ *   - 用户想用多槽，才在面板或设置页里「新建配置」把当前值固化成槽；
+ *   - 任何一步出错（JSON 坏了）也只是回到旧行为，不会让插件不可用。
+ */
+function parseProfiles(cfg) {
+  var raw = (cfg.aiProfiles || "").trim();
+  var out = { active: "0", slots: [] };
+  if (!raw) return out;
+  try {
+    var d = JSON.parse(raw);
+    // items 是宿主当前写法，slots 是 1.1.x 旧写法，两者都接受
+    var slots = (d && (d.items || d.slots)) || [];
+    if (!Array.isArray(slots)) return out;
+    var clean = [];
+    for (var i = 0; i < slots.length && i < 9; i++) { // 上限 9 槽：够用且防 JSON 膨胀
+      var s = slots[i] || {};
+      clean.push({
+        name: String(s.name || ("配置" + (i + 1))).substring(0, 20),
+        provider: String(s.provider || "").trim(),
+        url: String(s.url || "").trim(),
+        key: String(s.key || "").trim(),
+        model: String(s.model || "").trim()
+      });
+    }
+    out.slots = clean;
+    var a = parseInt(d.active, 10);
+    out.active = (isFinite(a) && a >= 0 && a < clean.length) ? String(a) : "0";
+    return out;
+  } catch (e) {
+    return out;
+  }
+}
+/** 把 cfg 覆盖上当前激活槽的值 → 返回一份「扁平视图」，后续所有请求构造逻辑零改动 */
+function withActiveProfile(cfg) {
+  var pf = parseProfiles(cfg);
+  if (!pf.slots.length) return cfg;              // 没有槽：原样返回旧配置
+  var s = pf.slots[parseInt(pf.active, 10) || 0];
+  if (!s) return cfg;
+  // 逐字段回落：槽里没填的项继续用旧扁平值，避免「只填了 key 没填 model」把旧 model 弄丢
+  var merged = {};
+  for (var k in cfg) merged[k] = cfg[k];
+  if (s.provider) merged.aiProvider = s.provider;
+  if (s.url) merged.aiUrl = s.url;
+  if (s.key) merged.aiKey = s.key;
+  if (s.model) merged.aiModel = s.model;
+  merged.__profileName = s.name;
+  merged.__profileIndex = pf.active;
+  return merged;
+}
+/** 写回槽数组（active 跟随）。键名统一用 items，与宿主设置页保持一致 */
+function profilesCommit(slots, active) {
+  var payload = { active: String(active || 0), items: slots || [] };
+  return setOneCommit("aiProfiles", JSON.stringify(payload));
+}
+/** 用当前扁平配置造一个新槽（「保存当前为配置」用） */
+function slotFromCurrent(cfg, name) {
+  return {
+    name: name || ("配置" + ((parseProfiles(cfg).slots.length) + 1)),
+    provider: cfg.aiProvider || "deepseek",
+    url: (cfg.aiUrl || "").trim(),
+    key: (cfg.aiKey || "").trim(),
+    model: (cfg.aiModel || "").trim()
+  };
+}
+
+// ===== 各提供商默认模型名（用户未填时的兜底；也是首屏不匹配检测的判据）=====
+var PROVIDER_DEFAULT_MODEL = {
+  "deepseek": "deepseek-flash",
+  "zhipu": "glm-4.7-flash",
+  "doubao": "",          // 必须填 ep-xxx（自定义接入点）或 doubao-*（预置接入点）
+  "moonshot": "kimi-k3", // moonshot-v1-* 与 kimi-k2.5 已于 2026-08-31 下线
+  "ollama": "qwen2.5:7b",
+  "custom": ""
+};
+
+// 各提供商模型名前缀（用于识别「换了提供商但没改模型名」）
+var PROVIDER_MODEL_PREFIX = {
+  "deepseek": /^deepseek/i,
+  "zhipu": /^glm/i,
+  "doubao": /^(doubao|ep-)/i,
+  "moonshot": /^(kimi|moonshot)/i,
+  "ollama": /./,
+  "custom": /./
+};
+
+function resolveModel(cfg) {
+  var m = (cfg.aiModel || "").trim();
+  if (m) return m;
+  var prov = cfg.aiProvider || "deepseek";
+  // 注意：不能让空串走 || 兜底，否则豆包（无默认模型）会被错填成 deepseek-flash
+  var d = PROVIDER_DEFAULT_MODEL[prov];
+  if (d !== undefined) return d;
+  return "deepseek-flash";
+}
+
+/** 模型名与所选提供商是否明显不匹配（如 provider=zhipu 但模型名为 deepseek-chat） */
+function modelMismatch(cfg) {
+  var m = (cfg.aiModel || "").trim();
+  var prov = cfg.aiProvider || "deepseek";
+  if (!m) return null;
+  var own = PROVIDER_MODEL_PREFIX[prov];
+  if (!own || own.test(m)) return null; // 匹配本家，或本家无规则（custom/ollama）
+  for (var k in PROVIDER_MODEL_PREFIX) {
+    if (k === prov) continue;
+    if (k === "ollama" || k === "custom") continue; // 这两家无模型名规则，不能拿来判断归属
+    if (PROVIDER_MODEL_PREFIX[k].test(m)) {
+      var suggest = PROVIDER_DEFAULT_MODEL[prov];
+      return "当前提供商是「" + prov + "」，但模型名「" + m + "」属于「" + k +
+        "」。" + (suggest ? "建议改成「" + suggest + "」。" : "请填该商自己的模型名。") +
+        "路径：插件列表 → AI 助手 → 插件设置";
+    }
+  }
+  return null;
+}
+
+/** 最大回复 token：用户可调，限制在合理区间，防超长响应被 1MB 截断。
+ *
+ *  【为什么下限不能低】实测推理型模型（intern-latest / intern-s2）：
+ *   - max_tokens=800：思维链约 500 token 就把配额吃光 → finish_reason=length，
+ *     content 里全是 "Thinking Process: 1. Analyze..."（思维链没进 reasoning_content），
+ *     真正的回答一个字都没有；耗时 17.4s，全部白花。
+ *   - max_tokens=2048：思维链 461 进 reasoning_content，content 是干净回答，
+ *     finish_reason=stop，耗时 15.9s —— 和 800 几乎一样快，但结果可用。
+ *  所以 800~1500 这个区间对推理模型是「花了钱又没有产出」的夹层，抬到 2000 起。
+ *  非推理模型不受影响（它们本来就用不到那么多）。
+ */
+function resolveMaxTokens(cfg) {
+  var n = parseInt(cfg.aiMaxTokens, 10);
+  if (!isFinite(n) || n <= 0) return 2048;
+  return Math.max(2000, Math.min(4000, n));
+}
+
+
+// ===== 润色系统提示词 = 基础 + 风格（或自定义） =====
+function polishPrompt(cfg) {
+  var style = cfg.polishStyle || "通用";
+  if (style === "custom") {
+    return (cfg.polishCustomPrompt || "").trim() || POLISH_BASE_PROMPT;
+  }
+  var extra = POLISH_STYLES[style] || "";
+  return extra ? POLISH_BASE_PROMPT + "\n" + extra : POLISH_BASE_PROMPT;
+}
+
+// ===== 搜索请求构造（各家请求体/认证不同，按 provider 分别处理）=====
+function buildSearchRequest(cfg, query) {
+  var p = cfg.searchProvider;
+  if (!query) return null;
+  if (p === "none") return null;
+  var key = (cfg.searchKey || "").trim();
+
+  if (p === "anysearch") {
+    // 免密钥可用（匿名共享额度）；注册用户可填 key 提升到每日 1000 次独立额度
+    return {
+      id: "search",
+      method: "POST",
+      url: cfg.searchUrl || "https://api.anysearch.com/v1/search",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: query, max_results: 5, format: "json" })
+    };
+  }
+  if (p === "bocha") {
+    return {
+      id: "search",
+      method: "POST",
+      url: "https://api.bochaai.com/v1/web-search",
+      headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: query, summary: true, count: 5 })
+    };
+  }
+  if (p === "zhipu") {
+    return {
+      id: "search",
+      method: "POST",
+      url: "https://open.bigmodel.cn/api/paas/v4/web_search",
+      headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ search_query: query, search_engine: "search_std", count: 5 })
+    };
+  }
+  if (p === "metaso") {
+    return {
+      id: "search",
+      method: "POST",
+      url: "https://metaso.cn/api/v1/search",
+      headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ q: query, scope: "webpage", size: 5, includeSummary: false })
+    };
+  }
+  if (p === "deepseek") {
+    return {
+      id: "search",
+      method: "POST",
+      url: "https://api.deepseek.com/v1/tools/search",
+      headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: query, count: 5, need_content: false })
+    };
+  }
+  if (p === "searxng") {
+    if (!cfg.searchUrl) return null; // SearXNG 必须填实例地址
+    var q = encodeURIComponent(query);
+    return {
+      id: "search",
+      method: "GET",
+      url: cfg.searchUrl.replace(/\/+$/, "") + "/search?q=" + q + "&format=json",
+      headers: {}
+    };
+  }
+  return null;
+}
+
+/**
+ * 搜索响应 → 纯文本上下文（各家结构不同）。
+ *
+ * 【返回结构为什么变了】原来只返回拼接好的字符串，JSON 解析失败就 return ""，
+ * 调用方无法区分三种完全不同的情况：
+ *   ① 对端确实一条都没搜到（该降级、少给参考）
+ *   ② 响应体被宿主截断（内容是残缺 JSON，解析必然失败）
+ *   ③ 解析逻辑出错（各家字段结构变了）
+ * 之前一律当成 ①，界面上显示「命中 0 条」，AI 也拿不到任何检索信息，
+ * 只能用自己的知识硬答——看起来像「搜索没搜到」，实际是内容在半路丢了。
+ * 现在返回 {text, count, reason}：调用方既能拿到可用文本，也能知道为什么是空的。
+ */
+function parseSearchResults(cfg, body) {
+  var empty = function (reason) { return { text: "", count: 0, reason: reason }; };
+  if (!body) return empty("empty-body");
+  var d;
+  try {
+    d = JSON.parse(body);
+  } catch (e) {
+    // 残缺 JSON：多半是被截断了（宿主会在响应里带 truncated 标记，但解析层
+    // 也可能直接面对半截文本）。给出可区分的 reason，不要伪装成「没搜到」。
+    return empty("bad-json");
+  }
+  try {
+    var p = cfg.searchProvider;
+    var items = [];
+    function push(title, snippet) {
+      if (title || snippet) items.push((title || "") + ": " + (snippet || ""));
+    }
+    if (p === "anysearch") {
+      var rs = (d.data && d.data.results) || d.results || [];
+      for (var i = 0; i < rs.length && i < 5; i++) {
+        push(rs[i].title, rs[i].snippet || rs[i].content || "");
+      }
+    } else if (p === "bocha") {
+      var vs = (d.data && d.data.webPages && d.data.webPages.value) || [];
+      for (var j = 0; j < vs.length && j < 5; j++) {
+        push(vs[j].name, vs[j].summary || vs[j].snippet || "");
+      }
+    } else if (p === "zhipu") {
+      var zs = d.search_result || [];
+      for (var k = 0; k < zs.length && k < 5; k++) {
+        push(zs[k].title, zs[k].content || zs[k].snippet || "");
+      }
+    } else if (p === "metaso") {
+      var ms = d.webpages || [];
+      for (var m = 0; m < ms.length && m < 5; m++) {
+        push(ms[m].name || ms[m].title, ms[m].snippet || "");
+      }
+    } else if (p === "deepseek") {
+      var ds = d.results || [];
+      for (var n = 0; n < ds.length && n < 5; n++) {
+        push(ds[n].name || ds[n].title, ds[n].summary || ds[n].snippet || "");
+      }
+    } else if (p === "searxng") {
+      var ss = d.results || [];
+      for (var s = 0; s < ss.length && s < 5; s++) {
+        push(ss[s].title, (ss[s].content || "").substring(0, 200));
+      }
+    }
+    // 服务端明确报错（有的搜索 API 用 200 + error 字段表示业务失败）
+    if (!items.length && d.error) {
+      var em = d.error.message || d.error.msg || (typeof d.error === "string" ? d.error : "");
+      return empty("api-error:" + String(em).substring(0, 80));
+    }
+    return { text: items.join("\n"), count: items.length, reason: items.length ? "" : "no-hits" };
+  } catch (e) {
+    return empty("parse-fail:" + (e && e.message ? e.message : "unknown"));
+  }
+}
+
+/** 把带截断标记的响应翻译成给用户看的一句话（没有截断则返回空串） */
+function truncationNote(resp) {
+  if (!resp || !resp.truncated) return "";
+  var n = resp.truncatedAt ? Math.round(resp.truncatedAt / 1024) + "KB" : "";
+  return "响应过大已被截断" + (n ? "（前 " + n + "）" : "") + "，内容不完整";
+}
+
+/** 鉴权头（buildAiRequest / buildRefineRequest 共用，避免两处写法分叉） */
+function buildAuthHeaders(cfg) {
+  var key = (cfg.aiKey || "").trim();
+  var headers = { "Content-Type": "application/json" };
+  // 用户可能把 "Bearer xxx" 整个粘进来，这里剥掉前缀避免出现 "Bearer Bearer xxx"
+  if (/^Bearer\s+/i.test(key)) key = key.replace(/^Bearer\s+/i, "");
+  if (key) headers["Authorization"] = "Bearer " + key; // Ollama 本地可免密钥
+  return headers;
+}
+
+// ===== AI chat 请求构造（OpenAI 兼容）=====
+function buildAiRequest(cfg, systemPrompt, userText, searchContext) {
+  var url = aiEndpoint(cfg);
+  if (!url) return null; // 地址缺失：由调用方给出可读错误，绝不静默换家
+  var content = userText;
+  if (searchContext) {
+    content = "以下是网络搜索到的参考信息：\n" + searchContext +
+      "\n\n请参考以上信息回答：\n" + userText;
+  }
+  return {
+    id: "ai",
+    method: "POST",
+    url: url,
+    headers: buildAuthHeaders(cfg),
+    body: JSON.stringify({
+      model: resolveModel(cfg),
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: content }
+      ],
+      stream: false,
+      temperature: 0.7,
+      max_tokens: resolveMaxTokens(cfg)
+    })
+  };
+}
+
+// ===== AI 优化搜索词（先让 AI 把口语问句改写成检索式）=====
+/**
+ * 用户输入是口语化的（「明天杭州限行吗」），直接丢给搜索 API 命中率低。
+ * 先让 AI 改写成检索关键词，再拿改写结果去搜，最后把搜索结果注入二次问答。
+ *
+ * 三轮链路（宿主 NET_ROUNDS_MAX=3，round 0..3 共 4 次渲染，够用）：
+ *   round 0  refine AI 改写查询  → 返回 {type:net, requests:[refine]}
+ *   round 1  拿改写结果去搜索     → 返回 {type:net, requests:[search]}
+ *   round 2  搜索结果注入二次问答 → 返回 {type:net, requests:[ai]}
+ *   round 3  渲染结果
+ *
+ * ⚠️ max_tokens 必须给推理型模型留足空间（实测 Intern-S2 思维链约 500 tokens）：
+ *   给太小（如 60）会把推理过程从 reasoning_content 挤进 content，
+ *   拿到 "Thinking Process: 1. Analyze the Request..." 当检索词，搜索直接跑偏。
+ *   给够之后 OpenAI 兼容协议会把思维链放 message.reasoning_content，
+ *   message.content 里只有干净的关键词——直接取 content 即可，无需任何后处理。
+ */
+// 【为什么不再写"控制在20字内"】改写是最容易被"数数字"毁掉的一步：
+// 推理模型会为了凑够字数反复删词、逐字计数，既慢又容易把地名/时间这类
+// 必须保留的限定信息删掉——而这正是改写唯一的价值。
+// 改成"只保留核心词"，让它按语义删减，不按字数删减。
+var REFINE_PROMPT = "你是搜索词优化器。把用户的口语提问改写成适合搜索引擎的检索关键词：只输出关键词本身，不要解释、引号或编号；保留地名、时间、专有名词等限定信息；去掉语气词和客套话，只留核心词；多个关键词用空格分隔。";
+
+function buildRefineRequest(cfg, text) {
+  var url = aiEndpoint(cfg);
+  if (!url) return null;
+  return {
+    id: "refine",
+    method: "POST",
+    url: url,
+    headers: buildAuthHeaders(cfg),
+    body: JSON.stringify({
+      model: resolveModel(cfg),
+      messages: [
+        { role: "system", content: REFINE_PROMPT },
+        { role: "user", content: text }
+      ],
+      stream: false,
+      temperature: 0,   // 改写要稳定可复现，不要创造性
+      max_tokens: 800   // 推理型模型思维链约 500 tokens，留足才能不污染 content
+    })
+  };
+}
+
+/**
+ * 从改写响应里取检索词。
+ * 正常情况：message.content 就是干净关键词（思维链在 reasoning_content，已被协议分离）。
+ * 防御：个别模型不分离思维链、或输出跑题时，回退原文——语义是「跳过优化」，
+ * 搜索照常进行，不会因改写失败而中断整条链路。
+ */
+function refinedQuery(cfg, refineResp, original) {
+  if (!refineResp || refineResp.status !== 200) return original;
+  var t = parseAiText(refineResp.body || "");
+  if (!t) return original;
+  // 只保留首行：部分模型会在关键词后追加说明，首行即答案
+  t = t.split("\n")[0].trim();
+  // 兜底清洗（模型偶尔仍会加引号/序号）
+  t = t.replace(/^[\s"'“”「」『』]+|[\s"'“”「」『』]+$/g, "")
+    .replace(/^\d+[.、)）]\s*/, "")
+    .replace(/^(关键词|检索词|搜索词)\s*[:：]\s*/i, "")
+    .trim();
+  // 未分离思维链的模型：首行是思维链特征 → 放弃改写
+  if (/^(thinking|thought|analyze|analysis|reasoning|思考|分析)/i.test(t)) return original;
+  if (!t || t.length > 60) return original;
+  return t;
+}
+
+/**
+ * 是否值得为这次输入付出一整轮 AI 改写。
+ *
+ * 背景：推理型模型（intern-latest / intern-s2）单次调用稳定 15~20 秒，
+ * 且不能用 reasoning_effort / thinking.budget 降低（实测 low 反而 27.9s、思维链 774）。
+ * AI 优化搜索词只是辅助步骤，多等 17 秒换 20 个字，对短问句不划算——
+ * 「杭州明天限行吗」本身已经是很好的检索式。
+ *
+ * 规则：
+ *  - 短问句 → 直接搜，跳过改写（省掉一整轮 AI 调用）；
+ *  - 长句/口语铺陈 → 改写；
+ *  - 网址 → 不改写（改写会毁掉它）。
+ * 这是链路优化，不改模型行为、不碰思维链。
+ */
+function shouldRefine(text) {
+  var t = String(text || '').trim();
+  if (!t) return false;
+  if (/^https?:\/\//i.test(t)) return false;
+  var cn = (t.match(/[\u4e00-\u9fff]/g) || []).length;
+  var total = t.replace(/\s+/g, '').length;
+  if (cn === 0 && total <= 24) return false;
+  if (total > 20) return true;
+  if (/(我想|我要|帮我|请问|能不能|怎么样|有没有|是不是|该不该|不知道)/.test(t) && total > 12) return true;
+  return false;
+}
+
+/**
+ * 从 chat/completions 响应里取出**可直接给用户看**的正文。
+ *
+ * 【为什么不能只看 message.content】实测推理型模型（intern-latest / intern-s2）
+ * 有三种会把「思考」泄漏到正文里的形态，而词典/润色模式是**直接替换输入框**，
+ * 泄漏出来的思维链会真的写进用户正在打的字里：
+ *   ① 思维链混进 content（reasoning_content 为空）：
+ *      content = "Thinking Process:\n1. Analyze the Request: ..."
+ *   ② content 为空、只有 reasoning_content —— 之前直接报「无法解析」
+ *   ③ finish_reason=length（max_tokens 不够）：content 是半截的思考过程
+ *
+ * 返回结构 {text, reasoning, truncated, finish} 让调用方自己决定怎么兜底：
+ * 词典要「宁可失败也别写进乱码」，对话要「尽力给出可用内容」。
+ */
+function parseAiReply(body) {
+  var empty = { text: "", reasoning: "", truncated: false, finish: "", error: null };
+  if (!body) return empty;
+  var d;
+  try {
+    d = JSON.parse(body);
+  } catch (e) {
+    return empty;
+  }
+  if (d.error) {
+    var em = d.error.message || d.error.msg || JSON.stringify(d.error);
+    var out = Object.assign({}, empty);
+    out.error = String(em || "unknown");
+    return out;
+  }
+  var ch = (d.choices && d.choices[0]) || {};
+  var m = ch.message || {};
+  return {
+    text: (m.content || "").trim(),
+    reasoning: (m.reasoning_content || m.reasoning || "").trim(),
+    truncated: ch.finish_reason === "length",
+    finish: ch.finish_reason || "",
+    error: null,
+  };
+}
+
+/** 兼容旧调用：只要正文（拿不到就返回 null） */
+function parseAiText(body) {
+  var r = parseAiReply(body);
+  if (r.error) return null;
+  return r.text || null;
+}
+
+/**
+ * 判断一段 content 是不是「思维链而非答案」。
+ *
+ * 思维链的特征很固定：以 Thinking/Thought/Analyze/推理/思考 开头，
+ * 或者含有 "1. Analyze the Request" 这类结构化分析步骤。
+ * 词典场景宁可判定为「不可用」并报错，也不能把英文思维链写进输入框——
+ * 用户查一个中文词，结果输入框里出现一段英文分析，比查不到更糟。
+ */
+function looksLikeThinking(text) {
+  var t = (text || "").trim();
+  if (!t) return false;
+  if (/^(thinking|thought|analyze|analysis|reasoning|思考|分析|推理)/i.test(t)) return true;
+  // 结构化思维链：包含编号步骤 + Analyze/Formulate/Output 等英文分析动词
+  if (/\b(analyze|formulate|determine|identify|output)\b/i.test(t) &&
+      /^\s*\d+[.、)）]/m.test(t)) return true;
+  return false;
+}
+
+/**
+ * 清掉模型爱加的包装：markdown 代码块、"以下是释义"之类的开场、结尾客套。
+ * 只做保守清理——不删正文内容，只剥壳。
+ */
+function stripWrap(text) {
+  var t = (text || "").trim();
+  // ① 整体被 ``` 包裹：允许围栏前后还有客套话（"```\n答案\n```\n以上…"），
+  //    所以不能只匹配「从头到尾都是围栏」，要提取中间那段
+  var fence = /```[a-zA-Z]*\s*\n([\s\S]*?)\n?```/.exec(t);
+  if (fence) t = fence[1].trim();
+  // ② 行内首尾的反引号
+  t = t.replace(/^`+|`+$/g, "").trim();
+  // ③ 残留的孤立围栏（内容里混进来的 ``` 行）
+  t = t.replace(/^```[a-zA-Z]*\s*$/gm, "").trim();
+  // ④ 开场白（"好的，以下是…：" / "下面是…"）
+  t = t.replace(/^(好的[，,。]?\s*)?(以下是|下面是|这就为你)[^\n]{0,20}[：:]\s*\n?/, "").trim();
+  // ⑤ 结尾客套：可能紧跟在上一个换行后，也可能和正文同一行，
+  //    所以用"句号/感叹号后跟客套句"来切，而不是要求位于行首
+  t = t.replace(/[。！!]?\s*(希望(对你|这|我的回答)?有(所)?帮助[！!。]?|以上[，,]?\s*希望[^\n]*|如需(更多|进一步)[^\n]{0,30})\s*$/,'').trim();
+  return t;
+}
+
+// ===== 【新增】回答增强：可控的三项输出加工 =====
+/**
+ * 三个开关都作用在「系统提示词」和「结果呈现」两端：
+ *
+ *  ① 纯文本模式（mdSyntax=false）
+ *     - 提示词追加「不要用 Markdown 语法」；
+ *     - 上屏前把 **粗体**、`代码`、# 标题、- 列表符号等剥掉。
+ *     为什么需要：输入法面板把结果「替换/插入到输入框」，而输入框是聊天框、
+ *     搜索框这类纯文本场景——粘一坨 **加粗** 和 ### 标题进去，用户还得手删。
+ *     模型天生爱输出 Markdown，只在提示词里说「别用」并不够（实测仍会冒出 **），
+ *     所以提示词 + 输出清洗双管。
+ *
+ *  ② 联网引用（withCitations）
+ *     - 提示词要求「有搜索结果时在句末标注来源编号」；
+ *     - 结果页附带「参考来源」清单（标题 + URL，可点开）。
+ *     为什么需要：联网答案最容易被质疑的就是「这说法哪来的」。给出 URL
+ *     让用户能自己核对，也避免模型拿旧知识冒充检索结果。
+ *
+ *  ③ token 计数（showTokens）
+ *     - 结果页「用量」页显示本次消耗与费用。
+ *     为什么需要：推理型模型思维链很贵，用户看不到消耗就无法判断
+ *     「这个功能值不值得开」——实测同一问题 reasoning 能占掉六成 token。
+ *
+ *     【两种口径必须分清，不能混成一个数字】
+ *     - **API 报的**：响应体 usage 字段，服务端账单口径，最可信。
+ *     - **本地估算**：按字符数折算。不是所有端点都回 usage（自建网关、
+ *       Ollama、部分代理会整个省掉），这时如果照旧显示一个数字，用户会
+ *       把它当真实账单；一条 2 万 token 的回答被少报成本地估算的 5000，
+ *       月底对账才发现对不上，而且无从查证。所以两种来源分开标，估算必须
+ *       带「约」和误差说明。
+ *     【费用只能我们自己算】任何 OpenAI 兼容端点都只回 token 数，**不回价格**
+ *     ——单价是账户侧的商务信息，不在 API 里。所以金额一律由本地单价 × token
+ *     算出，属于估算；单价留空则只显示 token，不编一个假价格。
+ */
+/** Markdown 是否保留（true=保留，默认；false=输出纯文本并剥掉标记） */
+function mdOn(settings) {
+  return settings.mdSyntax !== "false";
+}
+function citationsOn(settings) {
+  return settings.withCitations === "true";
+}
+function tokensOn(settings) {
+  return settings.showTokens === "true";
+}
+/** 用户自定义的「回答增强」提示词（注入 system，对所有功能生效；空=不注入） */
+function enhancePromptOf(settings) {
+  return ((settings && settings.enhancePrompt) || "").trim();
+}
+/** 按开关生成追加到 system 末尾的输出格式规则（空字符串=不加） */
+function formatRules(settings) {
+  var rules = [];
+  // 用户自定义增强提示词放最前：它定的是「回答长什么样」的基调，
+  // 格式规则只是对输出的具体约束，顺序反了会让基调被格式条款压住。
+  var ep = enhancePromptOf(settings);
+  if (ep) rules.push("【回答增强】" + ep);
+  if (!mdOn(settings)) {
+    // 纯文本场景：明确列出禁止项，否则模型会认为「加粗一下更清楚」是好意
+    rules.push("【输出格式】纯文本，不要使用任何 Markdown 语法：" +
+      "不要用 **加粗**、*斜体*、`反引号`、# 标题、- 或 * 列表符号、> 引用、表格。" +
+      "需要分点时用「1. 2. 3.」或自然分段。");
+  }
+  if (citationsOn(settings)) {
+    rules.push("【引用标注】若下方提供了网络搜索结果，请在用到某条信息的句子末尾" +
+      "用方括号数字标注来源（如 [1]）；只标注真正用到的条目，不要凭空编号。" +
+      "若没有搜索结果，则不要标注任何编号。");
+  }
+  return rules.join("\n");
+}
+/** 把格式规则拼到系统提示词末尾（避免各处重复写拼接逻辑） */
+function withFormat(systemPrompt, settings) {
+  var extra = formatRules(settings);
+  return extra ? (systemPrompt || "") + "\n" + extra : (systemPrompt || "");
+}
+/**
+ * 输出清洗：剥掉 Markdown 标记，得到可直接上屏的纯文本。
+ * 只在「纯文本模式」（mdSyntax=false）时调用。
+ * 保守处理：只剥语法符号，不删内容、不改写句子。
+ */
+function stripMarkdown(text) {
+  var t = (text || "");
+  if (!t) return t;
+  // 代码围栏：```lang\n内容\n``` → 内容（围栏本身对纯文本毫无意义）
+  t = t.replace(/```[a-zA-Z0-9_+-]*\s*\n?([\s\S]*?)```/g, function (m, body) {
+    return body.replace(/\n+$/, "");
+  });
+  // 行内代码 `x` → x
+  t = t.replace(/`([^`\n]+)`/g, "$1");
+  // 加粗/斜体：**x** __x__ *x* _x_ → x（要求成对，避免误伤乘号和下划线标识符）
+  t = t.replace(/\*\*([^*\n]+)\*\*/g, "$1");
+  t = t.replace(/__([^_\n]+)__/g, "$1");
+  t = t.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,，。！？]|$)/g, "$1$2");
+  // 标题：### x → x
+  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, "");
+  // 无序列表：- x / * x / + x → x（保留缩进层级用「· 」代替符号层级，避免丢结构）
+  t = t.replace(/^(\s*)[-*+]\s+/gm, "$1· ");
+  // 引用：> x → x
+  t = t.replace(/^\s{0,3}>\s?/gm, "");
+  // 水平分割线整行去掉
+  t = t.replace(/^\s{0,3}([-*_])\1{2,}\s*$/gm, "");
+  // 链接 [text](url) → text（url 对纯文本输入框是噪音；来源另有「参考来源」页）
+  t = t.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, "$1");
+  // 多余空行压缩（模型常在段落间塞两个空行）
+  t = t.replace(/\n{3,}/g, "\n\n");
+  return t.trim();
+}
+/** 从搜索响应解析「参考来源」清单（标题+URL），供结果页展示 */
+function parseCitations(cfg, body) {
+  if (!body) return [];
+  var d;
+  try {
+    d = JSON.parse(body);
+  } catch (e) {
+    return [];
+  }
+  var out = [];
+  var p = cfg.searchProvider;
+  function add(title, url) {
+    if (!url) return;
+    var u = String(url).trim();
+    if (!/^https?:\/\//i.test(u)) return;
+    out.push({ title: String(title || u).substring(0, 80), url: u.substring(0, 300) });
+  }
+  try {
+    if (p === "anysearch") {
+      var rs = (d.data && d.data.results) || d.results || [];
+      for (var i = 0; i < rs.length && i < 5; i++) add(rs[i].title, rs[i].url || rs[i].link);
+    } else if (p === "bocha") {
+      var vs = (d.data && d.data.webPages && d.data.webPages.value) || [];
+      for (var j = 0; j < vs.length && j < 5; j++) add(vs[j].name, vs[j].url);
+    } else if (p === "zhipu") {
+      var zs = d.search_result || [];
+      for (var k = 0; k < zs.length && k < 5; k++) add(zs[k].title, zs[k].link || zs[k].url);
+    } else if (p === "metaso") {
+      var ms = d.webpages || [];
+      for (var m = 0; m < ms.length && m < 5; m++) add(ms[m].name || ms[m].title, ms[m].link || ms[m].url);
+    } else if (p === "deepseek") {
+      var ds = d.results || [];
+      for (var n = 0; n < ds.length && n < 5; n++) add(ds[n].name || ds[n].title, ds[n].url || ds[n].link);
+    } else if (p === "searxng") {
+      var ss = d.results || [];
+      for (var s = 0; s < ss.length && s < 5; s++) add(ss[s].title, ss[s].url);
+    }
+  } catch (e) {
+    return out;
+  }
+  return out;
+}
+/** 给搜索结果文本加编号，让模型能按编号标注来源（与 parseCitations 的顺序一致） */
+function numberSearchContext(cfg, body) {
+  var info = parseSearchResults(cfg, body);
+  if (!info.count) return info;
+  var cites = parseCitations(cfg, body);
+  if (!cites.length) return info; // 没解析到 URL 就不编号，避免模型标注了却无从核对
+  var lines = info.text.split("\n");
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    out.push("[" + (i + 1) + "] " + lines[i]);
+  }
+  return { text: out.join("\n"), count: info.count, reason: info.reason };
+}
+/** usage 统计 → {source, prompt, completion, total, reasoning}。
+ *
+ *  source 三态，调用方**必须**据此区分呈现：
+ *    "api"  —— 响应体带 usage，服务端账单口径，可信；
+ *    "est"  —— 响应体没有 usage，按字符数折算，只能当量级参考；
+ *    ""     —— 既没 usage 也估不出来（响应体是错误页/空）。
+ *  绝不把 est 伪装成 api：用户拿它跟账单对不上时，得能看出哪个是估的。
+ */
+function tokenUsage(body, systemText, userText, replyText) {
+  var d = null;
+  try { d = JSON.parse(body || ""); } catch (e) { d = null; }
+  var u = d && d.usage;
+  if (u) {
+    var p = u.prompt_tokens || 0;
+    var c = u.completion_tokens || 0;
+    var t = u.total_tokens || (p + c);
+    // 有些端点会回 usage:{}（全零），等同于没给——不能当「本次免费」报给用户
+    if (p || c || t) {
+      return {
+        source: "api",
+        prompt: p,
+        completion: c,
+        total: t,
+        reasoning: (u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens) || 0
+      };
+    }
+  }
+  // ── 本地估算：没有 usage 时的兜底 ──
+  // 【为什么按字符而不是按词】中文一句话十来个字符就是十来个 token 量级，
+  // 按词切反而低估；混合文本用「字符数/1.6」再兜个下限更接近实测。
+  var inChars = (systemText || "").length + (userText || "").length;
+  var outChars = (replyText || "").length;
+  if (!inChars && !outChars) return { source: "", prompt: 0, completion: 0, total: 0, reasoning: 0 };
+  var est = function (n) { return n ? Math.max(1, Math.round(n / 1.6)) : 0; };
+  var ep = est(inChars), ec = est(outChars);
+  return { source: "est", prompt: ep, completion: ec, total: ep + ec, reasoning: 0 };
+}
+
+/** 单价（元 / 百万 token）：settings.aiPriceIn / aiPriceOut，留空则不报价 */
+function priceOf(settings, which) {
+  var raw = which === "out" ? (settings.aiPriceOut || "") : (settings.aiPriceIn || "");
+  var v = parseFloat(String(raw).trim());
+  if (!isFinite(v) || v < 0) return null;
+  return v;
+}
+
+/** 费用估算：单价 × token / 1e6。单价没填 → null（不编价格）。
+ *  【为什么标「估算」】API 从不返回价格，单价是用户自己填的商务数字，
+ *  与实际账单可能因阶梯价/缓存价/汇率而不同，所以只报量级不报精确值。 */
+function costOf(settings, usage) {
+  var pin = priceOf(settings, "in");
+  var pout = priceOf(settings, "out");
+  if (pin === null && pout === null) return null;
+  var cost = 0;
+  if (pin !== null) cost += usage.prompt * pin / 1e6;
+  if (pout !== null) cost += usage.completion * pout / 1e6;
+  return cost;
+}
+
+/** 金额格式化：小于 0.01 元用四位小数，否则两位；附「估算」字样 */
+function formatCost(cost) {
+  if (cost === null || cost === undefined) return "";
+  if (cost <= 0) return "≈ ¥0";
+  if (cost < 0.01) return "≈ ¥" + cost.toFixed(4);
+  if (cost < 1) return "≈ ¥" + cost.toFixed(3);
+  return "≈ ¥" + cost.toFixed(2);
+}
+
+/** 用量文本：区分「API 报的」与「本地估算」，并附费用（单价填了才报）
+ *  逐行给出，供结果页「用量」页直接展示——一行塞不下这么多口径信息。 */
+function tokenNoteLines(body, systemText, userText, replyText, settings) {
+  var u = tokenUsage(body, systemText, userText, replyText);
+  if (!u.source) return [];
+  var lines = [];
+  var money = formatCost(costOf(settings, u));
+  if (u.source === "api") {
+    lines.push("🪙 用量（接口返回，账单口径）");
+    lines.push("　输入 " + u.prompt + " · 输出 " + u.completion + " · 合计 " + u.total + " token");
+    if (u.reasoning) {
+      // 思维链单列：这部分钱花得最没感觉，用户看不到就无法判断值不值
+      lines.push("　其中思考 " + u.reasoning + " token（计入输出）");
+    }
+    if (money) lines.push("　" + money + "（按你填的单价估算，接口不返回价格）");
+    else lines.push("　费用未估算：插件设置里填「输入/输出单价」后可按 token 折算");
+  } else {
+    lines.push("🪙 用量（本地估算，接口未返回 usage）");
+    lines.push("　约 " + u.total + " token（输入约 " + u.prompt + " / 输出约 " + u.completion + "）");
+    lines.push("　按字符数折算，与真实计费可能差 20%~40%；该端点不返回 usage。");
+    if (money) lines.push("　" + money + "（估算的估算，仅供量级参考）");
+  }
+  return lines;
+}
+
+/** 本次调用是否「花在了没用的地方」——失败/截断时把结论说清楚。
+ *  用户看用量页最想知道的不是数字本身，而是「这笔钱买到了什么」。 */
+function usageVerdict(aiResp, replyTruncated, replyText) {
+  if (!aiResp) return "";
+  if (aiResp.status === 0) return "⚠ 本次请求网络层失败，若服务端已计费则这部分算空花";
+  if (aiResp.status !== 200) return "⚠ 本次请求返回 HTTP " + aiResp.status + "，通常不计费（以账单为准）";
+  if (replyTruncated) return "⚠ 回答被截断，超出 max_tokens 的部分没有生成，可调高上限避免重复付费";
+  if (!replyText) return "⚠ 没拿到正文，钱可能花在了思考过程上";
+  return "";
+}
+
+// ===== 对话模式：正常问答 + 时效性/帮助提示 =====
+// QuickJS 标准内置对象含 Date（JS_NewContext 只排除 libc），可直接读设备本地时间。
+// 时间信息作为 system 的第一行注入——即使「联网搜索」关着，AI 也知道今天几号，
+// 不会拿旧知识冒充时事；提示词仍可在插件设置自定义。
+function formatNow() {
+  var now = new Date();
+  var pad = function (n) { return n < 10 ? "0" + n : "" + n; };
+  var wd = ["日", "一", "二", "三", "四", "五", "六"][now.getDay()];
+  var t = now.getFullYear() + "年" + (now.getMonth() + 1) + "月" + now.getDate() +
+    "日 星期" + wd + " " + pad(now.getHours()) + ":" + pad(now.getMinutes());
+  var off = -now.getTimezoneOffset() / 60;
+  var tz = (off >= 0 ? "UTC+" : "UTC") + off;
+  return t + "（" + tz + "）";
+}
+
+// 【不写死字数】「控制在 150 字内」会让推理模型真的去数一遍，
+// 思维链里多出几百 token 的计数过程。改用语义化描述（「简短」「两三句」），
+// 模型理解意图即可——它本来就知道 150 字大概多长，不需要逐字核对。
+var DEFAULT_CHAT_RULES = "你是实用的中文 AI 助手，通过输入法面板为用户答疑。回答规则：①直接给结论，再按需要补充要点，不用客套开场白；②回答要简短，两三句话说明白即可，用户可以继续输入追问；③涉及时效性信息（新闻、价格、版本、赛事等）时，说明知识可能不是最新。";
+
+/** 联网状态对应的规则段。
+ *
+ *  【为什么必须按状态生成】提示词原来写死「④需要实时信息时提示用户开启联网搜索」。
+ *  一旦用户真的开了搜索，这条规则就变成了反向指令——模型看到搜索结果，
+ *  还被要求「提示用户去开启联网搜索」，于是回答里出现「建议你开启联网搜索」，
+ *  而搜索明明已经开了。这不是模型不听话，是提示词自相矛盾。
+ *  规则必须跟着实际状态走：开了就别提开启，关了才提示。 */
+function chatSearchRule(settings) {
+  var on = settings.useSearch === "true";
+  if (on) {
+    return "④实时信息已经为你检索好并附在问题里，直接据此回答；" +
+      "不要建议用户「开启联网搜索」——它已经开启了。";
+  }
+  return "④涉及时效性信息而你无法确认时，提示用户可以开启「联网搜索」；" +
+    "当前「未开启」。";
+}
+
+/** 对话系统提示词 = 当前时间 + 用户提示词 + 联网状态规则。
+ *  搜索规则由代码追加而非写死在默认值里，保证它永远反映真实的 useSearch。 */
+function chatSystem(cfg) {
+  // 同上：不迁移历史默认值。空值才回落默认规则，存过的值一律原样用。
+  var p = (cfg.chatPrompt || "").trim() || DEFAULT_CHAT_RULES;
+  // 回答增强的格式规则（纯文本/引用标注）拼在末尾，对所有功能一致生效
+  return "当前时间：" + formatNow() + "\n" + p + "\n" + chatSearchRule(cfg) +
+    "\n" + formatRules(cfg);
+}
+
+// ===== 回复：粘贴的可能是多段内容（10 分钟内复制过的全部文本，按时间顺序）=====
+// 只给基提示词时 AI 容易把多段内容当成一整段乱码去回复。
+// 明确告诉它：这是「按复制先后排列的若干段」，最后一段是当前要处理的对象，
+// 前面的段是上下文——这样「先复制资料、再复制要回的那句」的用法才成立。
+function replySystem(cfg) {
+  var base = (cfg.replyPrompt || "").trim();
+  var note = "【输入说明】下面是你复制过的文本，按复制时间从早到晚排列；" +
+    "若有多段则以空行分隔。最后一段才是当前要回复的对象，" +
+    "前面的段落是理解它所需的上下文。请勿把多段内容当成一段不通顺的文字。";
+  return base ? base + "\n" + note : note;
+}
+
+// ===== 功能定义：feature → {promptKey 或动态, 取文本, 标签} =====
+function featureDef(feature, cfg, query, clipboard) {
+  if (feature === "chat") {
+    return { system: chatSystem(cfg), text: query, tag: "对话" };
+  }
+  if (feature === "dict") {
+    return { system: withFormat(dictPromptOf(cfg), cfg), text: query, tag: "词典" };
+  }
+  if (feature === "reply") {
+    return { system: withFormat(replySystem(cfg), cfg), text: clipboard, tag: "回复" };
+  }
+  if (feature === "polish") {
+    return { system: withFormat(polishPrompt(cfg), cfg), text: query, tag: "润色" };
+  }
+  return null;
+}
+
+// ===== 【实验性】识图：剪贴板图片（ctx.clipboardImages，最多两张）→ vision 模型 =====
+/**
+ * 识图与文本功能不同链路：图片走 chat/completions 的 content 数组
+ * （text + image_url 两类 part），而不是纯 user 文本。
+ * 请求构造在 buildVisionRequest；这里只算「有没有图可识」。
+ *
+ * 【为什么要能限成 1 张】宿主固定注入最近 2 张（剪贴板里可能躺着无关的图），
+ * 两张一起发时：
+ *   - vision 模型按张计费，2 张就是双倍输入；
+ *   - 两张不同的图会让模型去「对比」，回答跑偏成「左图…右图…」。
+ * 所以给用户一个「只发最新 1 张」的开关，默认仍 2 张（对比/找不同是常见用法）。
+ */
+function visionMaxImages(settings) {
+  var n = parseInt((settings && settings.visionMaxImages), 10);
+  if (!isFinite(n) || n < 1) return 2;
+  return Math.max(1, Math.min(2, n));
+}
+
+function visionImages(ctx, settings) {
+  var imgs = ctx.clipboardImages || [];
+  if (!imgs.length && ctx.clipboardImage) imgs = [ctx.clipboardImage];
+  return imgs.slice(0, visionMaxImages(settings));
+}
+
+/** 识图请求：OpenAI vision 兼容格式（text part + image_url part） */
+function buildVisionRequest(cfg, ctx, userText) {
+  var url = aiEndpoint(cfg);
+  if (!url) return null;
+  var imgs = visionImages(ctx, cfg);
+  if (!imgs.length) return null;
+  var content = [{ type: "text", text: userText || "请描述这张图片的内容" }];
+  for (var i = 0; i < imgs.length; i++) {
+    content.push({ type: "image_url", image_url: { url: imgs[i] } });
+  }
+  // 识图提示词可自定义：默认只说明「你是识别助手」，用户想让它「按表格输出」
+  // 「只报品牌和型号」时改这里，不用另开一套功能。
+  var sys = (cfg.visionPrompt || "").trim() ||
+    "你是图片识别助手。看准图里的细节再回答，看不清就说看不清，不要编造。";
+  // 回答增强提示词对识图同样生效：用户写了「先给结论再解释」，看图答话也要遵守，
+  // 否则同一个助手在文本功能里一个口气、在识图里另一个口气。
+  var ep = enhancePromptOf(cfg);
+  if (ep) sys = sys + "\n【回答增强】" + ep;
+  return {
+    id: "ai",
+    method: "POST",
+    url: url,
+    headers: buildAuthHeaders(cfg),
+    body: JSON.stringify({
+      model: resolveModel(cfg),
+      messages: [
+        { role: "system", content: sys + "\n当前时间：" + formatNow() },
+        { role: "user", content: content }
+      ],
+      max_tokens: resolveMaxTokens(cfg)
+    })
+  };
+}
+
+// ===== 【实验性】生图：输入框文本 → 生图 API → 内联图片格子（宿主落盘直插）=====
+/**
+ * 生图走独立的 images/generations 端点（OpenAI 格式），与 chat 端点分开：
+ *   POST {base}/images/generations  body: {model, prompt, n, size}
+ *   响应: {data: [{b64_json | url}, ...]}
+ * 返回 b64_json → 直接喂 {imageData} 格子（宿主解码缩略图 + 点按落盘直插）；
+ * 返回 url → 告诉用户图片链接（生图端点回 url 时没有字节可直插）。
+ *
+ * 【为什么要独立的生图配置，而不是复用 aiModel】
+ * 对话模型和生图模型是**两个不同的模型名**，而且在多数商那里属于不同产品线：
+ *   - 豆包：对话用 doubao-*，生图必须用 doubao-seedream-* 或接入点 ep-xxx；
+ *   - 智谱：对话用 glm-*，生图必须用 cogview-*；
+ *   - 同一家不等于同一 key 能画图，也不等于同一路径。
+ * 初版只有「生图模型名」一个输入框、地址和密钥全复用 AI 的，结果是：
+ * 想用 A 家聊天 + B 家画图的人没法配；换生图商还得把整个对话配置改掉。
+ * 所以给生图单独一套 商/地址/密钥/模型，每项都留「空 = 复用 AI 配置」的回落，
+ * 老用户什么都不填，行为与初版完全一致。
+ */
+var IMG_PROVIDER = {
+  reuse: { label: "复用 AI 配置", url: "", model: "" },
+  zhipu: {
+    label: "智谱 CogView",
+    url: "https://open.bigmodel.cn/api/paas/v4/images/generations",
+    model: "cogview-3-flash"
+  },
+  doubao: {
+    label: "豆包 Seedream（方舟）",
+    url: "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+    model: "doubao-seedream-3-0-t2i-250415"
+  },
+  siliconflow: {
+    label: "硅基流动",
+    url: "https://api.siliconflow.cn/v1/images/generations",
+    model: "Kwai-Kolors/Kolors"
+  },
+  custom: { label: "自定义（OpenAI 兼容）", url: "", model: "" }
+};
+
+/**
+ * 各家常用的生图模型名清单（面板「生图模型」屏用）。
+ *
+ * 【为什么不用 /models 接口拉】OpenAI 兼容的 /models 只列**对话**模型，
+ * 生图模型几乎从不出现（智谱的 cogview、豆包的 seedream 都不在其中）。
+ * 拉一次返回一堆 glm/ doubao 对话模型，用户点了还是不能画图——比不提供更糟。
+ * 所以直接给各家的真实生图模型名，用户点即用；列表外的手填。
+ */
+var IMG_PRESET_MODELS = {
+  reuse: [],
+  zhipu: ["cogview-3-flash", "cogview-3-plus", "cogview-4", "cogview-4-250304"],
+  doubao: [
+    "doubao-seedream-3-0-t2i-250415",
+    "doubao-seedream-4-0-250828"
+  ],
+  siliconflow: [
+    "Kwai-Kolors/Kolors",
+    "Qwen/Qwen-Image",
+    "black-forest-labs/FLUX.1-schnell"
+  ],
+  custom: []
+};
+
+/** 生图提供商 key（未知值按 reuse 处理，老配置没有这个键） */
+function imgProviderKey(cfg) {
+  var p = (cfg.imageGenProvider || "reuse").trim();
+  return IMG_PROVIDER[p] ? p : "reuse";
+}
+
+/**
+ * 生图端点：
+ *   ① 用户填了「生图接口地址」→ 用它（只填到 /v1 会自动补 /images/generations）；
+ *   ② 选了具体商 → 用该商默认地址；
+ *   ③ 都没填（reuse）→ 拿 AI 地址把 /chat/completions 换成 /images/generations。
+ */
+function imageGenEndpoint(cfg) {
+  var raw = (cfg.imageGenUrl || "").trim();
+  if (raw) {
+    var u = raw.replace(/[?#].*$/, "").replace(/\/+$/, "");
+    if (/\/images\/generations$/i.test(u)) return u;
+    // base_url 形式（/v1、/api/v3）：补完整路径；其余路径原样用（网关可能自定义）
+    if (/\/v\d+[a-z]*$/i.test(u) || /\/api\/v\d+$/i.test(u)) return u + "/images/generations";
+    return u;
+  }
+  var def = IMG_PROVIDER[imgProviderKey(cfg)];
+  if (def && def.url) return def.url;
+  var ai = aiEndpoint(cfg);
+  if (!ai) return null;
+  return ai.replace(/\/chat\/completions$/i, "") + "/images/generations";
+}
+
+/** 生图用的鉴权头：生图密钥留空则复用 AI 密钥（同一家的 key 本来就是同一把） */
+function imageGenHeaders(cfg) {
+  var key = (cfg.imageGenKey || "").trim();
+  if (!key) return buildAuthHeaders(cfg);
+  var headers = { "Content-Type": "application/json" };
+  if (/^Bearer\s+/i.test(key)) key = key.replace(/^Bearer\s+/i, "");
+  headers["Authorization"] = "Bearer " + key;
+  return headers;
+}
+
+/** 生图模型名：用户填的 > 该商默认 > 回落 AI 模型名（reuse 时就是 AI 那个） */
+function resolveImageGenModel(cfg) {
+  var m = (cfg.imageGenModel || "").trim();
+  if (m) return m;
+  var def = IMG_PROVIDER[imgProviderKey(cfg)];
+  if (def && def.model) return def.model;
+  return resolveModel(cfg);
+}
+
+/** 生图尺寸：选「自定义」时读 imageGenSizeCustom；不同商格式不同（x 或 *） */
+function resolveImageGenSize(cfg) {
+  var s = (cfg.imageGenSize || "1024x1024").trim();
+  if (s === "custom") {
+    var c = (cfg.imageGenSizeCustom || "").trim();
+    return c || "1024x1024";
+  }
+  return s || "1024x1024";
+}
+
+/**
+ * 额外参数：一行 JSON，直接并进请求体。
+ * 生图接口各家的可选参数差别极大（seed / watermark / negative_prompt /
+ * guidance_scale / prompt_extend / style …），逐个做成设置项会变成几十项垃圾。
+ * 给一个 JSON 口袋，想调哪个填哪个，填错也不影响必需字段。
+ */
+function parseImageGenExtra(cfg) {
+  var raw = (cfg.imageGenExtra || "").trim();
+  if (!raw) return null;
+  try {
+    var d = JSON.parse(raw);
+    return (d && typeof d === "object" && !Array.isArray(d)) ? d : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function buildImageGenRequest(cfg, prompt) {
+  var url = imageGenEndpoint(cfg);
+  if (!url) return null;
+  var body = {
+    model: resolveImageGenModel(cfg),
+    prompt: prompt,
+    n: 1,
+    size: resolveImageGenSize(cfg),
+    response_format: "b64_json"
+  };
+  var extra = parseImageGenExtra(cfg);
+  if (extra) {
+    for (var k in extra) body[k] = extra[k];
+  }
+  return {
+    id: "imagegen",
+    method: "POST",
+    url: url,
+    headers: imageGenHeaders(cfg),
+    body: JSON.stringify(body)
+  };
+}
+
+/** 生图响应 → {b64, ext} 或 {url}（按返回形态）；失败返回 {error} */
+function parseImageGen(body) {
+  var d;
+  try { d = JSON.parse(body || ""); } catch (e) { return { error: "生图响应无法解析" }; }
+  if (d.error) {
+    return { error: (d.error.message || d.error.msg || "生图接口报错") + "" };
+  }
+  var item = d.data && d.data[0];
+  if (!item) return { error: "生图响应没有 data" };
+  if (item.b64_json) return { b64: item.b64_json, ext: "png" };
+  if (item.url) return { url: item.url };
+  return { error: "生图响应既没有 b64_json 也没有 url" };
+}
+
+/** 从 netResponses 里取最后一条 AI 响应（vision 复用 id="ai" 链路） */
+function aiRespOf(responses) {
+  var last = null;
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].id === "ai") last = responses[i];
+  }
+  return last;
+}
+
+/** 从 netResponses 里取 imagegen 响应 */
+function imageGenRespOf(responses) {
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].id === "imagegen") return responses[i];
+  }
+  return null;
+}
+
+/** 生图响应 → 面板（图片格子 / 链接 / 错误屏） */
+function imageGenResult(resp) {
+  if (resp.status === 0) {
+    return err("生图请求失败（网络层）：" + (resp.error || "未知") +
+      "\n生图端点 = AI 地址去掉 /chat/completions 后接 /images/generations。\n" +
+      "注意：不是所有提供商都有生图端点（如 DeepSeek 没有）。");
+  }
+  if (resp.status !== 200) {
+    var gem = "";
+    try {
+      var gd = JSON.parse(resp.body || "");
+      gem = (gd.error && (gd.error.message || gd.error.msg)) || gd.message || "";
+    } catch (e) { gem = (resp.body || "").substring(0, 120); }
+    return err("生图接口 HTTP " + resp.status +
+      (gem ? "\n服务端：" + gem : "") +
+      "\n常见：模型名不支持生图、余额不足、该提供商无生图端点。");
+  }
+  var gen = parseImageGen(resp.body || "");
+  if (gen.error) return err(gen.error);
+  if (gen.url) {
+    // 对端只回链接（response_format 不被支持）：给用户链接 + 说明
+    return {
+      type: "grid", cols: 1,
+      cells: [
+        { text: "🖼️ 生图完成，对端只返回了链接（未返回图片数据）：", commit: "" },
+        { text: gen.url, commit: gen.url },
+        { text: "想让图片直接插到输入框：换支持 b64_json 的生图端点。", commit: "" }
+      ]
+    };
+  }
+  // b64_json：内联图片格子——缩略图直接显示，点按由宿主落盘 → commitImage 直插/分享
+  return {
+    type: "grid", cols: 1,
+    cells: [
+      { text: "🖼️ 生图完成，点按图片 = 插入输入框", commit: "" },
+      { imageData: gen.b64, imageExt: gen.ext },
+      { text: "（目标 App 不支持直插时自动弹分享，可保存到相册）", commit: "" }
+    ]
+  };
+}
+
+// ===== 连通性测试请求构造 =====
+/**
+ * 最小化探测请求：用用户当前配置真实发一次 POST，检查「请求到底发去哪」。
+ * 与 buildAiRequest 共用 aiEndpoint / 头部构造逻辑，因此测试通过=正式请求必然通过
+ * （唯一差别是 messages 内容与 max_tokens=1，不会消耗多少额度）。
+ */
+function buildTestRequest(cfg) {
+  var url = aiEndpoint(cfg);
+  if (!url) return null;
+  var key = (cfg.aiKey || "").trim();
+  var headers = { "Content-Type": "application/json" };
+  if (/^Bearer\s+/i.test(key)) key = key.replace(/^Bearer\s+/i, "");
+  if (key) headers["Authorization"] = "Bearer " + key;
+  return {
+    id: "test-ai",
+    method: "POST",
+    url: url,
+    headers: headers,
+    body: JSON.stringify({
+      model: resolveModel(cfg),
+      messages: [{ role: "user", content: "ping" }],
+      stream: false,
+      max_tokens: 1
+    })
+  };
+}
+
+/** 搜索端点探测（未开联网搜索 / 未选提供商时不测，返回 null） */
+function buildTestSearchRequest(cfg) {
+  if (cfg.useSearch !== "true") return null;
+  var p = cfg.searchProvider;
+  if (!p || p === "none") return null;
+  var req = buildSearchRequest(cfg, "test");
+  if (!req) return null;
+  // 换 id，避免和正式流程的 "search" 响应混淆
+  req.id = "test-search";
+  return req;
+}
+
+/** 从 URL 里取出 host+path，用于在屏幕上显示「实际发往」 */
+function hostOf(url) {
+  var m = /^https?:\/\/([^/?#]+)([^?#]*)/i.exec(url || "");
+  if (!m) return url || "(空)";
+  return m[1] + m[2];
+}
+
+/** 连通性测试结果屏 */
+function testScreen(settings, aiResp, searchResp) {
+  var cells = [];
+  var url = aiEndpoint(settings);
+  var host = hostOf(url);
+  var st = aiResp.status;
+
+  if (st === 200) {
+    cells.push({ text: "✅ AI 接口连通：" + host, commit: "" });
+    var echo = "";
+    try { echo = parseAiText(aiResp.body || ""); } catch (e) { }
+    cells.push({ text: "   返回正常，模型 " + resolveModel(settings) + (echo ? "（回显：" + preview(echo, 20) + "）" : ""), commit: "" });
+  } else if (st === 0) {
+    cells.push({ text: "❌ 网络层失败：" + host, commit: "" });
+    cells.push({ text: "   原因：" + (aiResp.error || "未知") + "\n   常见：插件联网未开启、地址打错、不走 HTTPS、局域网 IP 不通", commit: "" });
+  } else {
+    var em = "";
+    try {
+      var d = JSON.parse(aiResp.body || "");
+      em = (d.error && (d.error.message || d.error.msg)) || d.message || "";
+    } catch (e) { em = (aiResp.body || "").substring(0, 120); }
+    cells.push({ text: "⚠️ AI 接口返回 HTTP " + st + "：" + host, commit: "" });
+    if (st === 401 || st === 403) {
+      cells.push({ text: "   认证失败。地址是通的，问题在密钥。\n   密钥是否填错/过期/不属于这一家？", commit: "" });
+    } else if (st === 404) {
+      cells.push({ text: "   路径不存在。地址对但路径错了，检查结尾是不是 /chat/completions。", commit: "" });
+    } else if (st === 402) {
+      cells.push({ text: "   余额不足。", commit: "" });
+    } else if (st === 429) {
+      cells.push({ text: "   请求过于频繁，稍后重试。", commit: "" });
+    }
+    if (em) cells.push({ text: "   服务端：" + preview(em, 100), commit: "" });
+  }
+
+  // 搜索通道单独一行（未开联网搜索则不显示）
+  if (searchResp) {
+    var sst = searchResp.status;
+    var sreq = buildTestSearchRequest(settings);
+    var show = sreq ? hostOf(sreq.url) : "搜索";
+    if (sst === 200) {
+      cells.push({ text: "✅ 搜索接口连通：" + show, commit: "" });
+    } else if (sst === 0) {
+      cells.push({ text: "❌ 搜索接口失败：" + show + "（" + (searchResp.error || "未知") + "）", commit: "" });
+    } else {
+      cells.push({ text: "⚠️ 搜索接口 HTTP " + sst + "：" + show, commit: "" });
+    }
+  } else if (settings.useSearch === "true") {
+    cells.push({ text: "· 搜索未测试（未选提供商或缺少实例地址）", commit: "" });
+  }
+
+  cells.push({ text: "🔗 实际请求地址：" + (url || "(空)"), commit: "" });
+  if (settings.aiUrl && settings.aiUrl.trim() !== url) {
+    cells.push({ text: "   （你在设置里填的是 " + settings.aiUrl.trim() + "，已自动补全）", commit: "" });
+  }
+  cells.push({ text: "v" + PLUGIN_VERSION + " · 重测请关闭面板重开", commit: "" });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+/**
+ * 连通性测试入口：由宿主设置页「连通性测试」菜单调用（manifest menus type=probe）。
+ *
+ * 两轮形态与 renderPanel 的 net 循环一致：
+ *   第 1 轮 → 返回 {type:"net",requests:[...]}（宿主转发并回喂 netResponses）
+ *   第 2 轮 → 返回可读文本报告
+ * 这样设置页能当场告诉你「请求实际发往哪个 host、对端回了什么」，
+ * 不用再靠 401 的响应体反推地址。
+ */
+function probe(text, ctx) {
+  // QjsEngine.call 约定是 function(text, ctx)，probe 不需要 text，取第二个参数 ctx。
+  ctx = ctx || {};
+  var settings = ctx.settings || {};
+  var responses = ctx.netResponses || [];
+  var aiResp = null, searchResp = null;
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].id === "test-ai") aiResp = responses[i];
+    if (responses[i].id === "test-search") searchResp = responses[i];
+  }
+  if (!aiResp) {
+    var req = buildTestRequest(settings);
+    if (!req) {
+      var tp = settings.aiProvider || "deepseek";
+      return (tp === "custom" || tp === "ollama")
+        ? "接口地址为空，无法测试。\n请先在上面「AI 接口地址」里填写地址。"
+        : "AI 接口地址解析为空，无法测试。请检查设置。";
+    }
+    var reqs = [req];
+    var sreq = buildTestSearchRequest(settings);
+    if (sreq) reqs.push(sreq);
+    // QjsEngine.call 只接受字符串：返回对象必须先序列化（renderPanel 有宿主包装器，
+    // probe 没有，必须在这里 JSON.stringify，否则引擎报 BAD_RESULT: result is not a string）。
+    return JSON.stringify({ type: "net", requests: reqs });
+  }
+  return JSON.stringify(testScreen(settings, aiResp, searchResp));
+}
+
+// ===== 主入口 =====
+function renderPanel(query, ctx) {
+  ctx = ctx || {};
+  query = (query || "").trim();
+  var settings = ctx.settings || {};
+  // ─── 多配置槽：把当前激活槽的值覆盖到扁平设置上 ───
+  // 这一步必须在所有后续逻辑之前：之后所有 aiEndpoint/aiKey/aiModel 读取
+  // 拿到的都是「激活槽」的值，请求构造代码一行都不用改。
+  settings = withActiveProfile(settings);
+  var action = ctx.action || null;
+  var clipboard = (ctx.clipboard || "").trim();
+  var responses = ctx.netResponses || [];
+
+  // ─── 首屏：无 action，渲染功能入口 ───
+  if (!action) {
+    return entryScreen(query, clipboard, settings, ctx);
+  }
+
+  // ─── 首屏动作（act）：设置类 / 选择类，与「功能」是两条独立分支 ───
+  // 必须放在 featureDef 之前，否则 act 会被当成未知 feature 报错。
+  if (action.act) {
+    var actView = actScreen(action, query, clipboard, settings, responses, ctx);
+    if (actView) return actView;
+  }
+
+  var feature = action.feature;
+
+  // ─── 【实验性】识图/生图：独立于 featureDef 的图片链路 ───
+  // 响应判定优先：net 多轮里「带着响应回来」是常态，发起分支只在没有对应响应时走。
+  if (feature === "vision") {
+    // 响应回来时 aiResp 已在下方处理（vision 用 id="ai" 的标准响应，走 resultScreen）
+    var imgs0 = visionImages(ctx, settings);
+    if (!imgs0.length) {
+      return err("剪贴板里没有 10 分钟内的图片。\n" +
+        "三条入口：\n① 复制图片（浏览器/图库可复制的都行）\n" +
+        "② 输入法面板「导入图片」→ 从相册/文件管理器选\n" +
+        "③ 在其它 App 里把图片「分享」给梦输入法");
+    }
+    if (aiRespOf(responses)) {
+      // AI 已答（vision 复用 id="ai" 链路）：结果页由下方 aiResp 分支渲染，
+      // 但 featureDef 不认识 "vision"——这里用识图专用 feat 兜住
+      var featV = { system: "你是图片识别助手。", text: query || "（识图）", tag: "识图" };
+      return resultScreen(featV, aiRespOf(responses), null, query, settings, null, -1, []);
+    }
+    var vreq = buildVisionRequest(settings, ctx, query || "请描述这张图片的内容");
+    if (!vreq) {
+      return err("AI 接口地址为空，无法识图。\n请到插件设置检查「AI 接口地址」。");
+    }
+    return { type: "net", requests: [vreq] };
+  }
+  if (feature === "imagegen") {
+    if (imageGenRespOf(responses)) return imageGenResult(imageGenRespOf(responses));
+    var prompt = (query || "").trim();
+    if (!prompt) {
+      return err("输入框为空。先输入要画的内容（如「一只戴帽子的橘猫」）再打开生图。");
+    }
+    var greq = buildImageGenRequest(settings, prompt);
+    if (!greq) {
+      return err("AI 接口地址为空，无法生图。\n生图端点 = AI 地址去掉 /chat/completions 后接 /images/generations。");
+    }
+    return { type: "net", requests: [greq] };
+  }
+
+  // ─── 普通功能（对话/词典/回复/润色）：featureDef 取提示词与文本 ───
+  var feat = featureDef(feature, settings, query, clipboard);
+  if (!feat) return err("未知功能：" + feature);
+
+  // 输入为空（词典/润色/对话没输入框内容，回复没剪贴板内容）
+  if (!feat.text) {
+    return err(feature === "reply"
+      ? "剪贴板没有 10 分钟内复制的文本。先复制一条消息再试。"
+      : "输入框为空。先输入内容再打开本功能。");
+  }
+
+  // ─── 按 netResponses 里的响应 id 判断当前阶段（跨轮状态见文件头注释）───
+  // AI 响应现在带槽号（id="ai@N"），因为托底重试会让同一轮链出现多个 AI 响应。
+  // 取**最后一条**：既有响应里最后回来的那条就是「最终采用」的答案。
+  var aiResp = null, aiRespIdx = -1, searchResp = null, refineResp = null;
+  var attempts = aiAttempts(responses);
+  if (attempts.length) {
+    var lastAttempt = attempts[attempts.length - 1];
+    aiResp = lastAttempt.resp;
+    aiRespIdx = lastAttempt.index;
+  }
+
+  for (var r = 0; r < responses.length; r++) {
+    if (responses[r].id === "search") searchResp = responses[r];
+    if (responses[r].id === "refine") refineResp = responses[r];
+  }
+
+  // 阶段 4：AI 响应已回喂 → 判断「要不要切托底」，否则渲染结果
+  if (aiResp) {
+    // 主配置失败 + 属于可换家的问题 + 用户指定了托底 → 切托底重试一次
+    var fb = fallbackProfile(settings);
+    var triedFallback = false;
+    for (var a = 0; a < attempts.length; a++) {
+      if (fb && attempts[a].index === fb.index) triedFallback = true;
+    }
+    if (fb && !triedFallback && shouldFailover(aiResp)) {
+      var fbReq = taggedAiRequest(fb.cfg, fb.index, feat.system, feat.text, searchContext);
+      if (fbReq) return { type: "net", requests: [fbReq] };
+    }
+    return resultScreen(feat, aiResp, searchResp, query, settings, refineResp,
+      aiRespIdx, attempts);
+  }
+
+  var useSearch = settings.useSearch === "true";
+  var useRefine = useSearch && settings.refineQuery === "true";
+
+  // 阶段 1：AI 改写搜索词（未做则先做）——把口语问句变成检索式
+  // 放在搜索之前，且必须有可用端点；构造失败则直接跳过，不阻塞搜索
+  //
+  // 【为什么短输入不改写】改写要多花一整个 AI 往返。实测推理型模型
+  // （intern-latest / intern-s2）单次调用稳定 15~20 秒，且无法用
+  // reasoning_effort / thinking.budget 降低（实测 low 反而 27.9s）。
+  // 用户输入已经是「杭州明天限行吗」这种短问句时，直接搜命中率并不差，
+  // 不值得为了改写多等 17 秒——短句跳过改写，省掉一整轮。
+  // 长句/口语叙述（「我明天想开车去杭州西湖那边玩，不知道限不限号」）才值得改写。
+  var needRefine = useRefine && !refineResp && shouldRefine(feat.text);
+  if (needRefine) {
+    var rr = buildRefineRequest(settings, feat.text);
+    if (rr) return { type: "net", requests: [rr] };
+    // 无端点（自定义/ollama 未填地址）→ 静默跳过改写，走原搜索流程
+  }
+
+  // 改写后的检索词（改写失败/未开启/被思维链污染则一律回退原文，
+// 见 refinedQuery 内部的首行特征判断——语义是「跳过优化」，链路照常走）
+  var searchTerm = useRefine ? refinedQuery(settings, refineResp, feat.text) : feat.text;
+
+  // 阶段 2：搜索未做（useSearch 开且 searchResp 尚无）→ 发搜索请求
+  if (useSearch && !searchResp) {
+    var sr = buildSearchRequest(settings, searchTerm);
+    if (sr) return { type: "net", requests: [sr] };
+    // 搜索构造失败（provider=none/SearXNG 未填地址）：静默降级为直问 AI
+  }
+
+  // 阶段 3：搜索响应已回喂（或无需搜索）→ 发 AI 请求
+  var searchContext = "";
+  var searchInfo = null;
+  if (searchResp && searchResp.status === 200) {
+    searchInfo = parseSearchResults(settings, searchResp.body || "");
+    searchContext = searchInfo.text;
+    // 开了引用开关：给每条结果加 [n] 编号，模型才能按编号标注来源。
+    // 编号顺序与结果页「来源」页的清单顺序一致（都来自同一份响应体）。
+    if (citationsOn(settings) && searchContext) {
+      var numbered = numberSearchContext(settings, searchResp.body || "");
+      if (numbered.count) searchContext = numbered.text;
+    }
+    // 搜索内容不可用时**必须告诉模型**，否则它会假装有参考信息在那编，
+    // 或者对「以下是网络搜索到的参考信息：（空）」感到困惑而瞎猜。
+    if (!searchContext) {
+      searchContext = "（没有取到可用的搜索结果，请基于你自己的知识回答，并说明这一点）";
+    }
+  } else if (searchResp) {
+    searchContext = "（搜索请求失败，请基于你自己的知识回答，并说明这一点）";
+  }
+
+  // 首次请求：发给「激活的那个配置槽」，id 带槽号，便于托底逻辑判断进度
+  var activeIdx = parseInt(parseProfiles(settings).active, 10);
+  if (!isFinite(activeIdx) || activeIdx < 0) activeIdx = 0;
+  var aiReq = taggedAiRequest(settings, activeIdx, feat.system, feat.text, searchContext);
+  if (!aiReq) {
+    var prov = settings.aiProvider || "deepseek";
+    if (prov === "custom") {
+      return err("选了「自定义」但没填接口地址。\n请在插件设置里填完整端点，例如：\nhttps://chat.intern-ai.org.cn/api/v1/chat/completions\n（只填到 /api/v1 也可以，会自动补上 /chat/completions）");
+    }
+    if (prov === "ollama") {
+      return err("选了 Ollama 但没填地址。\n请填电脑的局域网 IP，例如：\nhttp://192.168.1.10:11434/v1/chat/completions");
+    }
+    return err("AI 接口地址为空，无法发起请求。\n请到插件设置检查「AI 接口地址」。");
+  }
+  return { type: "net", requests: [aiReq] };
+}
+
+// ===== 【新增】托底模型：失败时切到用户**指定**的那一个配置 =====
+/**
+ * 【为什么不自动往后降】
+ * 「A 失败就用 B、B 失败就用 C」听着智能，其实是替用户花钱、替用户决定：
+ *   - 用户可能只想用 A，B 只是留给「某类任务」用的，被静默拿去答题就是意外计费；
+ *   - 多家轮询会让账单分散，用户事后根本算不清钱花在哪；
+ *   - 真正的故障（400 请求体错）换家也一样错，自动降级只会把问题藏起来。
+ * 所以改为：**由用户在设置里指定一个托底配置**（fallbackSlot），
+ * 只有主配置失败且确实属于「换家可能有用」的类型时，才切到那一个重试一次。
+ * 没指定（0）就完全不降级，失败如实报错。
+ *
+ * 【哪些状态值得切托底】
+ *   ✅ 0（网络层失败/超时）、401/403（密钥）、402（余额）、429（限流）、5xx（服务端）
+ *   ❌ 400（请求体/参数错——换谁也错，是插件的问题，不该掩盖）
+ *   ❌ 404（路径错——换家同样掩盖配置错误）
+ */
+function shouldFailover(resp) {
+  if (!resp) return false;
+  var st = resp.status;
+  if (st === 200) return false;
+  if (st === 0) return true;
+  if (st === 401 || st === 403) return true;
+  if (st === 402) return true;
+  if (st === 429) return true;
+  if (st >= 500) return true;
+  return false;
+}
+/**
+ * 托底配置（用户指定）。返回 {cfg, index} 或 null。
+ * fallbackSlot 是 1-based 的用户序号（1=第一个配置），0/空=不启用。
+ */
+function fallbackProfile(cfg) {
+  var want = parseInt(cfg.fallbackSlot, 10);
+  if (!isFinite(want) || want <= 0) return null;   // 未指定：不降级
+  var idx = want - 1;
+  var active = parseInt(parseProfiles(cfg).active, 10);
+  if (isFinite(active) && idx === active) return null;  // 托底不能是当前这家
+  var c = profileCfgAt(cfg, idx);
+  if (!c) return null;                            // 序号越界
+  if (!aiEndpoint(c)) return null;                // 没地址
+  var key = (c.aiKey || "").trim();
+  var prov = c.aiProvider || "deepseek";
+  if (!key && prov !== "ollama") return null;     // 没密钥：必然 401
+  return { cfg: c, index: idx };
+}
+/** 从已回填的 responses 里取出「本轮 AI 请求分别发给了哪几家、结果如何」 */
+function aiAttempts(responses) {
+  var list = [];
+  for (var i = 0; i < responses.length; i++) {
+    var r = responses[i];
+    var id = r.id || "";
+    var m = /^ai@(\d+)$/.exec(id);
+    if (m) {
+      list.push({ index: parseInt(m[1], 10), resp: r });
+    } else if (id === "ai") {
+      // 兼容旧版本插件包发出的请求（无槽号）
+      list.push({ index: -1, resp: r });
+    }
+  }
+  return list;
+}
+/** 取第 idx 个槽的扁平配置（含回落），越界返回 null */
+function profileCfgAt(cfg, idx) {
+  var pf = parseProfiles(cfg);
+  if (!pf.slots.length) {
+    // 没有配置槽：槽 0 = 旧扁平配置本身，槽 1+ 不存在
+    return idx === 0 ? cfg : null;
+  }
+  if (idx < 0 || idx >= pf.slots.length) return null;
+  var s = pf.slots[idx];
+  var merged = {};
+  for (var k in cfg) merged[k] = cfg[k];
+  if (s.provider) merged.aiProvider = s.provider;
+  if (s.url) merged.aiUrl = s.url;
+  if (s.key) merged.aiKey = s.key;
+  if (s.model) merged.aiModel = s.model;
+  merged.__profileName = s.name;
+  merged.__profileIndex = String(idx);
+  return merged;
+}
+/** 配置槽总数（无槽时视为 1：旧扁平配置就是唯一一家） */
+function profileCount(cfg) {
+  var n = parseProfiles(cfg).slots.length;
+  return n > 0 ? n : 1;
+}
+/** 把一次 AI 请求包成「带槽号 id」，便于从 responses 反推这次是哪家答的 */
+function taggedAiRequest(cfg, idx, systemPrompt, userText, searchContext) {
+  var req = buildAiRequest(cfg, systemPrompt, userText, searchContext);
+  if (!req) return null;
+  req.id = "ai@" + idx;
+  return req;
+}
+/** 槽的展示名（首屏/结果页用）：优先用户起的名字 */
+function profileLabel(cfg, idx) {
+  var pf = parseProfiles(cfg);
+  var s = pf.slots[idx];
+  if (s) return s.name;
+  return "默认配置";
+}
+
+// ===== 面板内写设置（首屏开关 / 换提供商 / 换模型）=====
+/**
+ * 宿主通用「面板写设置」通道：commit = SETTINGS_PREFIX + {"set":[{key,value},...]}。
+ *
+ * 宿主 PluginPanelWindow 收到该前缀后：
+ *   1. 校验 key 必须是本插件 manifest 声明过的设置项（防插件越权写别的键）；
+ *   2. 调 PluginHost.setSetting 落盘；
+ *   3. 以「无动作」重渲染首屏 —— 下一次 renderPanel 的 ctx.settings 已是新值。
+ * 因此面板里的切换是**真持久化**，不是会话内临时覆盖：关掉面板重开还是新值，
+ * 与「插件设置」页是同一份存储，两处互相同步。
+ */
+function setSettingCommit(pairs) {
+  return SETTINGS_PREFIX + JSON.stringify({ set: pairs });
+}
+
+/** 单项写设置的快捷包装 */
+function setOneCommit(key, value) {
+  return setSettingCommit([{ key: key, value: value }]);
+}
+
+// ===== 模型列表：GET /models（OpenAI 兼容）=====
+/**
+ * 多数 OpenAI 兼容服务提供 GET /models 列出可用模型。
+ * 把 chat/completions 端点换成 /models 即可——不用各商硬编码。
+ */
+function buildModelsRequest(cfg) {
+  var url = aiEndpoint(cfg);
+  if (!url) return null;
+  var base = url.replace(/\/chat\/completions$/i, "");
+  return {
+    id: "models",
+    method: "GET",
+    url: base + "/models",
+    headers: buildAuthHeaders(cfg)
+  };
+}
+
+/** 从 /models 响应里解析模型名列表（兼容 {data:[{id}]} / {models:[...]} / 裸数组） */
+function parseModelList(body) {
+  try {
+    var d = JSON.parse(body);
+    var arr = d.data || d.models || (Array.isArray(d) ? d : []);
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var it = arr[i];
+      var name = typeof it === "string" ? it : (it.id || it.name || it.model || "");
+      if (name && out.indexOf(name) < 0) out.push(name);
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+// ===== 首屏：三个功能入口（含润色风格提示）=====
+function entryScreen(query, clipboard, settings, ctx) {
+  // 首屏职责：**正在打字时要做的事**。可分两类，加起来不超过七八格：
+  //  A. 四个功能入口（正事）
+  //  B. 三个高频切换（边用边调的）：联网开关 / 换模型 / 润色文风
+  // 其余（token、改写开关、提示词、托底、密钥）属于改一次就不动的配置，
+  // 全部收在 App 的「插件列表 → AI 助手 → 插件设置」里。
+  //
+  // 【判断标准只有一条】这次打字过程中会不会再改一次？
+  //   会（联网/模型/文风）→ 必须留在首屏，进设置页就来不及了；
+  //   不会（密钥/提示词/token 上限）→ 设置页。
+  var hasAiKey = !!(settings.aiKey || "").trim() || settings.aiProvider === "ollama";
+  var style = settings.polishStyle || "通用";
+  var styleLabel = style === "custom" ? "自定义" : style;
+  var useSearch = settings.useSearch === "true";
+  var spKey = settings.searchProvider || "";
+  var model = resolveModel(settings);
+  var provKey = settings.aiProvider || "deepseek";
+  var provLabel = PROVIDER_LABEL[provKey] || provKey;
+  var cells = [];
+
+  // ── A. 功能入口 ──
+  cells.push({
+    text: query ? "💬 对话：问「" + preview(query, 14) + "」" : "💬 对话（输入框为空）",
+    commit: AI_PREFIX + JSON.stringify({ feature: "chat" })
+  });
+  cells.push({
+    text: query ? "📖 词典：查「" + preview(query, 14) + "」" : "📖 词典（输入框为空）",
+    commit: AI_PREFIX + JSON.stringify({ feature: "dict" })
+  });
+  cells.push({
+    text: clipboard ? "💬 回复：分析剪贴板「" + preview(clipboard, 14) + "」"
+                    : "💬 回复（剪贴板无 10 分钟内内容）",
+    commit: AI_PREFIX + JSON.stringify({ feature: "reply" })
+  });
+  cells.push({
+    text: query ? "✨ 润色【" + styleLabel + "】输入框全文"
+                : "✨ 润色【" + styleLabel + "】（输入框为空）",
+    commit: AI_PREFIX + JSON.stringify({ feature: "polish" })
+  });
+
+  // ── 实验性图片功能（识图读剪贴板图片，生图读输入框文本）──
+  var imgCount = 0;
+  try {
+    imgCount = (ctx && ctx.clipboardImages) ? ctx.clipboardImages.length : 0;
+  } catch (e) { imgCount = 0; }
+  // 实际会发出去的张数受「识图张数」设置限制：有 2 张但只许发 1 张时，
+  // 格子文案要如实写「将发 1 张」——否则用户会以为两张都发给了模型。
+  var imgSend = Math.min(imgCount, visionMaxImages(settings));
+  cells.push({
+    text: imgCount
+      ? "👁️ 识图：剪贴板有 " + imgCount + " 张图" +
+        (imgSend < imgCount ? "（将发最新 " + imgSend + " 张）" : "") + " → AI 描述"
+      : "👁️ 识图（剪贴板无图片，点此查看导入方法）",
+    commit: AI_PREFIX + JSON.stringify({ feature: "vision" })
+  });
+  cells.push({
+    text: query ? "🎨 生图：画「" + preview(query, 14) + "」"
+                : "🎨 生图（输入框为空，先输入要画的内容）",
+    commit: AI_PREFIX + JSON.stringify({ feature: "imagegen" })
+  });
+  // 图片导入入口：拉起系统选择器，选中的图进剪贴板库（三条入口之一）
+  cells.push({
+    text: "📥 导入图片：从相册 / 文件管理器选（存入剪贴板库）",
+    commit: "\uE007IMPORT\uE007"
+  });
+
+  // ── B. 高频切换（一行一项，点即生效）──
+  // 联网：问时事要开、查词语要关，是整个面板改得最勤的一项。
+  cells.push({
+    text: (useSearch ? "🌐 联网：开" : "🌐 联网：关") +
+      (spKey && spKey !== "none" ? "（" + (SEARCH_LABEL[spKey] || spKey) + "）" : "") +
+      "　点此" + (useSearch ? "关" : "开"),
+    commit: setOneCommit("useSearch", useSearch ? "false" : "true")
+  });
+  // 换模型：主力/备胎来回切（有配置槽走槽列表，没有就直接选提供商）
+  var pf = parseProfiles(settings);
+  var activeIdx = parseInt(pf.active, 10)
+  if (!isFinite(activeIdx)) activeIdx = 0
+  var slotName = (pf.slots.length && pf.slots[activeIdx]) ? pf.slots[activeIdx].name : "";
+  cells.push({
+    text: "🧠 " + (slotName ? slotName + " · " : "") + provLabel +
+      (model ? " · " + model : "（模型名未填）") + "　点此换",
+    commit: AI_PREFIX + JSON.stringify({ act: pf.slots.length ? "profiles" : "pickProvider" })
+  });
+  // 润色文风：同一句话发给领导还是发朋友，风格得当场改
+  cells.push({
+    text: "✏️ 润色风格：" + styleLabel + "　点此换",
+    commit: AI_PREFIX + JSON.stringify({ act: "pickStyle" })
+  });
+
+  // ── 只在会阻断使用时才提醒（一切正常时不多占一行）──
+  if (!hasAiKey) {
+    cells.push({ text: "⚠️ 未填 AI 密钥 → 插件设置里填「AI 密钥」", commit: "" });
+  }
+  var epSource = aiEndpointSource(settings);
+  if (epSource === "missing") {
+    cells.push({
+      text: settings.aiProvider === "ollama"
+        ? "⚠️ Ollama 未填地址 → 填电脑局域网 IP（如 192.168.1.10:11434）"
+        : "⚠️ 自定义提供商未填接口地址 → 插件设置里填完整端点",
+      commit: ""
+    });
+  }
+  var mismatch = modelMismatch(settings);
+  if (mismatch) cells.push({ text: "⚠️ " + mismatch, commit: "" });
+
+  // ── 历史记录入口（读 ctx.store，显示留存条数）──
+  var histN = 0;
+  try { histN = (ctx && ctx.store) ? ctx.store.length : 0; } catch (e) { histN = 0; }
+  cells.push({
+    text: "📚 历史记录" + (histN ? "（" + histN + " 条）" : "（空）") + "　点此查看",
+    commit: AI_PREFIX + JSON.stringify({ act: "history" })
+  });
+
+  // ── 低频配置的唯一入口 ──
+  cells.push({
+    text: "⚙ 全部设置（密钥 / token / 搜索 / 引用 / 提示词 / 托底）",
+    commit: AI_PREFIX + JSON.stringify({ act: "allSettings" })
+  });
+  cells.push({ text: "v" + PLUGIN_VERSION + " · 首屏只放常改项，其余在设置页", commit: "" });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+// ===== 【新增】历史记录页：列出留存的问题/回答 =====
+/**
+ * 历史记录来自宿主 STORE 通道落盘的 store.json（ctx.store 数组，旧→新）。
+ * 每条含 t（时间戳）/feature（功能）/model（模型）/q（问题）/a（回答）/usage（用量摘要）。
+ * 列表倒序（最新在前），点按一条展开详情；「清空」走 STORE 通道 op=clear。
+ */
+function historyScreen(settings, ctx) {
+  var hist = [];
+  try { hist = (ctx && ctx.store) ? ctx.store : []; } catch (e) { hist = []; }
+  var cells = [];
+  if (!hist.length) {
+    cells.push({ text: "📚 历史记录为空", commit: "" });
+    cells.push({
+      text: "每次拿到 AI 回答会自动存一条（问题/回答/模型/时间）。",
+      commit: ""
+    });
+    cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+    return { type: "grid", cols: 1, cells: cells };
+  }
+  cells.push({
+    text: "📚 共 " + hist.length + " 条（倒序，最新在前）　点条目看详情",
+    commit: ""
+  });
+  // 倒序：最新在前
+  for (var i = hist.length - 1; i >= 0; i--) {
+    var h = hist[i];
+    var ts = "";
+    try {
+      var d = new Date(h.t);
+      ts = (d.getMonth() + 1) + "-" + d.getDate() + " " +
+        ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    } catch (e) { }
+    var q = String(h.q || "").substring(0, 24);
+    var a = String(h.a || "").substring(0, 40);
+    cells.push({
+      text: "▸ " + ts + " " + (h.feature || "") + (h.model ? " · " + h.model : "") +
+        "\n　问：" + q + (String(h.q || "").length > 24 ? "…" : "") +
+        "\n　答：" + a + (String(h.a || "").length > 40 ? "…" : ""),
+      commit: AI_PREFIX + JSON.stringify({ act: "histDetail", idx: i })
+    });
+  }
+  cells.push({
+    text: "🗑 清空历史记录",
+    commit: "\uE008STORE\uE008" + JSON.stringify({ op: "clear" })
+  });
+  cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+/** 历史详情：展开单条的问题/回答全文 */
+function histDetailScreen(settings, ctx, idx) {
+  var hist = [];
+  try { hist = (ctx && ctx.store) ? ctx.store : []; } catch (e) { hist = []; }
+  var h = hist[idx];
+  if (!h) {
+    return historyScreen(settings, ctx);
+  }
+  var ts = "";
+  try {
+    var d = new Date(h.t);
+    ts = d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate() + " " +
+      ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  } catch (e) { }
+  var cells = [];
+  cells.push({ text: "📚 " + ts + " · " + (h.feature || "") + " · " + (h.model || ""), commit: "" });
+  cells.push({ text: "【问题】" + String(h.q || ""), commit: "" });
+  cells.push({ text: "【回答】" + String(h.a || ""), commit: "" });
+  if (h.usage) cells.push({ text: "【用量】" + String(h.usage), commit: "" });
+  cells.push({ text: "← 返回历史", commit: AI_PREFIX + JSON.stringify({ act: "history" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+// ===== 【新增】全部设置一览：把散落的开关集中到一屏，可点按直接改 =====
+/**
+ * 【为什么需要这一屏】面板里原本只有「模型配置」「托底」「回答增强」三处入口，
+ * 而真正决定行为的十来个开关（最大 token、改写开关、提示词、自定义润色…）只能在
+ * 「插件列表 → AI 助手 → 插件设置」那个系统设置页里翻。用户想看「现在到底怎么配的」
+ * 得来回跳两个地方，还容易漏。
+ *
+ * 这一屏按「模型 / 搜索 / 回答 / 提示词」四组列出当前值和可点操作，
+ * 每项点按即切换（布尔）或进入子屏（枚举/文本），全部走 SETTINGS 通道真落盘。
+ * 文本类项做不了面板输入（宿主面板只有「点一下提交」，没有输入框），
+ * 所以只显示当前值 + 指路到设置页，不伪造一个改不了的编辑流程。
+ */
+function allSettingsScreen(settings, query, clipboard) {
+  // 这一屏要**对齐 manifest 的 settings 声明**：manifest 里声明的每一项在这里都能看到、
+  // 能在面板里改的就在面板里改，改不了的明确写出「去哪改」。
+  // 与首屏的分工：首屏只放这次打字会再动的三项（联网/模型/文风），
+  // 其余配置全部在这里，顺序与 manifest 的 group 一一对应。
+  var cells = [];
+  var prov = settings.aiProvider || "deepseek";
+  var spKey = settings.searchProvider || "";
+  var useSearch = settings.useSearch === "true";
+  var refineOn = settings.refineQuery === "true";
+  var mdKeep = mdOn(settings);
+  var citeOn = citationsOn(settings);
+  var tokOn = tokensOn(settings);
+  var mt = resolveMaxTokens(settings);
+  var style = settings.polishStyle || "通用";
+  var pf = parseProfiles(settings);
+  var activeIdx = parseInt(pf.active, 10);
+  if (!isFinite(activeIdx)) activeIdx = 0;
+  var fbWant = parseInt(settings.fallbackSlot, 10);
+  if (!isFinite(fbWant)) fbWant = 0;
+  var slotName = (pf.slots.length && pf.slots[activeIdx]) ? pf.slots[activeIdx].name : "";
+
+  // ── ① 模型与密钥（对齐 manifest group「① 模型与密钥」5 项）──
+  cells.push({ text: "① 模型与密钥", commit: "" });
+  cells.push({
+    text: "提供商：" + (PROVIDER_LABEL[prov] || prov) + "　点此更换",
+    commit: AI_PREFIX + JSON.stringify({ act: "pickProvider" })
+  });
+  cells.push({
+    text: "模型名：" + (resolveModel(settings) || "（未填）") + "　点此拉列表选",
+    commit: AI_PREFIX + JSON.stringify({ act: "listModels" })
+  });
+  cells.push({
+    text: "接口地址：" + (aiEndpoint(settings) || "（未配 → 无法请求）")
+  });
+  cells.push({
+    text: "密钥：" + (settings.aiKey ? "已填（…" + String(settings.aiKey).slice(-4) + "）" : "未填")
+  });
+  cells.push({
+    text: "最大回复 token：" + mt + "　点此切（2000→3000→4000）",
+    commit: setOneCommit("aiMaxTokens", String(mt >= 4000 ? 2000 : (mt >= 3000 ? 4000 : 3000)))
+  });
+  cells.push({
+    text: "　推理型模型思维链很吃配额；低于 2000 常常「只有思考、没有正文」。",
+  });
+
+  // ── ② 多配置与托底（manifest 2 项）──
+  cells.push({ text: "② 多配置与托底", commit: "" });
+  cells.push({
+    text: "配置槽：" + (pf.slots.length ? pf.slots.length + " 套 · 当前「" + slotName + "」" : "未启用（用上面这套）") + "　点此管理",
+    commit: AI_PREFIX + JSON.stringify({ act: "profiles" })
+  });
+  cells.push({
+    text: "托底：" + (fbWant > 0 && pf.slots[fbWant - 1]
+      ? "「" + pf.slots[fbWant - 1].name + "」（主配置失败时切它）"
+      : "未启用（失败直接报错）") + "　点此指定",
+    commit: AI_PREFIX + JSON.stringify({ act: "pickFallback" })
+  });
+  cells.push({
+    text: "　托底只切你指定的那一个，绝不自动往后顺延——避免替你花钱。",
+  });
+
+  // ── ③ 联网搜索（manifest 5 项）──
+  cells.push({ text: "③ 联网搜索", commit: "" });
+  cells.push({
+    text: (useSearch ? "✓ " : "　") + "联网搜索：" + (useSearch ? "开" : "关"),
+    commit: setOneCommit("useSearch", useSearch ? "false" : "true")
+  });
+  cells.push({
+    text: "搜索提供商：" + (SEARCH_LABEL[spKey] || "未选") + "　点此更换",
+    commit: AI_PREFIX + JSON.stringify({ act: "pickSearch" })
+  });
+  cells.push({
+    text: "搜索密钥：" + (settings.searchKey ? "已填" : "未填（AnySearch/SearXNG 可留空）")
+  });
+  cells.push({
+    text: "搜索地址：" + (settings.searchUrl || (spKey === "anysearch" ? "默认 api.anysearch.com" : "（未填）"))
+  });
+  cells.push({
+    text: (refineOn ? "✓ " : "　") + "AI 优化搜索词：" + (refineOn ? "开" : "关"),
+    commit: setOneCommit("refineQuery", refineOn ? "false" : "true")
+  });
+  cells.push({
+    text: "　开：长句先改写成检索式（多一轮，慢十几秒）；短句自动跳过。",
+  });
+
+  // ── ④ 回答增强（manifest 3 项）──
+  cells.push({ text: "④ 回答增强", commit: "" });
+  cells.push({
+    text: (mdKeep ? "✓ " : "　") + "保留 Markdown：" + (mdKeep ? "开" : "关（纯文本）"),
+    commit: setOneCommit("mdSyntax", mdKeep ? "false" : "true")
+  });
+  cells.push({
+    text: "　关 ＝ 自动剥掉 **加粗**、标题、列表符号，适合直接粘进聊天框。",
+  });
+  cells.push({
+    text: (citeOn ? "✓ " : "　") + "联网引用编号：" + (citeOn ? "开" : "关"),
+    commit: setOneCommit("withCitations", citeOn ? "false" : "true")
+  });
+  cells.push({
+    text: "　开：回答标注 [1][2]，结果页多「来源」页可核对原始链接。",
+  });
+  cells.push({
+    text: (tokOn ? "✓ " : "　") + "token 计数与费用：" + (tokOn ? "开" : "关"),
+    commit: setOneCommit("showTokens", tokOn ? "false" : "true")
+  });
+  cells.push({
+    text: "　开：结果页多「用量」页，显示 token 与估算金额。"
+  });
+  // 单价两项：API 只回 token、不回价格，金额一律本地算，所以要在这里把
+  // 「现在到底会不会报价」直接说清楚——填了没填，用户从屏上就能看出来。
+  var pinAll = priceOf(settings, "in");
+  var poutAll = priceOf(settings, "out");
+  cells.push({
+    text: "输入单价：" + (pinAll === null ? "未填" : pinAll + " 元/百万") +
+      " · 输出单价：" + (poutAll === null ? "未填" : poutAll + " 元/百万")
+  });
+  cells.push({
+    text: pinAll === null && poutAll === null
+      ? "　两项都未填 → 用量页只报 token，不报金额（不编价格）。"
+      : "　用量页金额 = 单价 × token 的估算值（接口不返回价格）。"
+  });
+  cells.push({
+    text: "　↳ 单价是文本项，到插件设置「④ 回答增强」里改。"
+  });
+
+  // ── ⑤ 润色与提示词（manifest 5 项）──
+  cells.push({ text: "⑤ 润色与提示词", commit: "" });
+  cells.push({
+    text: "润色风格：" + (style === "custom" ? "自定义" : style) + "　点此换",
+    commit: AI_PREFIX + JSON.stringify({ act: "pickStyle" })
+  });
+  cells.push({
+    text: "自定义润色提示词：" + (settings.polishCustomPrompt ? "已填（" + String(settings.polishCustomPrompt).length + " 字）" : "未填")
+  });
+  cells.push({
+    text: "对话提示词：" + (settings.chatPrompt ? "自定义（" + String(settings.chatPrompt).length + " 字）" : "默认")
+  });
+  cells.push({
+    text: "词典提示词：" + (settings.dictPrompt ? "自定义（" + String(settings.dictPrompt).length + " 字）" : "默认")
+  });
+  cells.push({
+    text: "回复提示词：" + (settings.replyPrompt ? "自定义（" + String(settings.replyPrompt).length + " 字）" : "默认")
+  });
+  // 回答增强提示词与上面三个提示词同组（manifest「⑤ 润色与提示词」），
+  // 但语义不同：那三个是**各功能专属**，这项是**所有功能共用**的输出基调。
+  cells.push({
+    text: "回答增强提示词：" + (enhancePromptOf(settings)
+      ? "已填（" + enhancePromptOf(settings).length + " 字）"
+      : "未填（只用内置规则）")
+  });
+  cells.push({
+    text: "　↑ 注入所有功能的 system 末尾；「先给结论」「多用例子」这类偏好\n　写这里，不必每次在输入框重复。与 ④ 的三个开关互补。"
+  });
+  cells.push({
+    text: "　地址/密钥/提示词是长文本，面板没有输入框 → 到\n　「插件列表 → AI 助手 → 插件设置」里改。"
+  });
+  cells.push({
+    text: "　↳ 打开连通性测试（真实发一次请求，看实际发往哪）",
+    commit: AI_PREFIX + JSON.stringify({ act: "probe" })
+  });
+
+  // ── ⑥ 图片（manifest 10 项，实验性）──
+  var vMax = visionMaxImages(settings);
+  var imgProv = imgProviderKey(settings);
+  cells.push({ text: "⑥ 图片（实验性）", commit: "" });
+  cells.push({
+    text: (settings.clipboardImage === "true" ? "✓ " : "　") + "读剪贴板图片：" +
+      (settings.clipboardImage === "true" ? "开" : "关"),
+    commit: setOneCommit("clipboardImage", settings.clipboardImage === "true" ? "false" : "true")
+  });
+  cells.push({
+    text: "识图张数：" + vMax + " 张　点此切（1 ↔ 2）",
+    commit: setOneCommit("visionMaxImages", vMax >= 2 ? "1" : "2")
+  });
+  cells.push({
+    text: "　2 张 = 可对比/找不同，但按张计费；1 张 = 只发最新那张，省一半。"
+  });
+  cells.push({
+    text: "识图提示词：" + (settings.visionPrompt ? "自定义（" + String(settings.visionPrompt).length + " 字）" : "默认")
+  });
+  cells.push({
+    text: "生图提供商：" + ((IMG_PROVIDER[imgProv] && IMG_PROVIDER[imgProv].label) || imgProv) + "　点此换",
+    commit: AI_PREFIX + JSON.stringify({ act: "pickImgProvider" })
+  });
+  cells.push({
+    text: "生图模型：" + resolveImageGenModel(settings) + "　点此选常用",
+    commit: AI_PREFIX + JSON.stringify({ act: "listImgModels" })
+  });
+  cells.push({
+    text: "生图端点：" + (imageGenEndpoint(settings) || "（未配 → 无法生图）")
+  });
+  cells.push({
+    text: "生图尺寸：" + resolveImageGenSize(settings) + "　点此切",
+    commit: setOneCommit("imageGenSize", nextImageGenSize(settings))
+  });
+  cells.push({
+    text: "生图密钥：" + (settings.imageGenKey ? "单独填了" : "复用 AI 密钥")
+  });
+  cells.push({
+    text: "额外参数：" + ((settings.imageGenExtra || "").trim()
+      ? "已填 " + String(settings.imageGenExtra).length + " 字符"
+      : "未填（如 seed / watermark / negative_prompt）")
+  });
+  cells.push({
+    text: "　↳ 生图地址/密钥/额外参数是长文本 → 到插件设置「⑥ 图片」组改。"
+  });
+
+  // ── ⑦ 历史记录（manifest 1 项）──
+  var histLimit = settings.historyLimit || "100";
+  cells.push({ text: "⑦ 历史记录", commit: "" });
+  cells.push({
+    text: "留存条数：" + (histLimit === "0" ? "关闭" : histLimit + " 条") + "　点此切",
+    commit: setOneCommit("historyLimit", nextHistoryLimit(histLimit))
+  });
+  cells.push({
+    text: "　每次拿到 AI 回答自动存一条（问题/回答/模型/时间），存插件目录，升级不丢。"
+  });
+
+  cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+/** 尺寸轮换顺序：点一下换下一个（面板不能弹选择框，只能用轮换） */
+function nextImageGenSize(cfg) {
+  var order = ["1024x1024", "768x768", "1024x1792", "1792x1024", "custom"];
+  var cur = (cfg.imageGenSize || "1024x1024").trim();
+  var i = order.indexOf(cur);
+  return order[(i < 0 ? 0 : i + 1) % order.length];
+}
+
+/** 历史留存条数轮换：0→20→50→100→200→500→0（面板不能弹选择框，只能用轮换） */
+function nextHistoryLimit(cur) {
+  var order = ["0", "20", "50", "100", "200", "500"];
+  var i = order.indexOf(String(cur || "100"));
+  return order[(i < 0 ? 2 : i + 1) % order.length];
+}
+
+// ===== 首屏动作屏（act）：换提供商 / 换搜索商 / 拉模型列表 =====
+/**
+ * 首屏可点项的产出屏。三种动作：
+ *   pickProvider  列出 AI 提供商，点按 = 写 aiProvider 并清空 aiModel
+ *                 （不清空的话换商会留下上一家的模型名，必然 404/401）
+ *   pickSearch    列出搜索提供商，点按 = 写 searchProvider 并打开 useSearch
+ *   listModels    发 GET <base>/models，按返回渲染可选模型，点按 = 写 aiModel
+ *
+ * 所有「选完生效」都走 SETTINGS 通道真落盘，宿主写完会重渲染首屏，
+ * 因此这里不需要自己再拼一条「回到首屏」的路径。
+ */
+function actScreen(action, query, clipboard, settings, responses, ctx) {
+  var act = action.act;
+
+  if (act === "pickProvider") {
+    var cells = [];
+    var cur = settings.aiProvider || "deepseek";
+    for (var k in PROVIDER_LABEL) {
+      cells.push({
+        text: (k === cur ? "✓ " : "　") + PROVIDER_LABEL[k] + "（" + k + "）",
+        // 换商必须同时清模型名：否则上一家的模型名会跟着走到新商，直接 404
+        commit: setSettingCommit([
+          { key: "aiProvider", value: k },
+          { key: "aiModel", value: "" }
+        ])
+      });
+    }
+    cells.push({ text: "← 返回（当前 " + (PROVIDER_LABEL[cur] || cur) + "）", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+    return { type: "grid", cols: 1, cells: cells };
+  }
+
+  if (act === "pickSearch") {
+    var scells = [];
+    var scur = settings.searchProvider || "";
+    for (var sk in SEARCH_LABEL) {
+      scells.push({
+        text: (sk === scur ? "✓ " : "　") + SEARCH_LABEL[sk] + "（" + sk + "）",
+        // 选了具体提供商就顺手打开联网开关——「选了却忘了开」是最高频的困惑
+        commit: sk === "none"
+          ? setSettingCommit([{ key: "searchProvider", value: sk }])
+          : setSettingCommit([
+            { key: "searchProvider", value: sk },
+            { key: "useSearch", value: "true" }
+          ])
+      });
+    }
+    scells.push({ text: "← 返回（当前 " + (SEARCH_LABEL[scur] || "未选") + "）", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+    return { type: "grid", cols: 1, cells: scells };
+  }
+  // ── 生图提供商：与 pickProvider 同构，但写的是 imageGen* 三个键 ──
+  if (act === "pickImgProvider") {
+    var icells = [];
+    var icur = imgProviderKey(settings);
+    for (var ik in IMG_PROVIDER) {
+      icells.push({
+        text: (ik === icur ? "✓ " : "　") + IMG_PROVIDER[ik].label + "（" + ik + "）",
+        // 换生图商时清空生图模型名与地址：留着上一家的模型名/bin 地址必然 404。
+        // 只动 imageGen* 三个键，绝不动对话配置——两者是不同产品线。
+        commit: setSettingCommit([
+          { key: "imageGenProvider", value: ik },
+          { key: "imageGenModel", value: "" },
+          { key: "imageGenUrl", value: "" }
+        ])
+      });
+    }
+    icells.push({
+      text: "　「复用 AI 配置」= 用对话那套的地址与密钥，只把 /chat/completions",
+      commit: ""
+    });
+    icells.push({
+      text: "　换成 /images/generations。选了具体商会用该商默认端点。",
+      commit: ""
+    });
+    icells.push({ text: "← 返回（当前 " + IMG_PROVIDER[icur].label + "）", commit: AI_PREFIX + JSON.stringify({ act: "allSettings" }) });
+    return { type: "grid", cols: 1, cells: icells };
+  }
+  // ── 生图模型：给「该商常用生图模型名」清单，不发网络请求 ──
+  // 【为什么不用 /models 拉】OpenAI 兼容的 /models 只列对话模型，
+  // cogview / seedream / Kolors 都不在其中——拉回来全是对话模型，
+  // 用户点了还是画不了图，比不给清单更糟。
+  if (act === "listImgModels") {
+    var mcells = [];
+    var mcur = (settings.imageGenModel || "").trim();
+    var ipk = imgProviderKey(settings);
+    var preset = IMG_PRESET_MODELS[ipk] || [];
+    mcells.push({
+      text: "── " + (IMG_PROVIDER[ipk] ? IMG_PROVIDER[ipk].label : ipk) +
+        " 常用生图模型（点按即切换）──",
+      commit: ""
+    });
+    if (!preset.length) {
+      mcells.push({
+        text: "　该选项没有预置模型名（复用 AI 配置 / 自定义）→ 用 AI 那个模型名，",
+        commit: ""
+      });
+      mcells.push({
+        text: "　或到插件设置「⑥ 图片 → 生图模型名」手填。",
+        commit: ""
+      });
+    }
+    for (var mi = 0; mi < preset.length; mi++) {
+      mcells.push({
+        text: (preset[mi] === mcur ? "✓ " : "　") + preset[mi],
+        commit: setOneCommit("imageGenModel", preset[mi])
+      });
+    }
+    mcells.push({
+      text: "　留空 = 用该商默认生图模型（当前会发：" + resolveImageGenModel(settings) + "）",
+      commit: setOneCommit("imageGenModel", "")
+    });
+    mcells.push({
+      text: "← 返回",
+      commit: AI_PREFIX + JSON.stringify({ act: "allSettings" })
+    });
+    return { type: "grid", cols: 1, cells: mcells };
+  }
+
+  if (act === "back") {
+    return entryScreen(query, clipboard, settings, ctx);
+  }
+  // 全部设置一览：把散落的开关集中一屏
+  if (act === "allSettings") {
+    return allSettingsScreen(settings, query, clipboard);
+  }
+  // 历史记录：列出留存的问题/回答，点按看详情
+  if (act === "history") {
+    return historyScreen(settings, ctx);
+  }
+  // 历史详情：展开单条全文
+  if (act === "histDetail") {
+    return histDetailScreen(settings, ctx, parseInt(action.idx, 10) || 0);
+  }
+  // 润色风格切换（面板内直接选，不必进系统设置页）
+  if (act === "pickStyle") {
+    var curStyle = settings.polishStyle || "通用";
+    var styleCells = [];
+    for (var st in POLISH_STYLES) {
+      styleCells.push({
+        text: (st === curStyle ? "✓ " : "　") + st,
+        commit: setOneCommit("polishStyle", st)
+      });
+    }
+    styleCells.push({
+      text: (curStyle === "custom" ? "✓ " : "　") + "自定义（在插件设置里写提示词）",
+      commit: setOneCommit("polishStyle", "custom")
+    });
+    styleCells.push({
+      text: "← 返回（当前 " + (curStyle === "custom" ? "自定义" : curStyle) + "）",
+      commit: AI_PREFIX + JSON.stringify({ act: "allSettings" })
+    });
+    return { type: "grid", cols: 1, cells: styleCells };
+  }
+  // 连通性测试：面板内也能触发（不必跳到系统设置页的菜单）
+  if (act === "probe") {
+    var pr = null;
+    for (var pi = 0; pi < responses.length; pi++) {
+      if (responses[pi].id === "panel-probe") pr = responses[pi];
+    }
+    if (pr) {
+      // 用与 testScreen 相同的呈现逻辑，但把响应 id 对齐后再调用
+      var fakeAi = { status: pr.status, body: pr.body, error: pr.error, attempts: pr.attempts, retryable: pr.retryable };
+      return testScreen(settings, fakeAi, null);
+    }
+    var preq = buildTestRequest(settings);
+    if (!preq) {
+      return {
+        type: "grid", cols: 1, cells: [
+          { text: "❌ 接口地址为空，无法测试。", commit: "" },
+          { text: "　「自定义」「Ollama」需先在插件设置里填地址。", commit: "" },
+          { text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "allSettings" }) }
+        ]
+      };
+    }
+    preq.id = "panel-probe";
+    return { type: "net", requests: [preq] };
+  }
+  // 配置管理：多套提供商配置的切换/新建/删除
+  if (act === "profiles") {
+    return profilesScreen(settings, query, clipboard);
+  }
+  // 托底配置选择：从已有配置里指定一个作为失败兜底
+  if (act === "pickFallback") {
+    return fallbackPickScreen(settings, query, clipboard);
+  }
+  // 回答增强三项开关
+  if (act === "enhance") {
+    return enhanceScreen(settings, query, clipboard);
+  }
+
+  if (act === "listModels") {
+    // 响应已回喂 → 渲染模型清单
+    var mr = null;
+    for (var i = 0; i < responses.length; i++) {
+      if (responses[i].id === "models") mr = responses[i];
+    }
+    if (mr) return modelListScreen(mr, settings, query, clipboard);
+    // 首轮：发请求
+    var req = buildModelsRequest(settings);
+    if (!req) {
+      return {
+        type: "grid", cols: 1, cells: [
+          { text: "❌ 当前提供商没有可用的接口地址，无法拉取模型列表。", commit: "" },
+          { text: "　（「自定义」「Ollama」需要先在插件设置里填地址）", commit: "" },
+          { text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) }
+        ]
+      };
+    }
+    return { type: "net", requests: [req] };
+  }
+
+  return null;   // 未知 act：交给后续分支（按未知功能报错）
+}
+
+// ===== 【新增】配置管理屏：多套提供商配置的切换 / 新建 / 删除 =====
+/**
+ * 设计取舍：**不做逐字段编辑页**。
+ * 宿主面板只能「点一下 = 提交一次字符串」，做不了文本框输入。
+ * 与其伪造一堆不便的编辑流程，不如：
+ *   1. 槽的内容 = 用户在插件设置页填好的「当前配置」快照（saveCurrent）；
+ *   2. 面板里只做**切换 / 另存当前 / 删除**这三件高频事；
+ *   3. 想改某个槽的密钥，就切到它 → 去设置页改 → 点「覆盖当前配置」。
+ * 这样每一步都是真实落盘，且不依赖宿主提供输入框能力。
+ */
+function profilesScreen(settings, query, clipboard) {
+  var pf = parseProfiles(settings);
+  var active = parseInt(pf.active, 10);
+  if (!isFinite(active)) active = 0;
+  var fbWant = parseInt(settings.fallbackSlot, 10);
+  if (!isFinite(fbWant)) fbWant = 0;
+
+  var cells = [];
+  cells.push({ text: "── 模型配置（点按切换）──", commit: "" });
+
+  if (!pf.slots.length) {
+    // 还没建过槽：启用旧扁平配置当唯一一家
+    var cur = (settings.aiKey || "").trim() ? "已填密钥" : "未填密钥";
+    cells.push({
+      text: "✓ 默认配置（" + (PROVIDER_LABEL[settings.aiProvider || "deepseek"] || "?") +
+        " · " + cur + "）",
+      commit: ""
+    });
+    cells.push({
+      text: "＋ 把当前设置存为第一个配置",
+      commit: SETTINGS_PREFIX + JSON.stringify({
+        set: [{
+          key: "aiProfiles",
+          value: JSON.stringify({
+            active: "0",
+            items: [slotFromCurrent(settings, "主配置")]
+          })
+        }]
+      })
+    });
+    cells.push({ text: "　（之后可在设置页修改密钥，再回来「覆盖当前配置」）", commit: "" });
+    cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+    return { type: "grid", cols: 1, cells: cells };
+  }
+
+  for (var i = 0; i < pf.slots.length; i++) {
+    var s = pf.slots[i];
+    var isActive = (i === active);
+    var isFallback = (fbWant === i + 1);
+    var mark = isActive ? "✓ " : "　";
+    var tail = isFallback ? " ⛑托底" : "";
+    // 密钥只显示尾巴四位：面板是会被旁人看到的界面，不能整串铺出来
+    var k = (s.key || "").trim();
+    var keyHint = k ? ("密钥…" + k.substring(Math.max(0, k.length - 4))) : "无密钥";
+    cells.push({
+      text: mark + (i + 1) + ". " + s.name + tail + "\n　　" +
+        (PROVIDER_LABEL[s.provider] || s.provider || "?") +
+        " · " + (s.model || "默认模型") + " · " + keyHint,
+      // 点按 = 切换到这一槽（写 active，模型名/密钥随槽走，不会丢）
+      commit: profilesCommit(pf.slots, i)
+    });
+  }
+
+  cells.push({ text: "── 管理 ──", commit: "" });
+  // 把「当前设置页里的值」保存成新槽：用于「复制一份再改密钥」的场景
+  cells.push({
+    text: "＋ 把当前设置另存为新配置",
+    commit: (function () {
+      var slots = pf.slots.slice(0);
+      if (slots.length >= 9) return "";  // 到上限：无效 commit（宿主不会执行）
+      slots.push(slotFromCurrent(settings, "配置" + (slots.length + 1)));
+      return profilesCommit(slots, slots.length - 1);
+    })()
+  });
+  // 用设置页的当前值覆盖激活槽：改完密钥后点这个，改动才落到槽里
+  cells.push({
+    text: "⟳ 用当前设置覆盖「" + (pf.slots[active] ? pf.slots[active].name : "?") + "」",
+    commit: (function () {
+      var slots = pf.slots.slice(0);
+      slots[active] = slotFromCurrent(settings, slots[active].name);
+      return profilesCommit(slots, active);
+    })()
+  });
+  // 删除激活槽（至少留一个，且删完把 active 归零避免越界）
+  if (pf.slots.length > 1) {
+    cells.push({
+      text: "🗑 删除「" + (pf.slots[active] ? pf.slots[active].name : "?") + "」",
+      commit: (function () {
+        var slots = pf.slots.slice(0);
+        slots.splice(active, 1);
+        var newActive = Math.min(active, slots.length - 1);
+        return profilesCommit(slots, newActive);
+      })()
+    });
+  }
+  cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+// ===== 【新增】托底配置选择屏：由用户显式指定，绝不自动降级 =====
+/**
+ * 用户在这里点谁，谁就是托底（fallbackSlot = 序号 1-based）。
+ * 点「关闭托底」写 0 —— 明确表达「失败就报错，别偷偷换家」。
+ */
+function fallbackPickScreen(settings, query, clipboard) {
+  var pf = parseProfiles(settings);
+  var active = parseInt(pf.active, 10);
+  if (!isFinite(active)) active = 0;
+  var fbWant = parseInt(settings.fallbackSlot, 10);
+  if (!isFinite(fbWant)) fbWant = 0;
+
+  var cells = [];
+  cells.push({ text: "── 托底配置（主配置失败时切给它）──", commit: "" });
+  cells.push({
+    text: (fbWant === 0 ? "✓ " : "　") + "不启用托底（失败直接报错）",
+    commit: setOneCommit("fallbackSlot", "0")
+  });
+
+  if (!pf.slots.length) {
+    cells.push({ text: "　还没有多个配置。先到「模型配置」里保存配置。", commit: "" });
+  } else {
+    for (var i = 0; i < pf.slots.length; i++) {
+      var s = pf.slots[i];
+      var isActive = (i === active);
+      var mark = (fbWant === i + 1) ? "✓ " : "　";
+      cells.push({
+        // 当前激活的那家不能当自己的托底：标出来并点不动
+        text: mark + (i + 1) + ". " + s.name +
+          (isActive ? "（当前使用中，不能选）" : " · " + (s.model || "默认模型")),
+        commit: isActive ? "" : setOneCommit("fallbackSlot", String(i + 1))
+      });
+    }
+  }
+  cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+// ===== 【新增】回答增强设置屏：三项独立开关 =====
+/**
+ * 三项都是「用户能一眼看出效果」的输出加工，所以每项都写明当前状态与影响，
+ * 而不是只给一个光秃秃的开关名——用户不知道「引用」是什么就不会去开。
+ */
+function enhanceScreen(settings, query, clipboard) {
+  var mdKeep = mdOn(settings);     // true=保留 Markdown
+  var citeOn = citationsOn(settings);
+  var tokOn = tokensOn(settings);
+  var cells = [];
+  cells.push({ text: "── 回答增强（点按切换）──", commit: "" });
+
+  cells.push({
+    text: (mdKeep ? "✓ " : "　") + "Markdown 语法：" + (mdKeep ? "保留" : "已改为纯文本") +
+      "\n　　" + (mdKeep
+        ? "模型输出保留 **加粗**、列表等标记。适合想保留排版时。"
+        : "已剥掉加粗/标题/列表符号，直接可粘贴到聊天框。"),
+    commit: setOneCommit("mdSyntax", mdKeep ? "false" : "true")
+  });
+
+  cells.push({
+    text: (citeOn ? "✓ " : "　") + "联网引用：" + (citeOn ? "开" : "关") +
+      "\n　　" + (citeOn
+        ? "回答里标注 [1][2] 来源编号，结果页附「来源」页可查原始链接。"
+        : "回答不带来源编号。开启后能核对答案出处。"),
+    commit: setOneCommit("withCitations", citeOn ? "false" : "true")
+  });
+
+  cells.push({
+    text: (tokOn ? "✓ " : "　") + "token 计数：" + (tokOn ? "开" : "关") +
+      "\n　　" + (tokOn
+        ? "结果页显示本次消耗（含推理模型的思考 token）。"
+        : "不显示消耗统计。开启可看清每次提问花多少。"),
+    commit: setOneCommit("showTokens", tokOn ? "false" : "true")
+  });
+
+  cells.push({
+    text: "　（三项互不影响，可任意组合；设置立即生效并持久保存）",
+    commit: ""
+  });
+
+  // ── 单价：费用由本地结算，API 不返回价格 ──
+  var pin = priceOf(settings, "in");
+  var pout = priceOf(settings, "out");
+  cells.push({ text: "── 费用结算（本地估算）──", commit: "" });
+  cells.push({
+    text: "输入单价：" + (pin === null ? "未填（不报价）" : pin + " 元 / 百万 token")
+  });
+  cells.push({
+    text: "输出单价：" + (pout === null ? "未填（不报价）" : pout + " 元 / 百万 token")
+  });
+  cells.push({
+    text: "　接口只回 token 数、不回价格，金额是我们按单价自己算的。\n" +
+      "　两项都留空 → 用量页只显示 token，不编价格。\n" +
+      "　↳ 单价是长文本项，到插件设置「④ 回答增强」里改。"
+  });
+  cells.push({
+    text: pin === null && pout === null
+      ? "　（现在开 token 计数只会看到用量，看不到金额）"
+      : "　（现在开 token 计数能在用量页看到 token + 估算金额）"
+  });
+
+  cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+/** /models 响应 → 可选模型清单；点按写入 aiModel 并回首屏 */
+function modelListScreen(resp, settings, query, clipboard) {
+  var cur = resolveModel(settings);
+  var cells = [];
+  if (resp.status === 0) {
+    cells.push({ text: "❌ 拉取模型列表失败：" + (resp.error || "网络错误"), commit: "" });
+    // 按根因给可执行下一步（读宿主回传的 retryable / attempts）
+    var mh = netFailHint(resp).split("\n");
+    for (var mi = 0; mi < mh.length; mi++) {
+      cells.push({ text: "　" + mh[mi], commit: "" });
+    }
+  } else if (resp.status !== 200) {
+    var em = "";
+    try {
+      var d = JSON.parse(resp.body);
+      em = (d.error && (d.error.message || d.error.msg)) || d.message || "";
+    } catch (e) { }
+    var hint = resp.status === 401 ? "（密钥无效）"
+      : resp.status === 404 ? "（该商不提供 /models 接口，请手动填模型名）" : "";
+    cells.push({ text: "❌ 拉取失败（HTTP " + resp.status + "）" + hint, commit: "" });
+    if (em) cells.push({ text: "　服务端：" + preview(em, 100), commit: "" });
+  } else {
+    var list = parseModelList(resp.body || "");
+    if (!list.length) {
+      cells.push({ text: "⚠️ 接口返回了空列表，请手动填模型名。", commit: "" });
+    } else {
+      cells.push({ text: "共 " + list.length + " 个可用模型，点按即切换：", commit: "" });
+      for (var i = 0; i < list.length && i < 40; i++) {
+        cells.push({
+          text: (list[i] === cur ? "✓ " : "　") + list[i],
+          commit: setOneCommit("aiModel", list[i])
+        });
+      }
+      if (list.length > 40) {
+        cells.push({ text: "　（仅显示前 40 个，共 " + list.length + " 个）", commit: "" });
+      }
+    }
+  }
+  cells.push({ text: "← 返回（当前 " + cur + "）", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+/** 失败时的托底说明：告诉用户「托底有没有配、有没有试过」
+ *  ——没配托底却报错，用户会以为是插件不会降级；配了却因类型不符没切，也要说清楚。 */
+function fallbackHint(settings, attempts) {
+  var fb = fallbackProfile(settings);
+  var list = attempts || [];
+  if (fb) {
+    // 托底本身也失败了：明确告知两家都挂了，别让用户以为托底没生效
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].index === fb.index) {
+        return "\n\n⛑ 托底配置「" + profileLabel(settings, fb.index) + "」也失败了（HTTP " +
+          list[i].resp.status + "）。两家都不可用。";
+      }
+    }
+    return "\n\n⛑ 未切托底：该错误（HTTP " + list[list.length - 1].resp.status +
+      "）换家也无法解决，属配置或参数问题。";
+  }
+  var want = parseInt(settings.fallbackSlot, 10);
+  if (!isFinite(want) || want <= 0) {
+    return "\n\n💡 可在插件设置里指定「托底配置」，主配置失效时自动切换重试。";
+  }
+  return "\n\n⚠️ 已指定托底配置，但它的地址/密钥不完整，无法使用。";
+}
+
+// ===== 结果屏 =====
+function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiRespIdx, attempts) {
+  if (aiResp.status === 0) {
+    var errMsg = aiResp.error || "网络错误";
+    // 按根因给「是什么问题 + 该怎么办」。宿主回传的 retryable / attempts
+    // 让提示能说清「已经自动重试过 3 次仍失败」这类事实，
+    // 而不是把「连接被掐断」和「联网没开」混成同一句笼统的常见原因。
+    return err("请求失败：" + errMsg + "\n" + netFailHint(aiResp) + fallbackHint(settings, attempts));
+  }
+  if (aiResp.status !== 200) {
+    var em = "";
+    try {
+      var d = JSON.parse(aiResp.body);
+      em = (d.error && (d.error.message || d.error.msg)) || d.message || "";
+    } catch (e) { }
+    var hint = aiResp.status === 401 ? "（密钥无效，检查插件设置里的 AI 密钥）"
+      : aiResp.status === 402 ? "（账户余额不足）"
+      : aiResp.status === 429 ? "（请求过频，稍后重试）" : "";
+    return err("AI 请求失败（HTTP " + aiResp.status + "）" + hint + (em ? "\n" + em : "") +
+      fallbackHint(settings, attempts));
+  }
+
+  var reply = parseAiReply(aiResp.body || "");
+
+  // ─── 决定这段 content 能不能给用户看 ───
+  // 两种模式的容错边界不同，必须分开处理：
+  //   词典/润色 = 结果会**直接替换输入框**，写进英文思维链比报错更糟 → 宁可失败
+  //   对话/回复 = 只显示在面板里，用户能自己判断 → 尽力给出
+  var riskyReplace = feat.tag === "词典" || feat.tag === "润色";
+  var text = stripWrap(reply.text);
+  // 纯文本模式：剥掉 Markdown 标记（上屏目标多是聊天框/搜索框，符号是噪音）
+  if (!mdOn(settings)) text = stripMarkdown(text);
+  var thinkLeak = looksLikeThinking(reply.text) || looksLikeThinking(text);
+
+  if (thinkLeak) {
+    // content 里是思维链，不是答案。别把它当结果，也别谎称「无法解析」。
+    if (reply.reasoning) {
+      // reasoning_content 有值说明思维链已被协议分离，content 应该只有答案——
+      // 现在 content 还是思维链，说明模型没有正确分离，只能报错。
+      return err("模型把思考过程写进了正文，这不是词典释义。\n" +
+        "当前模型（" + resolveModel(settings) + "）可能不适合本功能，\n" +
+        "建议换一个非推理型模型，或在插件设置里调高「最大回复 token」。");
+    }
+    return err("模型返回的是思考过程而非释义。\n" +
+      "常见原因：最大回复 token 太小，思维链把配额吃光，答案没来得及生成。\n" +
+      "当前 max_tokens=" + resolveMaxTokens(settings) +
+      "，可在「插件设置 → AI 助手」调高（推理型模型建议 ≥2048）。");
+  }
+
+  if (!text) {
+    // content 为空：可能是只有 reasoning_content，也可能整条响应异常
+    if (reply.reasoning) {
+      return err("模型只返回了思考过程，没有给出正文。\n" +
+        "常见原因：最大回复 token 太小（当前 " + resolveMaxTokens(settings) + "），" +
+        "思维链把配额吃光。\n请调高「最大回复 token」，推理型模型建议 ≥2048。");
+    }
+    return err("AI 没有返回内容。\n响应：" + (aiResp.body || "(空)").substring(0, 150));
+  }
+
+  // 被 max_tokens 截断：半截内容对「替换输入框」是灾难，对「面板查看」尚可用
+  if (reply.truncated && riskyReplace) {
+    return errWithPreview(
+      "回答被 max_tokens 截断，内容不完整，未写入输入框。\n" +
+      "当前 max_tokens=" + resolveMaxTokens(settings) + "，建议调高到 3000~4000 后重试。",
+      text, feat.tag + "（截断）");
+  }
+
+  // 主结果：点按 = 直接替换输入框全文（AI 输出是对原文的改写/解释，插入会与原文重复）
+  // 第二格留「插入」通道给不想丢原文的场景。原文仍在「原文」页可见。
+  var cells = [];
+  cells.push({ text: "⇄ 替换输入框全文", commit: REPLACE + text });
+  cells.push({ text: "↳ 改为插入到光标处", commit: text });
+
+  // 对话/回复被截断：不阻断（内容在面板里看得到，用户能自己判断够不够用），
+  // 但必须明确标注「未写完」，否则用户会以为回答就到这里为止。
+  if (reply.truncated) {
+    cells.push({
+      text: "⚠️ 回答被 max_tokens 截断，可能未完（当前 " + resolveMaxTokens(settings) +
+        "，可在插件设置调高）",
+      commit: ""
+    });
+  }
+
+  // 检索透明度：AI 改写过的检索词与搜索命中数，明示在结果页
+  // ——用户能判断「答案不准」是检索词偏了还是模型自身知识问题
+  var tabs = [
+    { label: feat.tag + "结果", body: { type: "grid", cols: 1, cells: cells } },
+    {
+      label: "正文",
+      body: {
+        type: "label",
+        text: text.substring(0, 2000) + (reply.truncated ? "\n\n…（此处被截断，回答未完）" : ""),
+        size: 15
+      }
+    },
+    { label: "原文", body: { type: "label", text: (feat.text || "(空)").substring(0, 500), size: 14 } }
+  ];
+  var refined = refineResp ? refinedQuery(settings, refineResp, "") : "";
+  var hitNote = "";
+  if (searchResp) {
+    if (searchResp.status === 200) {
+      // 必须用解析结果里的 reason 区分三件事：真没搜到 / 内容被截断 / 结构解析失败。
+      // 只报「命中 0 条」会把后两种伪装成第一种，用户会以为搜索质量差，
+      // 实际是内容在半路被切了——这是最难自己发现的一类故障。
+      var info = parseSearchResults(settings, searchResp.body || "");
+      var cut = truncationNote(searchResp);
+      if (info.count > 0) {
+        hitNote = "命中 " + info.count + " 条" + (cut ? "（" + cut + "）" : "");
+      } else if (cut) {
+        hitNote = "搜索内容不完整：" + cut;
+      } else if (info.reason === "bad-json") {
+        hitNote = "搜索结果无法解析（响应体不完整或被对端改了结构）";
+      } else if (info.reason && info.reason.indexOf("api-error:") === 0) {
+        hitNote = "搜索接口报错：" + info.reason.substring(10);
+      } else {
+        hitNote = "搜索未返回条目，已用模型自身知识回答";
+      }
+    } else if (searchResp.status === 0) {
+      // 搜索失败不影响回答，所以只把「是否已重试过」带进附注，
+      // 完整的处置建议不在这里展开（会挤掉答案本身）。
+      var sTries = (searchResp.attempts || 1);
+      hitNote = "搜索失败（" + (searchResp.error || "网络错误") + "）" +
+        (sTries > 1 ? "，已重试 " + sTries + " 次" : "") +
+        "，已用模型自身知识回答";
+    } else {
+      hitNote = "搜索失败（HTTP " + searchResp.status + "），已用模型自身知识回答";
+    }
+  }
+  var trace = "🔍 原问题：" + (feat.text || "").substring(0, 120);
+  // 明示本次是否真的联网：用户经常记不清开关状态，而「答案看着像没搜」
+  // 与「确实没搜」是两回事。把状态写出来，省掉一轮互相猜。
+  //
+  // 【这里曾经写错过】原先是 (searchResp ? "" : "（本次未产生检索结果）")——
+  // searchResp 是「本轮拿到的搜索响应」。但走到结果页时，搜索那一轮早就过了，
+  // 本轮渲染里 searchResp 恒为 null，于是**每次**都追加「本次未产生检索结果」，
+  // 哪怕上面那行 hitNote 刚说完「命中 5 条」。用户看到的就是
+  // 「命中 5 条」和「本次未产生检索结果」同时出现在同一屏。
+  // 现在统一按 status 判断，与 hitNote 用同一个事实。
+  if (settings.useSearch === "true") {
+    trace += "\n🌐 联网：已开启" + (searchResp ? "" : "（本轮无搜索响应）");
+  } else {
+    trace += "\n🌐 联网：未开启（仅用模型自身知识）";
+  }
+  if (refined) trace += "\n✏️ 检索词（AI 改写）：" + refined;
+  if (hitNote) trace += "\n📄 " + hitNote;
+  // 「检索」页现在无条件显示：它至少要告诉用户联网开没开，
+  // 这信息在任何情况下都有用，不该只在「有改写词或有命中」时才出现。
+  tabs.push({ label: "检索", body: { type: "label", text: trace, size: 13 } });
+
+  // ─── 【回答增强】参考来源页：列出真实 URL，让用户能自己核对答案出处 ───
+  // 只在「开了引用开关 + 本次真有搜索结果」时出现：没搜到东西还列一页空标题
+  // 只会让人以为搜索坏了。
+  if (citationsOn(settings) && searchResp && searchResp.status === 200) {
+    var cites = parseCitations(settings, searchResp.body || "");
+    if (cites.length) {
+      var citeCells = [];
+      citeCells.push({
+        text: "以下 " + cites.length + " 条为本回答的检索来源（点按可复制链接）",
+        commit: ""
+      });
+      for (var ci = 0; ci < cites.length; ci++) {
+        citeCells.push({
+          text: "[" + (ci + 1) + "] " + cites[ci].title + "\n" + cites[ci].url,
+          // 点按 = 把 URL 插入输入框（不直接 commit 替换，避免覆盖用户正文）
+          commit: cites[ci].url
+        });
+      }
+      tabs.push({ label: "来源", body: { type: "grid", cols: 1, cells: citeCells } });
+    }
+  }
+
+  // ─── 【回答增强】搜索结果页：把原始检索内容摊开给用户看 ───
+  // 【为什么要这个页】检索内容现在只用来喂 AI，用户看到的是 AI 说过一遍的回答。
+  // 想核对「AI 有没有理解错」「引用的这条到底写了什么」就得自己再搜一遍。
+  // 摆出来让用户直接读原始片段，是最省事的自查方式。
+  // 不依赖引用开关：引用开关控制的是「答案里标不标注来源编号」，
+  // 与「能否看到原始检索内容」是两件事——关掉引用的人一样会想看原始片段。
+  if (searchResp && searchResp.status === 200) {
+    var rawInfo = parseSearchResults(settings, searchResp.body || "");
+    if (rawInfo.count > 0) {
+      var rawCells = [];
+      rawCells.push({
+        text: "本次检索原始结果（" + rawInfo.count + " 条）",
+        commit: ""
+      });
+      // parseSearchResults 返回的是「标题: 摘要」逐行，每行是一条
+      var rawLines = rawInfo.text.split("\n");
+      for (var ri = 0; ri < rawLines.length; ri++) {
+        rawCells.push({
+          text: (ri + 1) + ". " + rawLines[ri],
+          commit: ""
+        });
+      }
+      var cut = truncationNote(searchResp);
+      if (cut) {
+        rawCells.push({ text: "⚠ " + cut, commit: "" });
+      }
+      tabs.push({ label: "检索结果", body: { type: "grid", cols: 1, cells: rawCells } });
+    }
+  }
+
+  // ─── 【回答增强】用量页：token 与费用 ───
+  // 【为什么这一页要细分口径】API 只回 token 数、从不回价格，所以：
+  //   token 可能有「服务端报的」和「本地估的」两种来源，费用一定是我们自己算的。
+  // 混成一个数字会让用户拿去对账单，对不上又找不出原因。
+  if (tokensOn(settings)) {
+    var tailLines = [];
+    if (typeof reply === "object" && reply && reply.reasoning) {
+      // 思维链不进正文，但它是花掉的钱，摆在用量页最上面提醒一句
+      tailLines.push("📝 另含思考内容 " + String(reply.reasoning).length + " 字符（未上屏）");
+    }
+    var noteLines = tokenNoteLines(aiResp.body || "", feat.system, feat.text, text, settings);
+    if (noteLines.length) {
+      // 「用在哪」：判断金额值不值，得先知道这笔钱买了什么
+      tailLines.push("功能：" + feat.tag + " · 模型：" + resolveModel(settings) +
+        (settings.__profileName ? "（" + settings.__profileName + "）" : ""));
+      for (var nl = 0; nl < noteLines.length; nl++) tailLines.push(noteLines[nl]);
+      var verdict = usageVerdict(aiResp, reply.truncated, text);
+      if (verdict) tailLines.push(verdict);
+      tabs.push({ label: "用量", body: { type: "label", text: tailLines.join("\n"), size: 14 } });
+    }
+  }
+
+  // ─── 【新增】AI 历史记录留存：结果页自动写入 store.json ───
+  // 用户每次拿到回答都自动存一条（问题/回答/模型/功能/时间/用量），
+  // 上限由 historyLimit 设置控制（宿主 applyStore 按 limit 丢最旧）。
+  // autoStore 是宿主渲染前的自动指令：写入当前结果，不重开面板。
+  var histEnabled = settings.historyLimit !== "0";
+  var out = { type: "tabs", tabs: tabs };
+  if (histEnabled) {
+    var histItem = {
+      t: Date.now(),
+      feature: feat.tag,
+      model: resolveModel(settings),
+      q: String(feat.text || "").substring(0, 2000),
+      a: String(text).substring(0, 6000)
+    };
+    // 用量摘要（如果有 token 就带上，供历史页核对花销）
+    try {
+      var ul = tokenNoteLines(aiResp.body || "", feat.system, feat.text, text, settings);
+      if (ul.length) histItem.usage = ul[0];
+    } catch (e) { }
+    out.autoStore = {
+      op: "push",
+      limit: parseInt(settings.historyLimit, 10) || 100,
+      item: histItem
+    };
+  }
+  return out;
+}
+
+// ===== 错误屏 =====
+function err(msg) {
+  return {
+    type: "grid",
+    cols: 1,
+    cells: [
+      { text: "❌ " + msg, commit: "" },
+      { text: "← 关闭面板重开可返回功能列表", commit: "" }
+    ]
+  };
+}
+
+/** 带预览的错误屏：错误说明 + 一段原文预览。
+ *  用于「内容确实拿到了但不能直接用」的场景（如被 max_tokens 截断）——
+ *  直接丢掉可惜，用户看看半截内容也许够用（可以手动补），
+ *  但绝不能自动写进输入框。 */
+function errWithPreview(msg, previewText, label) {
+  var cells = [
+    { text: "❌ " + msg, commit: "" },
+    { text: "—— " + (label || "内容预览") + "（不可自动写入）——", commit: "" },
+    // 只显示不提交：commit 留空，点按无副作用
+    { text: (previewText || "").substring(0, 800), commit: "" },
+    { text: "← 关闭面板重开可返回功能列表", commit: "" }
+  ];
+  return { type: "grid", cols: 1, cells: cells };
+}
+
+// ===== 网络失败说明 =====
+/**
+ * 把宿主回传的网络失败翻译成「是什么问题 + 该怎么办」。
+ *
+ * 宿主 NetForwarder 的失败结果带两个字段：
+ *   retryable  是否值得再试（true=临时性故障，换个时刻能成）
+ *   attempts   实际尝试了几次（>1 表示宿主已经自动重试过）
+ * 另外 error 文案本身能区分几类根因，这里逐类给出可执行的下一步，
+ * 不再把所有失败都归到「联网未开启/超时/限额」那一句。
+ */
+function netFailHint(resp) {
+  var msg = (resp && resp.error) || "网络错误";
+  var low = String(msg).toLowerCase();
+  var tries = (resp && resp.attempts) || 1;
+  var retryable = !!(resp && resp.retryable);
+  var lines = [];
+
+  if (low.indexOf("net disabled") >= 0) {
+    // 宿主三层开关：全局 / 插件
+    lines.push("插件联网被关闭了。到「插件详情页 → 允许联网」打开后重试。");
+    return lines.join("\n");
+  }
+  if (low.indexOf("quota") >= 0) {
+    lines.push("触发了宿主限额（每分钟请求数或流量上限）。等一分钟再试，");
+    lines.push("或减少「联网搜索」的使用频率。");
+    return lines.join("\n");
+  }
+  if (low.indexOf("cancelled") >= 0) {
+    lines.push("请求被取消了（面板被新的操作接管，或你连点了几下）。");
+    lines.push("重新发起一次即可。");
+    return lines.join("\n");
+  }
+  if (/timeout|timed out/.test(low)) {
+    // 超时有两种，处理方式相反，必须分清：
+    //  - 连接阶段超时（connect timed out）：握手就没成，请求没送达，
+    //    宿主会重试（retryable=true）；
+    //  - 读取超时（Read timed out）：请求已送达、对端在处理，
+    //    宿主刻意不重试（避免重复计费）。
+    // 用 retryable 判定，而不是猜文案——文案会随 ROM 变。
+    if (retryable) {
+      lines.push("连接阶段超时（握手未完成，请求没有送达对端）。");
+      lines.push("宿主已自动重试" + (tries > 1 ? "（共尝试 " + tries + " 次）" : "") +
+        "，仍然连不上。");
+      lines.push("稍后再试；反复出现请检查当前网络是否稳定、");
+      lines.push("是否有代理或加速器在拦截该地址。");
+    } else {
+      lines.push("等待响应超时。这类超时宿主不会自动重试——");
+      lines.push("因为请求已经送达、重发等于让它重复计算并重复计费。");
+      lines.push("推理型模型思考较慢时，可把插件设置里的超时上限调大，");
+      lines.push("或换响应更快的模型 / 关掉联网搜索减少上下文。");
+    }
+    return lines.join("\n");
+  }
+  if (low.indexOf("unexpected end of stream") >= 0 ||
+      low.indexOf("connection reset") >= 0 ||
+      low.indexOf("broken pipe") >= 0 ||
+      low.indexOf("eof") >= 0 ||
+      low.indexOf("stream was reset") >= 0) {
+    // 这类已经由宿主自动重试过（见 retryable=true）
+    lines.push("连接被对端提前关闭（服务端或中间链路掐断了连接）。");
+    lines.push("这类故障通常是瞬时的，宿主已自动重试" +
+      (tries > 1 ? "（共尝试 " + tries + " 次）" : "") + "。");
+    if (retryable) {
+      lines.push("再点一次大概率就能成功；若反复出现，");
+      lines.push("检查是否有代理/加速器在干扰该域名，或换一个网络环境。");
+    }
+    return lines.join("\n");
+  }
+  if (low.indexOf("unable to resolve host") >= 0 ||
+      low.indexOf("unknownhost") >= 0 ||
+      low.indexOf("nodename nor servname") >= 0) {
+    lines.push("域名解析失败。检查网络是否连通、");
+    lines.push("以及接口地址里的域名是否拼写正确。");
+    return lines.join("\n");
+  }
+  if (low.indexOf("connection refused") >= 0) {
+    lines.push("对端拒绝连接。接口地址的端口可能不对，或服务没有在该地址上监听。");
+    lines.push("自建服务（如 Ollama）请确认服务已启动、地址与端口填写正确。");
+    return lines.join("\n");
+  }
+  if (low.indexOf("ssl") >= 0 || low.indexOf("certificate") >= 0 ||
+      low.indexOf("certpath") >= 0 || low.indexOf("certificat") >= 0 ||
+      low.indexOf("tls") >= 0) {
+    lines.push("TLS/证书握手失败。可能是接口地址用了 http/https 不匹配，");
+    lines.push("或网络中间有设备在拦截 HTTPS。");
+    return lines.join("\n");
+  }
+
+  // 兜底：仍给分类判断 + 重试信息，而不是罗列所有可能
+  if (retryable) {
+    lines.push("临时性网络故障，宿主已自动重试" +
+      (tries > 1 ? "（共尝试 " + tries + " 次）" : "") + "，仍然失败。");
+    lines.push("稍后再试一次；持续失败请检查网络与接口地址。");
+  } else {
+    lines.push("网络请求失败。若刚装好该插件，先确认「允许联网」已开启；");
+    lines.push("若已开启，检查接口地址、密钥以及当前网络是否可用。");
+  }
+  return lines.join("\n");
+}
+
+// ===== 工具 =====
+function preview(s, n) {
+  s = (s || "").replace(/\s+/g, " ");
+  return s.length > n ? s.substring(0, n) + "…" : s;
+}

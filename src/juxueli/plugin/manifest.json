@@ -1,0 +1,43 @@
+{
+  "id": "juxueli",
+  "name": "橘雪莉",
+  "version": "1.0",
+  "apiVersion": 1,
+  "icon": "mood",
+  "priority": 12,
+  "type": "script",
+  "action": "panel",
+  "ui": "frame",
+  "hooks": [],
+  "settings": [
+    {
+      "key": "cols",
+      "label": "每行列数",
+      "type": "select",
+      "options": [
+        "4|4 列（默认）",
+        "5|5 列",
+        "3|3 列"
+      ],
+      "defaultValue": "4",
+      "group": "显示"
+    },
+    {
+      "key": "showHelp",
+      "label": "显示说明页",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "显示",
+      "hint": "在面板最后附一页使用说明。关掉后只有贴纸页。"
+    },
+    {
+      "key": "shareFallback",
+      "label": "直插失败时分享兜底",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "发送",
+      "hint": "直插失败时，自动弹出系统分享面板把动图交出去。关掉则只提示失败，不弹面板。"
+    }
+  ],
+  "description": "橘雪莉表情包（25 个 GIF 动图）。点按即把动图发到当前输入框，缩略图在面板里自己播放。GIF 是通用格式，微信/QQ/浏览器等都能直接显示；目标不支持直插时按设置弹出系统分享。"
+}

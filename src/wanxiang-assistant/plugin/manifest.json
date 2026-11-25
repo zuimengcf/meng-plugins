@@ -1,0 +1,55 @@
+{
+  "id": "wanxiang-assistant",
+  "name": "万象助手",
+  "version": "1.5",
+  "apiVersion": 1,
+  "type": "script",
+  "action": "panel",
+  "ui": "frame",
+  "hooks": [],
+  "icon": "auto_awesome",
+  "settings": [
+    {
+      "key": "prefix",
+      "label": "万象引导符",
+      "type": "select",
+      "defaultValue": "/",
+      "group": "引导符",
+      "hint": "斜杠模式发 /rq 这类命令名；字母 o 模式发数字码（o77），避免 o+字母被拼音吞掉。无数字码的命令仍走斜杠。",
+      "options": [
+        "/|斜杠 /（默认）",
+        "o|字母 o（数字码）"
+      ]
+    },
+    {
+      "key": "returnAfter",
+      "label": "注入后返回键盘",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "点按行为",
+      "hint": "开：点完立刻回键盘，候选栏马上可见（推荐）。关：留在面板里连续点多个命令。"
+    },
+    {
+      "key": "showCode",
+      "label": "按钮上显示注入码",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "点按行为",
+      "hint": "按钮第二行写出实际发出的码（如 /rq），点下去没反应时一眼就能看出问题在码还是在 Rime。"
+    },
+    {
+      "key": "cols",
+      "label": "按钮列数",
+      "type": "select",
+      "defaultValue": "3",
+      "group": "点按行为",
+      "hint": "字大选 2 列，一屏尽可能多看几个选 4 列。",
+      "options": [
+        "2|2 列（字大）",
+        "3|3 列（默认）",
+        "4|4 列（紧凑）"
+      ]
+    }
+  ],
+  "description": "万象 Lua 功能的按钮面板：点一下就把触发码送进编码流，让 Rime 自己出候选。插件零计算、零数据，只做触发码映射——万象更新后按钮永久有效。含日期时间、农历节气节日、小助手、计算器、数字大写、符号表情、数学符号、UUID、随机密码、输入统计等。注入完自动回键盘，候选栏立刻可见。"
+}
