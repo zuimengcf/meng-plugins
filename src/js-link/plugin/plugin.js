@@ -1,16 +1,17 @@
 /*
  * 链接工具 · JS 版（合并原「剪贴板净化」+「链接提取器」）
  *
- * 两种工作模式（manifest.settings.mode）：
+ * 三种工作模式（manifest.settings.mode）：
  *   clean   净化 URL 追踪参数 + 可选镜像转发（原 js-purifier）
  *   extract 从混有 emoji/汉字/干扰符/零宽字符的文本中提取纯链接（原 js-extractor）
+ *   decode  还原 %XX 百分号转码（半截链接/混排文本也能解）
  *
  * 数据驱动：
  *   ctx.rules.paramBlacklist / paramPatterns / domainRules / mirrorRules（来自 rules.json）
  *   ctx.customMirror  用户自定义镜像映射（覆盖/追加内置）
  *
  * 设置在 manifest.settings（宿主注入 ctx.settings，字符串）：
- *   mode             clean / extract
+ *   mode             clean / extract / decode
  *   preserveFragment "true"/"false" 保留 # 片段（clean）
  *   mirrorMode       replace / off / append（clean 的镜像）
  *   repair           "true"/"false" 防爬混淆修复（extract）
@@ -193,6 +194,83 @@ function extractTransform(text, settings) {
   return text; // 无链接可提取，原样返回（宿主判定 ==text 则 NotHandled）
 }
 
+// ===== 模式三：URL 解码（percent-encoding / 百分号转码）=====
+//
+// 【为什么要单独一个模式】上面两个模式的入口都要求文本里有 http：
+// clean 在 transform 里遇到无 http 的文本直接 return text，extract 的
+// URL_REGEX 也要求 https?://。而实际最常见的一类输入是**半截链接**：
+// 只有一串 %E7%9F%A5... 或者域名及路径都被编码了，粘进来后既不是
+// 合法 URL、也不好手写替换。这类文本目前两个模式都束手无策。
+
+/** 判断一段文本里有多少 percent 转义（形如 %E4%B8%AD） */
+function countPercentEscapes(text) {
+  var m = text.match(/%[0-9A-Fa-f]{2}/g);
+  return m ? m.length : 0;
+}
+
+/**
+ * 安全解码：decodeURIComponent 遇到孤立的 % 或非法字节序列会抛 URIError，
+ * 而用户粘进来的文本经常是「编码 + 未编码混排」「截断的半截编码」。
+ * 这里逐段尝试，解不开的地方原样保留，绝不让整段失败。
+ */
+function safeDecode(text) {
+  // 快速路径：没有 % 就没必要解
+  if (text.indexOf('%') < 0) return text;
+  try {
+    return decodeURIComponent(text);
+  } catch (e) {
+    // 慢速路径：按 %XX 序列逐段解，失败的段保留原样
+  }
+  var out = [];
+  var i = 0;
+  var plain = "";  // 累积未编码的普通字符
+  while (i < text.length) {
+    if (text.charAt(i) === '%' && /^[0-9A-Fa-f]{2}$/.test(text.substr(i + 1, 2))) {
+      // 找到一个转义序列，尝试把它和后续连续转义序列作为一整段解码
+      var start = i;
+      var seq = "";
+      while (i < text.length && text.charAt(i) === '%' && /^[0-9A-Fa-f]{2}$/.test(text.substr(i + 1, 2))) {
+        seq += text.substr(i, 3);
+        i += 3;
+      }
+      if (plain) { out.push(plain); plain = ""; }
+      try {
+        out.push(decodeURIComponent(seq));
+      } catch (e2) {
+        // 这段本身不是合法 UTF-8 序列（常见于 GBK 编码或截断）
+        // 退一步逐个字节按 latin1 还原，至少让 %41 这种单字节编码能看懂
+        var one = "";
+        for (var k = 0; k < seq.length; k += 3) {
+          try { one += decodeURIComponent(seq.substr(k, 3)); }
+          catch (e3) { one += seq.substr(k, 3); }
+        }
+        out.push(one);
+      }
+    } else {
+      plain += text.charAt(i);
+      i++;
+    }
+  }
+  if (plain) out.push(plain);
+  return out.join("");
+}
+
+/** 解码模式入口：文本里有足够多的 %XX 才动手，否则原样返回 */
+function decodeTransform(text, settings) {
+  // 阈值：至少 3 个转义序列才当作「这是被编码的文本」。
+  // 单个 % 常见于正常文本（「涨了 50% 」「%」符号本身），不该被当成编码。
+  if (countPercentEscapes(text) < 3) return text;
+  var decoded = safeDecode(text);
+  if (decoded === text) return text;  // 解不动，交给宿主判定 NotHandled
+  // 可选：顺手剥掉解码后暴露出来的追踪参数
+  var alsoClean = (settings.decodeAlsoClean === "true");
+  if (alsoClean && decoded.indexOf("http") >= 0) {
+    var rules = (typeof __RULES__ !== "undefined") ? __RULES__ : null;
+    decoded = cleanTransform(decoded, settings, rules, null);
+  }
+  return decoded;
+}
+
 // ===== 入口 =====
 function transform(text, ctx) {
   if (typeof text !== "string" || text.length === 0) return text;
@@ -200,6 +278,11 @@ function transform(text, ctx) {
   var settings = ctx.settings || {};
   var rules = (typeof __RULES__ !== "undefined") ? __RULES__ : null;
   var mode = settings.mode || "clean";
+
+  // 解码模式必须在「有无 http」判断之前：它要处理的恰恰是没有 http 的串
+  if (mode === "decode") {
+    return decodeTransform(text, settings);
+  }
 
   if (text.indexOf("http") < 0 && mode === "clean") return text; // clean 需先有 http
 

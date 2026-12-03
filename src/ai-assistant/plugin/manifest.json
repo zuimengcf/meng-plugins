@@ -1,7 +1,7 @@
 {
   "id": "ai-assistant",
   "name": "AI 助手",
-  "version": "1.6",
+  "version": "1.7.1",
   "apiVersion": 1,
   "icon": "auto_awesome",
   "priority": 5,
@@ -187,6 +187,14 @@
       "defaultValue": "true",
       "group": "③ 联网搜索",
       "hint": "长句先让模型改写成检索式（多一轮，约慢十几秒）；短问句会自动跳过改写直接搜。"
+    },
+    {
+      "key": "extractContent",
+      "label": "抽取网页正文",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "③ 联网搜索",
+      "hint": "搜索后对最相关的 2 条结果再取一次页面正文（仅 AnySearch 支持）。正文比摘要详细得多，时效性与条件限定类问题更准；代价是多一轮网络请求。"
     },
     {
       "key": "mdSyntax",

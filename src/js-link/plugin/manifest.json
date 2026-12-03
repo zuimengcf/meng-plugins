@@ -1,7 +1,7 @@
 {
   "id": "link-tools",
   "name": "链接工具",
-  "version": "1.3",
+  "version": "1.3.2",
   "apiVersion": 1,
   "icon": "language",
   "priority": 100,
@@ -29,15 +29,26 @@
       "group": "基础",
       "options": [
         "clean|净化追踪参数",
-        "extract|提取纯链接"
-      ]
+        "extract|提取纯链接",
+        "decode|URL 解码（%XX 转码）"
+      ],
+      "hint": "clean 剥除 utm_source、fbclid 等追踪参数；extract 从混杂文字里取出一条纯链接；decode 把 %E4%B8%AD 这类百分号转码还原成中文。粘贴什么样的内容，就切哪个模式。"
     },
     {
       "key": "preserveFragment",
       "label": "保留 # 片段",
       "type": "switch",
       "defaultValue": "true",
-      "group": "基础"
+      "group": "基础",
+      "hint": "链接尾部 # 后面的部分（如文章锚点、单页应用路由）。关掉会连锚点一起丢，只有确定目标是锚点才建议关。仅净化模式生效。"
+    },
+    {
+      "key": "decodeAlsoClean",
+      "label": "解码后净化",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "基础",
+      "hint": "解码后若出现完整链接，顺手剥掉 utm_source 等追踪参数。仅在解码模式生效。"
     },
     {
       "key": "mirrorMode",
@@ -49,15 +60,17 @@
         "off|关闭",
         "replace|替换",
         "append|附加"
-      ]
+      ],
+      "hint": "把净化后的长链换写成短跳转地址。replace 会直接替换原文链接，append 则把镜像地址接在后面保留原链。仅净化模式生效。"
     },
     {
       "key": "repair",
       "label": "防爬混淆修复",
       "type": "switch",
       "defaultValue": "true",
-      "group": "镜像"
+      "group": "镜像",
+      "hint": "有些站点把链接拆成「example[.]com」或用空格/零宽字符隔断来防搬运。开启后先尝试拼回可识别的链接。仅提取模式生效。"
     }
   ],
-  "description": "链接工具：合并原「剪贴板净化」与「链接提取器」两个插件。净化模式清理 URL 追踪参数并支持镜像转发；提取模式从混杂文本中提取纯链接。"
+  "description": "链接工具：合并原「剪贴板净化」与「链接提取器」两个插件。净化模式清理 URL 追踪参数并支持镜像转发；提取模式从混杂文本中提取纯链接；解码模式还原 %XX 百分号转码（支持半截链接与混排文本）。"
 }

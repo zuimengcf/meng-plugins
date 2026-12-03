@@ -30,7 +30,17 @@ var REPLACE = "\uE000REPLACE\uE000";
 // 版本横幅：必须与 manifest.json 的 version 同步。
 // 排版进首屏底部，用户一眼能确认「设备上跑的到底是哪一版」——避免改了代码却
 // 因为包没装上而反复看到旧行为，把时间浪费在错误的方向上。
-var PLUGIN_VERSION = "1.6";
+var PLUGIN_VERSION = "1.7.1";
+
+// 搜索上下文规模上限：一条结果留多少字、一共取几条。
+// 取 8 条是为了让模型有交叉印证的机会；单条 500 字足够覆盖定语与限定条件，
+// 再长只是把上下文预算耗在重复内容上（markdown 正文片段一般在 200~300 字）。
+var SEARCH_MAX_ITEMS = 8;
+var SEARCH_SNIPPET_KEEP = 500;
+// 正文抽取（/v1/extract）单篇与合计的字数上限。
+// 上限口径是 UTF-8 字节：6000 字中文约 18KB，两三篇也远低于回喂预算。
+var EXTRACT_KEEP_CHARS = 6000;
+var EXTRACT_TOTAL_CHARS = 14000;
 
 // ===== 词典默认提示词 =====
 // 三条硬约束，都是实测踩出来的：
@@ -313,12 +323,25 @@ function buildSearchRequest(cfg, query) {
 
   if (p === "anysearch") {
     // 免密钥可用（匿名共享额度）；注册用户可填 key 提升到每日 1000 次独立额度
+    //
+    // 【为什么 format 用 markdown 而不是 json】实测同一查询下，markdown 的
+    // data.results[].content 是 json 版的 1.8~2.6 倍：json 版的 content 几乎
+    // 等于 snippet 的复读，而 markdown 版带小标题、URL 和 Published 行。
+    // 外层响应仍是 JSON，只有 content 字段的内容形式变了。
+    //
+    // 【为什么 max_results 取 8】文档允许 1~10。5 条在「杭州限行」这类查询里
+    // 实测漏掉了关键条款；8 条能带上交叉印证，又不至于把无关结果也吸进来。
+    var hdr = { "Content-Type": "application/json" };
+    var k = (cfg.searchKey || "").trim();
+    // 匿名也能用（共享额度），但文档明确写了 Bearer 认证：填了 key 就必须带上，
+    // 否则额度仍按匿名算，等于白填。
+    if (k) hdr["Authorization"] = "Bearer " + k;
     return {
       id: "search",
       method: "POST",
       url: cfg.searchUrl || "https://api.anysearch.com/v1/search",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: query, max_results: 5, format: "json" })
+      headers: hdr,
+      body: JSON.stringify({ query: query, max_results: SEARCH_MAX_ITEMS, format: "markdown" })
     };
   }
   if (p === "bocha") {
@@ -383,7 +406,7 @@ function buildSearchRequest(cfg, query) {
  * 现在返回 {text, count, reason}：调用方既能拿到可用文本，也能知道为什么是空的。
  */
 function parseSearchResults(cfg, body) {
-  var empty = function (reason) { return { text: "", count: 0, reason: reason }; };
+  var empty = function (reason) { return { text: "", count: 0, reason: reason, items: [] }; };
   if (!body) return empty("empty-body");
   var d;
   try {
@@ -396,38 +419,65 @@ function parseSearchResults(cfg, body) {
   try {
     var p = cfg.searchProvider;
     var items = [];
-    function push(title, snippet) {
-      if (title || snippet) items.push((title || "") + ": " + (snippet || ""));
+
+    // 【取值顺序：长的那份优先】原来一律 snippet || content，等于主动丢掉
+    // 更完整的 content。实测 markdown 格式下 content 是 snippet 的 1.8~2.6 倍，
+    // 且带小标题与 Published 行。改成 pk 取长者，两家都没给时才留空。
+    function pick(a, b) {
+      var x = String(a || "").trim();
+      var y = String(b || "").trim();
+      return y.length > x.length ? y : x;
     }
+    // 单条过长会挤掉别的条目：截到 SEARCH_SNIPPET_KEEP，截断处留标记。
+    function clip(t) {
+      var v = String(t || "").replace(/\s+/g, " ").trim();
+      if (v.length <= SEARCH_SNIPPET_KEEP) return v;
+      return v.substring(0, SEARCH_SNIPPET_KEEP) + "…";
+    }
+    function push(title, bodyText, published) {
+      var t = String(title || "").trim();
+      var c = clip(bodyText);
+      if (!t && !c) return;
+      // 发布时间拼在最前面：模型看到 [2014-05-04] 就不会把旧闻当最新政策。
+      // 各家字段名不同（published_at / publishedDate / date），统一归一化。
+      var stamp = String(published || "").trim();
+      var head = stamp ? "[" + stamp + "] " : "";
+      items.push(head + (t || "") + ": " + c);
+    }
+    // 兼容各家可能用的时间字段名
+    function stampOf(o) {
+      return o.published_at || o.publishedDate || o.publish_date || o.date || "";
+    }
+
     if (p === "anysearch") {
       var rs = (d.data && d.data.results) || d.results || [];
-      for (var i = 0; i < rs.length && i < 5; i++) {
-        push(rs[i].title, rs[i].snippet || rs[i].content || "");
+      for (var i = 0; i < rs.length && i < SEARCH_MAX_ITEMS; i++) {
+        push(rs[i].title, pick(rs[i].content, rs[i].snippet), stampOf(rs[i]));
       }
     } else if (p === "bocha") {
       var vs = (d.data && d.data.webPages && d.data.webPages.value) || [];
-      for (var j = 0; j < vs.length && j < 5; j++) {
-        push(vs[j].name, vs[j].summary || vs[j].snippet || "");
+      for (var j = 0; j < vs.length && j < SEARCH_MAX_ITEMS; j++) {
+        push(vs[j].name, pick(vs[j].summary, vs[j].snippet), stampOf(vs[j]));
       }
     } else if (p === "zhipu") {
       var zs = d.search_result || [];
-      for (var k = 0; k < zs.length && k < 5; k++) {
-        push(zs[k].title, zs[k].content || zs[k].snippet || "");
+      for (var k = 0; k < zs.length && k < SEARCH_MAX_ITEMS; k++) {
+        push(zs[k].title, pick(zs[k].content, zs[k].snippet), stampOf(zs[k]));
       }
     } else if (p === "metaso") {
       var ms = d.webpages || [];
-      for (var m = 0; m < ms.length && m < 5; m++) {
-        push(ms[m].name || ms[m].title, ms[m].snippet || "");
+      for (var m = 0; m < ms.length && m < SEARCH_MAX_ITEMS; m++) {
+        push(ms[m].name || ms[m].title, pick(ms[m].snippet, ms[m].content), stampOf(ms[m]));
       }
     } else if (p === "deepseek") {
       var ds = d.results || [];
-      for (var n = 0; n < ds.length && n < 5; n++) {
-        push(ds[n].name || ds[n].title, ds[n].summary || ds[n].snippet || "");
+      for (var n = 0; n < ds.length && n < SEARCH_MAX_ITEMS; n++) {
+        push(ds[n].name || ds[n].title, pick(ds[n].summary, ds[n].snippet), stampOf(ds[n]));
       }
     } else if (p === "searxng") {
       var ss = d.results || [];
-      for (var s = 0; s < ss.length && s < 5; s++) {
-        push(ss[s].title, (ss[s].content || "").substring(0, 200));
+      for (var s = 0; s < ss.length && s < SEARCH_MAX_ITEMS; s++) {
+        push(ss[s].title, pick(ss[s].content, ss[s].snippet), stampOf(ss[s]));
       }
     }
     // 服务端明确报错（有的搜索 API 用 200 + error 字段表示业务失败）
@@ -435,10 +485,104 @@ function parseSearchResults(cfg, body) {
       var em = d.error.message || d.error.msg || (typeof d.error === "string" ? d.error : "");
       return empty("api-error:" + String(em).substring(0, 80));
     }
-    return { text: items.join("\n"), count: items.length, reason: items.length ? "" : "no-hits" };
+    return { text: items.join("\n"), count: items.length, reason: items.length ? "" : "no-hits", items: items };
   } catch (e) {
     return empty("parse-fail:" + (e && e.message ? e.message : "unknown"));
   }
+}
+
+// ===== 正文抽取（/v1/extract）：把最相关的那几条页面正文取回来 =====
+/**
+ * 【为什么要单独一个接口】/v1/search 给的 content 是「页面摘要片段」，
+ * 单条几百字，定语和限定条件经常被切掉。真问「今年政策改了没」时，
+ * 模型需要读完整段落才能判断，而摘要里只有结论没有依据。
+ *
+ * 【为什么不抽全部】宿主单轮最多 8 个请求、总轮次 5（含改写/搜索/问答已占 3），
+ * 全抽 8 条既超轮次也不划算：检索结果里真正有用的通常就前两三条。
+ * 取前 EXTRACT_MAX_PAGES 条，且只对 anysearch 有效（只有它提供这个接口）。
+ *
+ * 【50,000 字符上限】文档口径是 Unicode 字符，超过在 HTML 场景会插
+ * "...(content truncated)"、在 markdown/JSON 场景直接截断无标记。
+ * 这里再截到 EXTRACT_KEEP_CHARS，因为回喂 ctx、请求体都要过字节预算。
+ */
+var EXTRACT_MAX_PAGES = 2;
+
+/** 该提供商是否支持正文抽取，返回抽取端点或空串 */
+function extractEndpoint(cfg) {
+  if (cfg.searchProvider !== "anysearch") return "";
+  var base = (cfg.searchUrl || "https://api.anysearch.com/v1/search").trim();
+  base = base.replace(/\/+$/, "");
+  // 用户可能把 searchUrl 填成完整端点或镜像根，两种情况都能推出 extract
+  if (/\/v1\/search$/i.test(base)) return base.replace(/\/search$/i, "/extract");
+  if (/\/v1$/i.test(base)) return base + "/extract";
+  return base + "/v1/extract";
+}
+
+/** 从搜索结果里挑要抽正文的 URL（去重、跳过明显无正文的） */
+function extractTargets(cfg, body) {
+  var cites = parseCitations(cfg, body);
+  var out = [];
+  for (var i = 0; i < cites.length && out.length < EXTRACT_MAX_PAGES; i++) {
+    var u = cites[i].url;
+    if (!/^https?:\/\//i.test(u)) continue;
+    // 图片/压缩包等二进制内容 extract 不支持，直接跳过省一个请求
+    if (/\.(png|jpe?g|gif|webp|svg|zip|rar|7z|mp[34]|avi|mov|pdf)(\?|#|$)/i.test(u)) continue;
+    if (out.indexOf(u) < 0) out.push(u);
+  }
+  return out;
+}
+
+/** 构造正文抽取请求（一批，最多 EXTRACT_MAX_PAGES 个） */
+function buildExtractRequests(cfg, body) {
+  var ep = extractEndpoint(cfg);
+  if (!ep) return [];
+  var urls = extractTargets(cfg, body);
+  if (!urls.length) return [];
+  var hdr = { "Content-Type": "application/json" };
+  var k = (cfg.searchKey || "").trim();
+  if (k) hdr["Authorization"] = "Bearer " + k;
+  var reqs = [];
+  for (var i = 0; i < urls.length; i++) {
+    reqs.push({
+      id: "extract" + i,
+      method: "POST",
+      url: ep,
+      headers: hdr,
+      body: JSON.stringify({ url: urls[i] })
+    });
+  }
+  return reqs;
+}
+
+/** 正文抽取响应 → 拼进上下文的文本块（失败/空则返回空串） */
+function parseExtracted(responses) {
+  var parts = [];
+  var total = 0;
+  for (var i = 0; i < responses.length; i++) {
+    var r = responses[i];
+    if (!/^extract\d+$/.test(r.id || "")) continue;
+    if (r.status !== 200) continue;
+    var d;
+    try { d = JSON.parse(r.body || ""); } catch (e) { continue; }
+    var data = d.data || {};
+    var title = String(data.title || "").trim();
+    var url = String(data.url || "").trim();
+    var content = String(data.content || "");
+    if (!content) continue;
+    // 正文里常带导航栏、页脚、广告；压掉连续空白能省一半体积
+    content = content.replace(/\n{3,}/g, "\n\n").trim();
+    if (content.length > EXTRACT_KEEP_CHARS) {
+      content = content.substring(0, EXTRACT_KEEP_CHARS) + "\n…（正文过长已截断）";
+    }
+    if (total + content.length > EXTRACT_TOTAL_CHARS) {
+      content = content.substring(0, Math.max(0, EXTRACT_TOTAL_CHARS - total));
+      if (!content) break;
+      content += "\n…（总预算已满，后续正文略）";
+    }
+    total += content.length;
+    parts.push("【正文】" + title + "  " + url + "\n" + content);
+  }
+  return parts.join("\n\n");
 }
 
 /** 把带截断标记的响应翻译成给用户看的一句话（没有截断则返回空串） */
@@ -706,6 +850,11 @@ function mdOn(settings) {
 function citationsOn(settings) {
   return settings.withCitations === "true";
 }
+/** 正文抽取开关。默认只对 AnySearch 有意义（它是唯一提供 /v1/extract 的提供商），
+ *  其他家即使开了也 buildExtractRequests 返回空数组，不会发出无效请求。 */
+function extractOn(settings) {
+  return settings.extractContent === "true";
+}
 function tokensOn(settings) {
   return settings.showTokens === "true";
 }
@@ -823,7 +972,7 @@ function numberSearchContext(cfg, body) {
   for (var i = 0; i < lines.length; i++) {
     out.push("[" + (i + 1) + "] " + lines[i]);
   }
-  return { text: out.join("\n"), count: info.count, reason: info.reason };
+  return { text: out.join("\n"), count: info.count, reason: info.reason, items: info.items };
 }
 /** usage 统计 → {source, prompt, completion, total, reasoning}。
  *
@@ -1329,6 +1478,14 @@ function buildTestSearchRequest(cfg) {
   if (!req) return null;
   // 换 id，避免和正式流程的 "search" 响应混淆
   req.id = "test-search";
+  // 连通性测试只验通道，不需要 8 条也不用 markdown：正式流程那套参数
+  // 会把响应撑大，测试时反而看不出「通道通不通」这一件事。
+  try {
+    var b = JSON.parse(req.body);
+    b.max_results = 1;
+    delete b.format;
+    req.body = JSON.stringify(b);
+  } catch (e) { }
   return req;
 }
 
@@ -1476,7 +1633,7 @@ function renderPanel(query, ctx) {
       // AI 已答（vision 复用 id="ai" 链路）：结果页由下方 aiResp 分支渲染，
       // 但 featureDef 不认识 "vision"——这里用识图专用 feat 兜住
       var featV = { system: "你是图片识别助手。", text: query || "（识图）", tag: "识图" };
-      return resultScreen(featV, aiRespOf(responses), null, query, settings, null, -1, []);
+      return resultScreen(featV, aiRespOf(responses), null, query, settings, null, -1, [], responses);
     }
     var vreq = buildVisionRequest(settings, ctx, query || "请描述这张图片的内容");
     if (!vreq) {
@@ -1537,7 +1694,7 @@ function renderPanel(query, ctx) {
       if (fbReq) return { type: "net", requests: [fbReq] };
     }
     return resultScreen(feat, aiResp, searchResp, query, settings, refineResp,
-      aiRespIdx, attempts);
+      aiRespIdx, attempts, responses);
   }
 
   var useSearch = settings.useSearch === "true";
@@ -1570,7 +1727,7 @@ function renderPanel(query, ctx) {
     // 搜索构造失败（provider=none/SearXNG 未填地址）：静默降级为直问 AI
   }
 
-  // 阶段 3：搜索响应已回喂（或无需搜索）→ 发 AI 请求
+  // 阶段 3：搜索响应已回喂（或无需搜索）→ 发正文抽取 / 正文已回喂 → 发 AI 请求
   var searchContext = "";
   var searchInfo = null;
   if (searchResp && searchResp.status === 200) {
@@ -1582,6 +1739,28 @@ function renderPanel(query, ctx) {
       var numbered = numberSearchContext(settings, searchResp.body || "");
       if (numbered.count) searchContext = numbered.text;
     }
+
+    // ─── 阶段 3.5：抽正文 ───
+    // 只在「有搜索结果 + 开了抽取 + 还没抽过」时发。抽过（哪怕全部失败）就不再重发，
+    // 否则一旦 extract 端点部署不对，就会每轮重试直到耗完 NET_ROUNDS_MAX。
+    var extractedDone = false;
+    for (var ri = 0; ri < responses.length; ri++) {
+      if (/^extract\d+$/.test(responses[ri].id || "")) { extractedDone = true; break; }
+    }
+    if (!extractedDone && extractOn(settings) && searchInfo.count > 0) {
+      var exReqs = buildExtractRequests(settings, searchResp.body || "");
+      if (exReqs.length) return { type: "net", requests: exReqs };
+      // 没有可抽的 URL（全是图片/压缩包）→ 直接往下走，不多耗一轮
+    }
+
+    // 正文已抽到就并到检索片段后面。正文比摘要详细，放后面是为了让模型
+    // 先看到「有哪几条」，再读详情——顺序反了会先被长文淹没、忽略条目清单。
+    var exText = parseExtracted(responses);
+    if (exText) {
+      searchContext = (searchContext ? searchContext + "\n\n" : "") +
+        "以下是其中几条的完整正文，用于核对细节：\n" + exText;
+    }
+
     // 搜索内容不可用时**必须告诉模型**，否则它会假装有参考信息在那编，
     // 或者对「以下是网络搜索到的参考信息：（空）」感到困惑而瞎猜。
     if (!searchContext) {
@@ -2689,7 +2868,7 @@ function fallbackHint(settings, attempts) {
 }
 
 // ===== 结果屏 =====
-function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiRespIdx, attempts) {
+function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiRespIdx, attempts, responses) {
   if (aiResp.status === 0) {
     var errMsg = aiResp.error || "网络错误";
     // 按根因给「是什么问题 + 该怎么办」。宿主回传的 retryable / attempts
@@ -2816,6 +2995,30 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
       hitNote = "搜索失败（HTTP " + searchResp.status + "），已用模型自身知识回答";
     }
   }
+  // 正文抽取状态：抽了几篇、成功几篇。不写这行的话，用户无法区分
+  // 「没抽」和「抽了但全失败」，也就无从判断该关掉开关还是改配置。
+  var exNote = "";
+  if (extractOn(settings) && searchResp && searchResp.status === 200) {
+    var exTotal = 0, exOk = 0, exChars = 0;
+    var rl = responses || [];
+    for (var ei = 0; ei < rl.length; ei++) {
+      if (!/^extract\d+$/.test(rl[ei].id || "")) continue;
+      exTotal++;
+      if (rl[ei].status === 200) {
+        try {
+          var ed = JSON.parse(rl[ei].body || "");
+          var ec = String((ed.data && ed.data.content) || "");
+          if (ec) { exOk++; exChars += Math.min(ec.length, EXTRACT_KEEP_CHARS); }
+        } catch (e) { }
+      }
+    }
+    if (exTotal === 0) exNote = "正文：未抽取（无可抽 URL）";
+    else if (exOk === 0) exNote = "正文：" + exTotal + " 篇全部失败（不影响结论，仅少一层细节核对）";
+    else exNote = "正文：" + exOk + "/" + exTotal + " 篇成功，约 " + exChars + " 字";
+  } else if (extractOn(settings)) {
+    exNote = "正文：未抽取（本次无搜索结果）";
+  }
+
   var trace = "🔍 原问题：" + (feat.text || "").substring(0, 120);
   // 明示本次是否真的联网：用户经常记不清开关状态，而「答案看着像没搜」
   // 与「确实没搜」是两回事。把状态写出来，省掉一轮互相猜。
@@ -2833,6 +3036,7 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   }
   if (refined) trace += "\n✏️ 检索词（AI 改写）：" + refined;
   if (hitNote) trace += "\n📄 " + hitNote;
+  if (exNote) trace += "\n📑 " + exNote;
   // 「检索」页现在无条件显示：它至少要告诉用户联网开没开，
   // 这信息在任何情况下都有用，不该只在「有改写词或有命中」时才出现。
   tabs.push({ label: "检索", body: { type: "label", text: trace, size: 13 } });
