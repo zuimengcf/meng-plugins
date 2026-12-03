@@ -296,12 +296,26 @@ function decodeBytewise(seq) {
  * 阈值为什么是 3：单个 % 太常见（「涨了 50%」「%」符号本身），
  * 两个也可能只是巧合；三个以上基本可以确定是编码串。
  *
- * 【为什么跳过 URL 内部】链接里合法的 %XX 不能解：
- *   %20 是空格、%E4%B8%AD 是中文路径，解成真空格/汉字后链接反而断掉。
- * 所以只处理 URL 之外的文本段。这样一来，整条被编码的链接
- * （https%3A%2F%2Fexample.com…）因为匹配不上 URL_REGEX，也照样会被解回来。
+ * 【链接内部为什么不无条件解】URL 里的 %XX 分两类，不能一概而论：
+ *
+ *   ① 字母类：%E4%B8%AD 是「中」，%20 是空格的 UTF-8 字节。
+ *      这类解出来只是把同一个值换个写法，语义不变、服务器都认。
+ *   ② 符号类：%26 是字面的 &、%3D 是字面的 =、%2F 是字面的 /。
+ *      它们被转义的目的就是「别被当成分隔符」，解开就等于改结构：
+ *        ?q=%26admin%3D1  →  ?q=&admin=1   （一个参数变成两个）
+ *        /a%2Fb           →  /a/b          （路径多出一级）
+ *        ?x=1%23sec       →  ?x=1#sec      （内容变成锚点）
+ *        ?a=1%2526b       →  ?a=1%26b      （双重解码，可绕过校验）
+ *      这四种都是把能用的链接改坏，甚至可能被利用。
+ *
+ * 所以链接内部只解 ①、保留 ②。这样维基百科那种
+ * /wiki/%E4%B8%AD%E6%96%87 的中文路径能变可读，
+ * 而带 %26 %3D 这类编码的链接一个字元也不会变。
+ *
+ * 例外：开启「只保留链接」时整条链接保持原样（原始编码兼容性最好，
+ * 粘到别处不会因为直接出现汉字而被某些 App 拒收）。
  */
-function decodeIfEncoded(text) {
+function decodeIfEncoded(text, keepUrlRaw) {
   if (countPercentEscapes(text) < 3) return text;
   var out = [];
   var last = 0;
@@ -309,12 +323,60 @@ function decodeIfEncoded(text) {
   URL_REGEX.lastIndex = 0;
   while ((m = URL_REGEX.exec(text)) !== null) {
     if (m.index > last) out.push(safeDecode(text.substring(last, m.index)));
-    out.push(m[0]);
+    out.push(keepUrlRaw ? m[0] : decodeUrlSafe(m[0]));
     last = m.index + m[0].length;
     if (m[0].length === 0) URL_REGEX.lastIndex++;
   }
   if (last < text.length) out.push(safeDecode(text.substring(last)));
   return out.join("");
+}
+
+/** 只解链接里的「字母类」转义：解出来是非 ASCII（汉字/emoji）才替换 */
+function decodeUrlSafe(url) {
+  if (url.indexOf('%') < 0) return url;
+  var out = "";
+  var i = 0;
+  while (i < url.length) {
+    if (url.charAt(i) !== '%' || !/^[0-9A-Fa-f]{2}$/.test(url.substr(i + 1, 2))) {
+      out += url.charAt(i);
+      i++;
+      continue;
+    }
+    // 收集一段连续的 %XX，交给逐字节判定
+    var j = i;
+    var seq = "";
+    while (j < url.length && url.charAt(j) === '%' && /^[0-9A-Fa-f]{2}$/.test(url.substr(j + 1, 2))) {
+      seq += url.substr(j, 3);
+      j += 3;
+    }
+    out += decodeAsciiSafeRun(seq);
+    i = j;
+  }
+  return out;
+}
+
+/** 一段连续 %XX 里，只把解出来是非 ASCII 的字节组换成真字符，其余原样保留 */
+function decodeAsciiSafeRun(seq) {
+  var out = "";
+  var buf = "";
+  var trips = 0;
+  for (var k = 0; k < seq.length; k += 3) {
+    buf += seq.substr(k, 3);
+    trips++;
+    var ch = null;
+    try { ch = decodeURIComponent(buf); } catch (e) { ch = null; }
+    if (ch !== null) {
+      out += (ch.charCodeAt(0) >= 0x80) ? ch : buf;
+      buf = "";
+      trips = 0;
+    } else if (trips >= 4) {
+      // 四个字节还凑不成合法字符，说明是非法序列，吐出头一个继续
+      out += buf.substr(0, 3);
+      buf = buf.substring(3);
+      trips--;
+    }
+  }
+  return out + buf;
 }
 
 // ===== 入口：三段管线 =====
@@ -342,9 +404,10 @@ function transform(text, ctx) {
     settings.extractOnly = "true";
   }
 
-  // ① 解码
+  // ① 解码。开了「只保留链接」就把链接内部的编码原样留着：
+  // 提取结果通常要粘到别处，原始编码的兼容性最好。
   if (settings.autoDecode !== "false") {
-    cur = decodeIfEncoded(cur);
+    cur = decodeIfEncoded(cur, settings.extractOnly === "true");
   }
   // ② 提取（repair 防爬修复在 extractTransform 内部生效）
   if (settings.extractOnly === "true") {
