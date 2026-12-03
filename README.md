@@ -10,7 +10,7 @@
 | [smart-dict](src/smart-dict) | 本地词典（30MB 源码，最大） | [smart-dict-v1.2.meng](dist/smart-dict-v1.2.meng) |
 | [smart-phrases](src/smart-phrases) | 高级短语 | [smart-phrases-v1.14.meng](dist/smart-phrases-v1.14.meng) |
 | [text-tools](src/text-tools) | 文本工具 | [text-tools-v1.2.meng](dist/text-tools-v1.2.meng) |
-| [js-link](src/js-link) | 链接工具：剥追踪参数、从混杂文本取纯链、还原 %XX 转码 | [link-tools-v1.3.2.meng](dist/link-tools-v1.3.2.meng) |
+| [js-link](src/js-link) | 链接工具：还原 %XX 转码、剥追踪参数、可选只保留纯链，三段可任意组合 | [link-tools-v1.4.0.meng](dist/link-tools-v1.4.0.meng) |
 | [repeater](src/repeater) | 复读 | [repeater-v1.1.meng](dist/repeater-v1.1.meng) |
 | [text-to-file](src/text-to-file) | 文本转文件 | [text-to-file-v1.2.meng](dist/text-to-file-v1.2.meng) |
 | [tts-voice](src/tts-voice) | 语音参数 | [tts-voice-v1.3.meng](dist/tts-voice-v1.3.meng) |

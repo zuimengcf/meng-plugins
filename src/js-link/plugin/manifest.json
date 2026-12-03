@@ -1,7 +1,7 @@
 {
   "id": "link-tools",
   "name": "链接工具",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "apiVersion": 1,
   "icon": "language",
   "priority": 100,
@@ -22,55 +22,58 @@
   ],
   "settings": [
     {
-      "key": "mode",
-      "label": "工作模式",
-      "type": "select",
-      "defaultValue": "clean",
-      "group": "基础",
-      "options": [
-        "clean|净化追踪参数",
-        "extract|提取纯链接",
-        "decode|URL 解码（%XX 转码）"
-      ],
-      "hint": "clean 剥除 utm_source、fbclid 等追踪参数；extract 从混杂文字里取出一条纯链接；decode 把 %E4%B8%AD 这类百分号转码还原成中文。粘贴什么样的内容，就切哪个模式。"
-    },
-    {
-      "key": "preserveFragment",
-      "label": "保留 # 片段",
+      "key": "autoDecode",
+      "label": "还原 %XX 转码",
       "type": "switch",
       "defaultValue": "true",
-      "group": "基础",
-      "hint": "链接尾部 # 后面的部分（如文章锚点、单页应用路由）。关掉会连锚点一起丢，只有确定目标是锚点才建议关。仅净化模式生效。"
+      "group": "处理",
+      "hint": "把 %E7%9F%A5%E5%90%8D 这类百分号编码还原成「知名」。链接内部的 %XX 不动，只处理链接之外的文字。文本里少于 3 个转义时不触发，所以「涨了 50%」这类正常文本不受影响。"
     },
     {
-      "key": "decodeAlsoClean",
-      "label": "解码后净化",
+      "key": "autoClean",
+      "label": "剥除追踪参数",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "处理",
+      "hint": "删掉 utm_source、fbclid、spm 这类只用于统计来源的参数，链接本身照旧能打开。"
+    },
+    {
+      "key": "extractOnly",
+      "label": "只保留链接",
       "type": "switch",
       "defaultValue": "false",
-      "group": "基础",
-      "hint": "解码后若出现完整链接，顺手剥掉 utm_source 等追踪参数。仅在解码模式生效。"
+      "group": "处理",
+      "hint": "丢掉链接以外的全部文字，只留下链接本身。会改变你粘贴的内容，所以默认关。只在一整段都是带链接的混乱文本时才建议开。"
     },
     {
       "key": "mirrorMode",
       "label": "链接镜像",
       "type": "select",
       "defaultValue": "off",
-      "group": "镜像",
+      "group": "链接改写",
       "options": [
         "off|关闭",
         "replace|替换",
         "append|附加"
       ],
-      "hint": "把净化后的长链换写成短跳转地址。replace 会直接替换原文链接，append 则把镜像地址接在后面保留原链。仅净化模式生效。"
+      "hint": "把长链换写成镜像域名（如 x.com → fixupx.com）。replace 直接替换原文，append 在后面另起一行保留原链。"
+    },
+    {
+      "key": "preserveFragment",
+      "label": "保留 # 片段",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "链接改写",
+      "hint": "链接尾部 # 后面的部分，如文章锚点、单页应用路由。关掉会连锚点一起丢。"
     },
     {
       "key": "repair",
-      "label": "防爬混淆修复",
+      "label": "防爬混淆还原",
       "type": "switch",
       "defaultValue": "true",
-      "group": "镜像",
-      "hint": "有些站点把链接拆成「example[.]com」或用空格/零宽字符隔断来防搬运。开启后先尝试拼回可识别的链接。仅提取模式生效。"
+      "group": "链接改写",
+      "hint": "有些站点把链接写成 example[.]com 或用零宽字符隔断来防搬运。开启后能识别这类变体。只在「只保留链接」打开时起作用。"
     }
   ],
-  "description": "链接工具：合并原「剪贴板净化」与「链接提取器」两个插件。净化模式清理 URL 追踪参数并支持镜像转发；提取模式从混杂文本中提取纯链接；解码模式还原 %XX 百分号转码（支持半截链接与混排文本）。"
+  "description": "链接工具：粘贴时自动走三段处理——还原 %XX 转码、剥掉 utm 等追踪参数、可选只保留纯链接。三段各自开关，可任意组合。"
 }

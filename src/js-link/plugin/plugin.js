@@ -1,20 +1,25 @@
 /*
  * 链接工具 · JS 版（合并原「剪贴板净化」+「链接提取器」）
  *
- * 三种工作模式（manifest.settings.mode）：
- *   clean   净化 URL 追踪参数 + 可选镜像转发（原 js-purifier）
- *   extract 从混有 emoji/汉字/干扰符/零宽字符的文本中提取纯链接（原 js-extractor）
- *   decode  还原 %XX 百分号转码（半截链接/混排文本也能解）
+ * 三段管线（manifest.settings 各自开关，可任意组合）：
+ *   ① 解码  decodeIfEncoded    %E4%B8%AD → 中文            autoDecode  默认开
+ *   ② 提取  extractTransform   只留链接，丢弃文字           extractOnly 默认关
+ *   ③ 净化  cleanTransform     剥追踪参数 + 镜像域         autoClean   默认开
+ *
+ * 顺序固定不可调换：编码过的链接必须先还原成 http:// 才谈得上提取与净化。
+ * 提取默认关：它会把文字一起丢掉，属于破坏性操作，得用户明确要。
  *
  * 数据驱动：
  *   ctx.rules.paramBlacklist / paramPatterns / domainRules / mirrorRules（来自 rules.json）
  *   ctx.customMirror  用户自定义镜像映射（覆盖/追加内置）
  *
  * 设置在 manifest.settings（宿主注入 ctx.settings，字符串）：
- *   mode             clean / extract / decode
- *   preserveFragment "true"/"false" 保留 # 片段（clean）
- *   mirrorMode       replace / off / append（clean 的镜像）
- *   repair           "true"/"false" 防爬混淆修复（extract）
+ *   autoDecode       "true"/"false" 还原 %XX 转码
+ *   extractOnly      "true"/"false" 只保留链接
+ *   autoClean        "true"/"false" 剥追踪参数
+ *   preserveFragment "true"/"false" 保留 # 片段（净化段）
+ *   mirrorMode       replace / off / append（净化段镜像）
+ *   repair           "true"/"false" 防爬混淆修复（提取段）
  */
 
 var URL_REGEX = /https?:\/\/[^\s"'<>()]+/g;
@@ -237,14 +242,12 @@ function safeDecode(text) {
       try {
         out.push(decodeURIComponent(seq));
       } catch (e2) {
-        // 这段本身不是合法 UTF-8 序列（常见于 GBK 编码或截断）
-        // 退一步逐个字节按 latin1 还原，至少让 %41 这种单字节编码能看懂
-        var one = "";
-        for (var k = 0; k < seq.length; k += 3) {
-          try { one += decodeURIComponent(seq.substr(k, 3)); }
-          catch (e3) { one += seq.substr(k, 3); }
-        }
-        out.push(one);
+        // 这段整体不是合法 UTF-8。常见两种情形：
+        //   ① 中间截断：%E4%B8%AD%E6%96 ── 后两个字节不完整
+        //   ② GBK 编码：%D6%D0%CE%C4 ── decodeURIComponent 只认 UTF-8
+        // 逐字节累积重试：能解开的前缀先吐出去，解不开的尾部原样保留。
+        // 这样「一半中文一半乱码」的串也能拿到其中可读的部分，不会整段丢失。
+        out.push(decodeBytewise(seq));
       }
     } else {
       plain += text.charAt(i);
@@ -255,39 +258,102 @@ function safeDecode(text) {
   return out.join("");
 }
 
-/** 解码模式入口：文本里有足够多的 %XX 才动手，否则原样返回 */
-function decodeTransform(text, settings) {
-  // 阈值：至少 3 个转义序列才当作「这是被编码的文本」。
-  // 单个 % 常见于正常文本（「涨了 50% 」「%」符号本身），不该被当成编码。
-  if (countPercentEscapes(text) < 3) return text;
-  var decoded = safeDecode(text);
-  if (decoded === text) return text;  // 解不动，交给宿主判定 NotHandled
-  // 可选：顺手剥掉解码后暴露出来的追踪参数
-  var alsoClean = (settings.decodeAlsoClean === "true");
-  if (alsoClean && decoded.indexOf("http") >= 0) {
-    var rules = (typeof __RULES__ !== "undefined") ? __RULES__ : null;
-    decoded = cleanTransform(decoded, settings, rules, null);
+/**
+ * 逐字节累积解码：一个连续的 %XX 串解不动时，从前往后一个个喂给
+ * decodeURIComponent，能解多少解多少，解不动的那截原样留下。
+ *
+ * 例：%E4%B8%AD%E6%96 → 中%E6%96
+ *     （%E4%B8%AD 凑成完整的 UTF-8 三字节，%E6%96 只有两字节）
+ */
+function decodeBytewise(seq) {
+  var out = "";
+  var buf = "";   // 当前累积、尚未解开的字节
+  var trips = 0;  // buf 里有几个 %XX
+  for (var k = 0; k < seq.length; k += 3) {
+    buf += seq.substr(k, 3);
+    trips++;
+    try {
+      out += decodeURIComponent(buf);
+      buf = "";
+      trips = 0;
+    } catch (e) {
+      // 还没凑成完整字符，继续等下一个字节；
+      // 但若已积了 4 个字节还解不开，说明这几个字节本就是非法序列，
+      // 立即把首字节吐出去，避免后面合法的字符被拖死。
+      if (trips >= 4) {
+        out += buf.substr(0, 3);
+        buf = buf.substring(3);
+        trips--;
+      }
+    }
   }
-  return decoded;
+  return out + buf;
 }
 
-// ===== 入口 =====
+/**
+ * 解码段：文本里凑够 3 个 %XX 才动手，否则原样返回（无破坏性）。
+ *
+ * 阈值为什么是 3：单个 % 太常见（「涨了 50%」「%」符号本身），
+ * 两个也可能只是巧合；三个以上基本可以确定是编码串。
+ *
+ * 【为什么跳过 URL 内部】链接里合法的 %XX 不能解：
+ *   %20 是空格、%E4%B8%AD 是中文路径，解成真空格/汉字后链接反而断掉。
+ * 所以只处理 URL 之外的文本段。这样一来，整条被编码的链接
+ * （https%3A%2F%2Fexample.com…）因为匹配不上 URL_REGEX，也照样会被解回来。
+ */
+function decodeIfEncoded(text) {
+  if (countPercentEscapes(text) < 3) return text;
+  var out = [];
+  var last = 0;
+  var m;
+  URL_REGEX.lastIndex = 0;
+  while ((m = URL_REGEX.exec(text)) !== null) {
+    if (m.index > last) out.push(safeDecode(text.substring(last, m.index)));
+    out.push(m[0]);
+    last = m.index + m[0].length;
+    if (m[0].length === 0) URL_REGEX.lastIndex++;
+  }
+  if (last < text.length) out.push(safeDecode(text.substring(last)));
+  return out.join("");
+}
+
+// ===== 入口：三段管线 =====
+//
+// 【为什么不再有「工作模式」】
+// 早期版本把净化/提取/解码做成三选一的下拉框，用户粘进来一段东西，
+// 得先自己判断该切哪个模式。这是把实现上的分支暴露成了用户负担：
+// 三件事本身并不冲突，只是先后顺序问题。
+// 现在固定成一条管线，每段单独开关：
+//   ① 解码  %E4%B8%AD → 中文     （无破坏性，默认开）
+//   ② 提取  只留链接，丢弃文字   （会丢文字，默认关）
+//   ③ 净化  剥追踪参数 + 镜像域  （无破坏性，默认开）
+//
+// 顺序不能换：编码过的链接必须先还原成 http:// 才谈得上提取和净化。
 function transform(text, ctx) {
   if (typeof text !== "string" || text.length === 0) return text;
   ctx = ctx || {};
   var settings = ctx.settings || {};
   var rules = (typeof __RULES__ !== "undefined") ? __RULES__ : null;
-  var mode = settings.mode || "clean";
+  var cur = text;
 
-  // 解码模式必须在「有无 http」判断之前：它要处理的恰恰是没有 http 的串
-  if (mode === "decode") {
-    return decodeTransform(text, settings);
+  // 兼容 1.3.x 的 mode 设置：老用户若选过 extract，继续按提取处理。
+  // 只在 extractOnly 未写入时推断，避免宿主写默认值后误覆盖用户意图。
+  if (settings.extractOnly === undefined && settings.mode === "extract") {
+    settings.extractOnly = "true";
   }
 
-  if (text.indexOf("http") < 0 && mode === "clean") return text; // clean 需先有 http
-
-  if (mode === "extract") {
-    return extractTransform(text, settings);
+  // ① 解码
+  if (settings.autoDecode !== "false") {
+    cur = decodeIfEncoded(cur);
   }
-  return cleanTransform(text, settings, rules, ctx.customMirror);
+  // ② 提取（repair 防爬修复在 extractTransform 内部生效）
+  if (settings.extractOnly === "true") {
+    cur = extractTransform(cur, settings);
+  }
+  // ③ 净化 + 镜像
+  if (settings.autoClean !== "false") {
+    cur = cleanTransform(cur, settings, rules, ctx.customMirror);
+  }
+
+  return cur;
 }
