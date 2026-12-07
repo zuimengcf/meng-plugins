@@ -1,17 +1,101 @@
 # 梦输入法 · 插件仓库
 
-| 目录 | 说明 | 安装包 |
-|---|---|---|
-| [ai-assistant](src/ai-assistant) | AI 助手：润色、回复、词典、联网、识图、生图、用量结算、历史留存 | [ai-assistant-v1.7.1.meng](dist/ai-assistant-v1.7.1.meng) |
-| [wanxiang-assistant](src/wanxiang-assistant) | 万象助手：面板工具集（历法、历史查询等） | [wanxiang-assistant-v1.5.meng](dist/wanxiang-assistant-v1.5.meng) |
-| [juxueli](src/juxueli) | 橘雪莉 GIF 表情包（25 个动图） | [juxueli-v1.0.meng](dist/juxueli-v1.0.meng) |
-| [stickers-tieba](src/stickers-tieba) | 贴吧表情 | [stickers-tieba-v1.4.meng](dist/stickers-tieba-v1.4.meng) |
-| [art-symbols](src/art-symbols) | 艺术字·符号面板 | [art-symbols-v1.7.meng](dist/art-symbols-v1.7.meng) |
-| [smart-dict](src/smart-dict) | 本地词典（30MB 源码，最大） | [smart-dict-v1.2.meng](dist/smart-dict-v1.2.meng) |
-| [smart-phrases](src/smart-phrases) | 高级短语 | [smart-phrases-v1.14.meng](dist/smart-phrases-v1.14.meng) |
-| [text-tools](src/text-tools) | 文本工具 | [text-tools-v1.2.meng](dist/text-tools-v1.2.meng) |
-| [js-link](src/js-link) | 链接工具：还原 %XX 转码、剥追踪参数、可选只保留纯链，三段可任意组合 | [link-tools-v1.4.0.meng](dist/link-tools-v1.4.0.meng) |
-| [repeater](src/repeater) | 复读 | [repeater-v1.1.meng](dist/repeater-v1.1.meng) |
-| [text-to-file](src/text-to-file) | 文本转文件 | [text-to-file-v1.2.meng](dist/text-to-file-v1.2.meng) |
-| [tts-voice](src/tts-voice) | 语音参数 | [tts-voice-v1.3.meng](dist/tts-voice-v1.3.meng) |
-| [auto-pair](src/auto-pair) | 成对输入（引号/括号） | [auto-pair-v1.3.meng](dist/auto-pair-v1.3.meng) |
+[梦输入法](https://github.com/zuimengcf)（`com.meng.ime`）的官方插件源码与发布产物。
+
+插件是纯文本的（`manifest.json` + `plugin.js` + 可选数据文件），打成 `.meng`（本质是 zip）后装进输入法。不随主程序内置，随发随装，不用更新 APK。
+
+---
+
+## 安装插件
+
+1. 从下面表格里点插件名，下载对应 `.meng` 文件
+2. 输入法 → 设置 → 插件 → **安装插件** → 选刚下载的文件
+
+也可以在设置里点「插件仓库」直接跳到这里。
+
+安装时会重算包的内容指纹：命中官方指纹表显示「官方」，未命中显示「第三方」——后者代表「这个包不是官方发布的」，不代表不能用。
+
+---
+
+## 插件列表
+
+| 插件 | 说明 | 版本 | 下载 |
+|---|---|---|---|
+| **AI 助手** | 润色、回复、词典、联网搜索（带链接直抓）、识图、生图、用量结算、历史留存。支持 `ss 内容` 直接联网搜索、`ai 内容` 直接提问的关键词模式，无需点面板 | 1.10 | [`.meng`](dist/ai-assistant-v1.10.meng) |
+| **二维码与条码** | 生成（样式可调 / 可加 logo / 可铺背景照片）、识别（剪切板或导入图片）。照片铺满方案下二维码只盖模块中心 1/9，照片几乎原样保留 | 1.10 | [`.meng`](dist/barcode-v1.10.meng) |
+| **万象助手** | 万象 Lua 功能的按钮面板：点一下把触发码送进编码流，让 Rime 自己出候选。插件零计算、零数据，万象更新后按钮永久有效 | 1.11 | [`.meng`](dist/wanxiang-assistant-v1.11.meng) |
+| **链接工具** | 粘贴时自动还原 `%XX` 转码、剥掉 `utm_*` 等追踪参数、可选只保留纯链接。三段各自开关，可任意组合 | 1.6 | [`.meng`](dist/link-tools-v1.6.meng) |
+| **本地词典** | 47 万条中英词库（热点百科、中文词库、英文 Rime 过滤版、白霜词条、游戏/ACG/人物/AI/品牌分类）。打开面板即以输入框全文为查询词，点按上屏释义 | 1.2 | [`.meng`](dist/smart-dict-v1.2.meng) |
+| **贴吧表情** | 93 张 webp 贴纸按序分组展示，点按直接以图片发送 | 1.5 | [`.meng`](dist/stickers-tieba-v1.5.meng) |
+| **橘雪莉** | 25 个 GIF 动图表情包，缩略图在面板里自己播放 | 1.0 | [`.meng`](dist/juxueli-v1.0.meng) |
+| **文本工具** | 粘贴时做文本处理，支持自定义镜像与拼音标注 | 1.2 | [`.meng`](dist/text-tools-v1.2.meng) |
+| **高级短语** | 定式文短语面板：输入框内容嵌入句式，点按上屏整句。含整活/夸夸/吐槽/消息体/通知等句式 | 1.14 | [`.meng`](dist/smart-phrases-v1.14.meng) |
+| **艺术字·符号面板** | 氛围组合、爱心组合、网名装饰、列表/框式模板、分隔线、装饰框、颜文字、花体短语等整串成品，点按直接上屏 | 1.7 | [`.meng`](dist/art-symbols-v1.7.meng) |
+| **成对输入** | 敲左符号自动补右并把光标停在中间，有选区时把选中内容包起来，光标右边已是右符号则跳过。六类符号各自开关 | 1.3 | [`.meng`](dist/auto-pair-v1.3.meng) |
+| **文本转文件** | 把输入框内容（空则剪贴板）导出为 txt/md/html 并弹系统分享。自动识别模式按内容判断 md/html 语法 | 1.2 | [`.meng`](dist/text-to-file-v1.2.meng) |
+| **复读** | 读输入框内容，点按倍数重复 N 次替换上屏 | 1.2 | [`.meng`](dist/repeater-v1.2.meng) |
+| **语音参数** | 语音发送的合成参数：语速、音调、输出格式、发送兜底 | 1.4 | [`.meng`](dist/tts-voice-v1.4.meng) |
+
+只有 `链接工具`、`文本工具`、`成对输入` 三个挂 hook（粘贴 / 敲键时触发），其余都是「被点开才算」，对输入没有额外开销。
+
+---
+
+## 开发插件
+
+完整指南在 **[src/README.md](src/README.md)**：插件结构、`manifest.json` 全部字段、`settings` 设置项、宿主通用 API（面板渲染 / commit 通道 / 数据注入 / 粘贴变换）。
+
+最小插件只需要两个文件：
+
+```
+my-plugin/plugin/
+├── manifest.json    # id / 名称 / 设置项 / 菜单
+└── plugin.js        # 逻辑（QuickJS 沙箱，标准 ECMAScript）
+```
+
+放好之后在本仓库根目录执行：
+
+```bash
+python3 tools/meng_pack.py my-plugin
+```
+
+产物是 `dist/<id>-v<版本>.meng`，同时自动追加一行到 `dist/RELEASES.tsv` 台账。
+
+`src/` 下每个插件目录都有一份 `README.md`，写它解决的问题、实现要点与配置项说明，可以拿来当参考。
+
+---
+
+## 打包与版本号
+
+| 工具 | 用途 |
+|---|---|
+| `tools/meng_pack.py` | 打包 + 算内容指纹 + 登记台账 |
+| `tools/meng_fingerprint.py` | 单算某个包的指纹 |
+| `tools/build_dict_db.py` | 离线预建 `smart-dict` 的 SQLite 词库 |
+
+**版本号有两种：**
+
+- **`x.y`** —— 正式版。指纹登记进宿主内置的官方表 → 安装时显示「官方」
+- **`x.y.z`** —— 每夜版。不登记指纹 → 显示「第三方」，随发随装，**不需要发版 APK 更新指纹表**
+
+每夜版转正式时收编：`1.3.1` → `1.4` 并登记指纹。
+
+**打包是可复现的**：zip 时间戳固定，源码不变则产物字节级不变，指纹稳定。这样用户侧重算指纹比对就能判断包有没有被改过。
+
+指纹算法：zip 内全部条目按名字典序排序，逐条 `name:sha256(content)\n` 拼接后整体 sha256。与压缩参数、时间戳无关，改任何一个字节即失配。
+
+---
+
+## 运行时数据
+
+插件装到设备后，宿主在 `files/plugins/<id>/` 下管理运行时产物：
+
+- `dict.db` —— 词典插件的 SQLite 缓存，从 `dict_*.txt` 懒构建
+- `store.json` —— 插件经 STORE 通道落盘的数据（如 AI 历史记录）
+
+这些**不在 `.meng` 包内**，插件升级时按白名单保值搬迁，配置和历史都不会丢。
+
+---
+
+## 许可
+
+各插件源码与主程序一致，采用 **LGPL-2.1-or-later**。详见主程序仓库的许可说明。

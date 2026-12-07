@@ -334,6 +334,20 @@ function decodeIfEncoded(text, keepUrlRaw) {
 /** 只解链接里的「字母类」转义：解出来是非 ASCII（汉字/emoji）才替换 */
 function decodeUrlSafe(url) {
   if (url.indexOf('%') < 0) return url;
+  // 查询串与路径段分开处理，判据不同：
+  //   - 路径段：保持原样（%2F 在路径里可能被服务端当作分隔符校验）
+  //   - 查询串：额外做一次「RFC 允许字面量」的规范化（见 decodeQuerySafe）
+  var q = url.indexOf('?');
+  if (q >= 0) {
+    return decodeRunsAsciiSafe(url.substring(0, q + 1)) +
+      decodeQuerySafe(decodeRunsAsciiSafe(url.substring(q + 1)));
+  }
+  return decodeRunsAsciiSafe(url);
+}
+
+/** 逐段 %XX：解出来是非 ASCII（汉字/emoji）才替换，其余原样保留 */
+function decodeRunsAsciiSafe(url) {
+  if (url.indexOf('%') < 0) return url;
   var out = "";
   var i = 0;
   while (i < url.length) {
@@ -377,6 +391,73 @@ function decodeAsciiSafeRun(seq) {
     }
   }
   return out + buf;
+}
+
+/**
+ * query 段里可以安全还原成字面量的 ASCII 字符。
+ *
+ * 判据有两条，必须**同时**满足：
+ *
+ *   ① 还原后不改变「服务端看到的参数结构」
+ *   ② 还原后不改变「本插件自己认得出的链接边界」
+ *
+ * 只按 ① 划定会踩坑：`(` `)` `'` 三个字符在绝大多数解析器里都是无害的，
+ * 但 URL_REGEX 是 /https?:\/\/[^\s"'<>()]+/  —— 它把 `" ' < > ( )` 当作
+ * 链接的终止符。一旦把 %28/%29/%27 解成字面，下一段（净化/提取）用这个正则
+ * 重新扫文本时，链接就会在括号处被截断：`?u=…a(b)c&utm_source=wx` 里
+ * 后半截 utm_source 落到了匹配范围之外，于是「该剥的参数没剥掉」。
+ * 所以白名单必须与 URL_REGEX 的排除集取交集，这是本文件内部的自洽约束。
+ *
+ *   可还原（谁也不受影响）：
+ *     : @          pchar 普通字符，还原即标准化 —— 这条链接靠的就是它
+ *     /            query 里也是普通字符（路径分隔符只在 ? 之前有意义）
+ *     ?            RFC 3986 允许出现在 query 内；实测解开与不解，服务端
+ *                  解出的参数值完全一致（浏览器只认第一个 ?，后续的都算值）
+ *     ! $ *        无害 sub-delims
+ *     - . _ ~      unreserved，本不该被编码
+ *
+ *   不可还原：
+ *     & =          参数分隔（一解就多出一个参数）
+ *     #            锚点起点（浏览器从此处切断，后面内容不再发给服务器）
+ *     %            双重编码入口（%2526 → %26 → &，逐层解会绕过服务端校验）
+ *     +            form 编码里代表空格；%2B 是字面加号，解成 + 被读成空格
+ *     ; ,          历史上被当过参数分隔符（matrix param），解读因服务端而异
+ *     " ' < > ( )  本插件 URL_REGEX 的链接终止符，解开会截断链接（见上）
+ *     空格及控制字符  字面放不进 URL；浏览器/curl 直接报非法
+ */
+var QUERY_DECODABLE = ":/@?!$*-._~";
+
+/**
+ * 只规范化 query 段里的「结构性无害」转义：%3A→:、%2F→/、%40→@。
+ *
+ * 【本函数存在的理由】原实现只有一条规则「ASCII 一律不解」，本意是防 `%26`/`%3D`
+ * 这类分隔符被解开，但把 `%3A` `%2F` 也一起禁止了。结果是像
+ *   …/proxy/image?url=https%3A%2F%2Fi.pximg.net%2F…
+ * 这种「整个内层链接被转义进参数」的地址，一个字符都不还原，看起来像没生效。
+ * 实测解与不解取回的字节完全一致（md5 相同），说明还原 `:` `/` 纯属规范化。
+ * 这里按上表的白名单放行，`&`/`=`/`#`/`%`/`+` 仍然一个都不动。
+ */
+function decodeQuerySafe(query) {
+  if (query.indexOf('%') < 0) return query;
+  var out = "";
+  var i = 0;
+  while (i < query.length) {
+    if (query.charAt(i) !== '%' || !/^[0-9A-Fa-f]{2}$/.test(query.substr(i + 1, 2))) {
+      out += query.charAt(i);
+      i++;
+      continue;
+    }
+    var code = parseInt(query.substr(i + 1, 2), 16);
+    var ch = String.fromCharCode(code);
+    // 只处理 ASCII 且在白名单内的：非 ASCII 已由 decodeRunsAsciiSafe 处理过
+    if (code < 0x80 && QUERY_DECODABLE.indexOf(ch) >= 0) {
+      out += ch;
+    } else {
+      out += query.substr(i, 3);
+    }
+    i += 3;
+  }
+  return out;
 }
 
 // ===== 入口：三段管线 =====

@@ -32,6 +32,278 @@ function renderPanel(query, ctx) {
   var K = "\uE004KEYS\uE004";
   // 通用写设置通道前缀（必须与宿主 SETTINGS_PREFIX 逐字符一致）
   var S = "\uE003SETTING\uE003";
+  // 引擎 action 激活通道（必须与宿主 PluginPanelWindow.ACT_PREFIX 逐字符一致）
+  var A = "\uE00AACT\uE00A";
+  // ACTION 二级页通道（与宿主 ACTION_PREFIX 一致）
+  var P = "\uE002ACTION\uE002";
+
+  // 开关显示名：只是标签，不参与逻辑。未知 option 原样显示，
+  // 保证万象以后新增的开关也能出现（不会因为没翻译就被藏起来）。
+  // 【必须声明在使用之前】开关页分支在文件靠前的 return 路径里就会用到它，
+  // 放到末尾会因为 var 提升拿到 undefined。
+  var NAMES = {
+    comment_off: "注释", tone_hint: "注释", toneless_hint: "注释",
+    raw_input: "编码", tone_display: "编码", full_pinyin: "编码",
+    s2s: "简繁", s2t: "简繁", s2hk: "简繁", s2tw: "简繁",
+    super_tips: "提示", abbrev: "简码",
+    charset_filter: "字集", char_priority: "排序",
+    ascii_punct: "标点", full_shape: "全角",
+    emoji: "表情", english: "英文", english_chinese: "英译中",
+    context_reorder: "上下文"
+  };
+
+  // ===== 二级页：由 action 参数决定当前停在哪个子页 =====
+  // page 缺省 = 首屏（tabs）；"switch" = 开关列表；"sub" = 某个多态开关的档位页
+  var act = ctx.action || {};
+  var page = act.page || "";
+
+  // ============ 子页：多态开关的档位（注释/编码/简繁） ============
+  // 数据来自 ctx.actions，按 id 找回那个 action（id 在 fcitx 内唯一且稳定）
+  if (page === "sub") {
+    var all = ctx.actions || [];
+    var target = null;
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].id === act.aid) { target = all[i]; break; }
+    }
+    var cells = [];
+    // 返回键放最上面。
+    // 【为什么不再放底部】二级页（档位、数据条目）动辄几十条，要往下翻；
+    // 返回压在最后一个，退出前必须一路滑到底，等于每次退出都要先滚一遍。
+    cells.push(cell("← 返回开关", P + JSON.stringify({ page: "switch" })));
+    if (target && target.menu) {
+      for (var j = 0; j < target.menu.length; j++) {
+        var m = target.menu[j];
+        cells.push({
+          text: (m.isChecked ? "✓ " : "　") + (m.shortText || ("档 " + (j + 1))),
+          commit: A + JSON.stringify({ id: m.id })
+        });
+      }
+    }
+    return {
+      type: "tabs",
+      tabs: [{ label: target ? (target.shortText || "选择") : "选择", body: { type: "grid", cols: 1, cells: cells } }]
+    };
+  }
+
+  // ============ 子页：开关列表 ============
+  if (page === "switch") {
+    var list = (ctx.actions || []).filter(isSchemaSwitch);
+    if (!list.length) {
+      // 没有 fcitx action（引擎未起 / 当前不是万象方案）：
+      // 不编假数据，只留一个返回入口。空态是真实信息，说明当前方案没有可切开关。
+      return {
+        type: "tabs",
+        tabs: [{
+          label: "开关", body: {
+            type: "grid", cols: 1, cells: [
+              { text: "← 返回", commit: P + JSON.stringify({ page: "" }) },
+              { text: "当前方案没有可切换的开关", commit: "" }
+            ]
+          }
+        }]
+      };
+    }
+    var swCells = [];
+    // 返回键放最上面，理由同档位页：开关多的时候不必滚到底才能退出
+    swCells.push(cell("← 返回", P + JSON.stringify({ page: "" }), 2));
+    for (var k = 0; k < list.length; k++) {
+      swCells.push(switchCell(list[k]));
+    }
+    return {
+      type: "tabs",
+      tabs: [{ label: "开关", body: { type: "grid", cols: 2, cells: swCells } }]
+    };
+  }
+
+  // ============ 子页：数据类目（车牌 / 化学 / 化学式 / 人物） ============
+  // 数据全部来自万象，插件不带任何快照：
+  //   宿主开面板前按 manifest.rimeLua 把 lua/data/tips_show.txt 转成 dict_*.txt
+  //   → 点类目时让宿主去查词典 → 结果塞进 ctx.results → 这里画成按钮
+  //
+  // 四类的「点了做什么」根本不同，不能统一处理：
+  //   车牌   词=号段码（粤S）  def=地名            点 → 上屏词本身
+  //   人物   词=名（平原君）    def=别名            点 → 上屏词本身
+  //   化学   词=元素名（氢）    def=万象触发码（/hxh） 点 → 注入 def 里的码
+  //   化学式 词=化学式（AgCl）  def=中文名          点 → 上屏词本身
+  //
+  // 【上屏方式为什么必须分】这四类里只有「化学」的 def 是触发码；
+  // 其余三类的 def 是释义（地名/别名/中文名），把它当码注入会打出乱码。
+  // 所以按 act.mode（word / code）决定点条目时发什么，而不是一律 K + word。
+  //
+  // 【为什么每条指令都要带 src】四类数据全部汇进宿主同一张 dict 表。
+  // 查询若不限定来源，子串匹配和释义反查会把别类数据一起捞出来——
+  // 用户点「车牌」翻到一半却看见「氢」。src 是词典文件名（dict_car.txt 等），
+  // 是宿主落盘的产物名，属于文件事实，不含任何业务语义。
+  if (page === "data") {
+    var cat = act.cat || "";
+    var q = act.q || "";
+    var src = act.src || "";
+    var title = act.title || "数据";
+    var mode = act.mode || "word";
+    var rows = ctx.results || [];
+    var dCells = [];
+
+    // 分组首屏：act.q 等于哨兵词时列出分组。
+    // 【为什么首屏也要发 q】宿主只在查询词非空时才查词典；
+    // q 为空它直接返回空数组，分组永远显示不出来。
+    // 【为什么有些类目没有这一屏】化学元素 119 条、元素名首字两两不同，
+    // 按首字分组每组只有 1 条，两级页反而多一次点击——这类走 all:true 列全。
+    if (cat && q === cat) {
+      // 返回键放最上面，理由同开关页：分组多的时候不必滚到底才能退出
+      dCells.push({ text: "← 返回", commit: P + JSON.stringify({ page: "" }), span: 4 });
+      dCells.push({ text: "— " + title + " —", commit: "", span: 4 });
+      if (!rows.length) {
+        dCells.push({
+          text: "没有取到数据。宿主会在每次开面板前把万象的 lua/data/tips_show.txt "
+            + "同步成词典；刚装好或刚更新万象时，关掉面板重开一次即可。"
+            + "仍为空说明当前方案不是万象。",
+          commit: "", span: 4
+        });
+      }
+      for (var di = 0; di < rows.length; di++) {
+        var dg = rows[di];
+        var gw = dg.word == null ? "" : String(dg.word);
+        var gname = dg.def == null ? "" : String(dg.def);
+        // 索引行的 def 就是分组字；def 缺失时从 word 剥掉哨兵前缀兜底
+        if (!gname && gw.indexOf(cat) === 0) gname = gw.substring(cat.length);
+        if (!gname) continue;
+        dCells.push({
+          text: gname,
+          commit: P + JSON.stringify({
+            page: "data", cat: cat, q: gname, title: title, src: src, mode: mode
+          }),
+          span: 1
+        });
+      }
+      return {
+        type: "tabs",
+        tabs: [{ label: title, body: { type: "grid", cols: 4, cells: dCells } }]
+      };
+    }
+
+    // 条目页：一行一条，点一下按 mode 处理
+    // 标题带条数：化学 119 条、化学式 249 条都是一次列全，用户需要知道
+    // 「就这么些」还是「还在往下翻」。宿主有 panelMax 截断上限（本插件声明 300），
+    // 条数写着 300 却没找到目标，就是被截断了——一眼能看出来，不必猜。
+    //
+    // 返回键在最上面：条目页最长（化学式 249 条），压在底部等于
+    // 每次退出都要先滚过两百多行。有分组的回到分组首屏，无分组的直接回根。
+    var backAct = { page: "" };
+    if (cat) backAct = { page: "data", cat: cat, q: cat, title: title, src: src, mode: mode };
+    dCells.push({
+      text: cat ? "← 返回分组" : "← 返回",
+      commit: P + JSON.stringify(backAct),
+      span: 4
+    });
+    dCells.push({
+      text: "— " + title + (q ? " · " + q : "") + (rows.length ? " · " + rows.length + " 条" : "") + " —",
+      commit: "", span: 4
+    });
+    var shown = 0;
+    for (var ri = 0; ri < rows.length; ri++) {
+      var it = rows[ri];
+      var w = it.word == null ? "" : String(it.word);
+      var d = it.def == null ? "" : String(it.def);
+      // 索引行会混进来（子串匹配把 __cat_粤 也命中），它们是索引不是词条
+      if (w.indexOf("__cat") === 0) continue;
+      if (!w) continue;
+      // 显示与提交分开：
+      //   显示 = 词　释义（两段都看得见，用户能对上自己在找什么）
+      //   提交 = mode=code 且 def 是 / 开头的触发码 → 注入那个码
+      //          否则 → 注入词本身
+      var isCode = (mode === "code") && d.charAt(0) === "/";
+      dCells.push({
+        text: w + (d ? "　" + d : ""),
+        commit: K + (isCode ? d : w),
+        span: 2
+      });
+      shown++;
+    }
+    if (!shown) dCells.push({ text: "没有查到条目", commit: "", span: 4 });
+    return {
+      type: "tabs",
+      tabs: [{ label: title, body: { type: "grid", cols: 4, cells: dCells } }]
+    };
+  }
+
+  /**
+   * 这条 action 是不是「万象 schema 注册的开关」。
+   *
+   * 【为什么要筛】ctx.actions 是引擎状态条的全量 action，不只是 switches：
+   * 里面还混着 fcitx-rime-im（方案菜单）、fcitx-rime-deploy（部署）、
+   * fcitx-rime-sync（同步）、fcitx-rime-separator。这些不是开关，
+   * 摆进「方案开关」页会被画成「部署 开/关」，点了还会触发一次部署。
+   *
+   * 【怎么认】schema 开关的注册名固定是 fcitx-rime-<schema>-<option>
+   * （多态开关的父项是 fcitx-rime-<schema>-select-<option>）。
+   * 引擎级条目的名字是 fcitx-rime-<单词>，剥掉前缀后没有第二段。
+   * 所以「剥掉 fcitx-rime- 之后还含 -」就是 schema 开关。
+   *
+   * 【与 manifest.statusAreaHide 必须同源】这里留下哪些，
+   * 「更多」面板就隐藏哪些（那边用同一条规则的通配 fcitx-rime-*-*）。
+   * 两处不一致 → 要么重复出现，要么两边都找不到。
+   */
+  function isSchemaSwitch(a) {
+    var n = (a && a.name) || "";
+    if (n.indexOf("fcitx-rime-") !== 0) return false;
+    return n.substring("fcitx-rime-".length).indexOf("-") > 0;
+  }
+
+  /**
+   * 单个开关按钮：
+   *  两态（表情/提示/简码/字集/排序/标点/全角）→ 直接激活 id，fcitx 自己翻转；
+   *  多态（注释三态/编码三态/繁简四态）→ 进二级页选档，因为要点具体的档位。
+   * 名称与当前态都从 shortText 里取，不硬编码——万象改名/加档，按钮跟着变。
+   */
+  function switchCell(a) {
+    var opt = optionName(a.name);
+    var label = NAMES[opt] || opt;
+    // shortText 形如「注释关 → 有声调」/「表情关 → 表情开」，箭头左边是当前态
+    var cur = currentOf(a);
+    if (a.menu && a.menu.length) {
+      return cell(label + "\n" + cur, P + JSON.stringify({ page: "sub", aid: a.id }));
+    }
+    return cell(label + "\n" + cur, A + JSON.stringify({ id: a.id }));
+  }
+
+  /** 注册名 fcitx-rime-<schema>-<option> → option 部分 */
+  function optionName(name) {
+    var n = name || "";
+    var i = n.lastIndexOf("-");
+    return i > 0 ? n.substring(i + 1) : n;
+  }
+
+  /**
+   * 当前档位文案。三个来源，优先顺序有讲究：
+   *
+   *  1. 多态开关的菜单项（注释三态/编码/繁简）：子项是 SimpleAction，
+   *     真的带 checkable 语义，isChecked 可信 —— 直接取被勾中的那一项。
+   *  2. 两态开关：读 shortText 箭头左侧。
+   *     【为什么这是唯一可靠来源】万象的 switches 由 rimeaction.cpp 注册成
+   *     ToggleAction / SelectAction，两者都只覆写了 shortText/icon/snapshotOption，
+   *     **没有覆写 isCheckable()**，于是 ActionEntity 里 isCheckable / isChecked
+   *     恒为 false（fcitx::Action 基类默认值）。拿 isChecked 判断两态开关，
+   *     结果永远是「关」——不管它其实是开还是关。
+   *     ToggleAction::shortText 返回「开词 → 关词」或「关词 → 开词」，
+   *     箭头左边是当前态；SelectAction::shortText 直接返回当前选中的档位文字。
+   *  3. 都取不到（shortText 为空）→ 返回「—」而不是「关」。
+   *     shortText 为空只发生在 optionValue() 拿不到会话快照时（引擎刚起/正在部署）。
+   *     这种情况把状态谎报成「关」，用户会以为开关被重置了，然后点一下"开"，
+   *     实际是把一个本来就开着的开关关掉。显示「—」比猜错的代价小得多。
+   */
+  function currentOf(a) {
+    if (a.menu && a.menu.length) {
+      for (var i = 0; i < a.menu.length; i++) {
+        if (a.menu[i].isChecked) return a.menu[i].shortText;
+      }
+    }
+    var s2 = (a.shortText || "").trim();
+    var arrow = s2.indexOf(" → ");
+    if (arrow > 0) return s2.substring(0, arrow);
+    // 无箭头但非空：SelectAction 的形态就是「当前档位」一个词
+    if (s2.length > 0) return s2;
+    return "—";
+  }
 
   var prefix = s.prefix || "/";
   var slash = (prefix === "/");
@@ -106,6 +378,10 @@ function renderPanel(query, ctx) {
 
   // ===== Tab 3：工具（纯直通，与引导符无关）=====
   var tools = [
+    // 开关入口：进二级页列出当前方案已注册的全部 switches。
+    // 这是万象插件，装了万象才谈得上开关；宿主没给 action 时二级页会如实显示
+    // 「当前方案没有可切换的开关」，不在这里做隐藏/降级判断。
+    cell("方案开关 ▸", P + JSON.stringify({ page: "switch" }), cols),
     raw("计算器 V", "V"),
     raw("数字大写 R", "R"),
     raw("Unicode U", "U"),
@@ -116,6 +392,46 @@ function renderPanel(query, ctx) {
     raw("UUID", "/uuid"),
     raw("随机密码", "/mima")
   ];
+
+  // ===== Tab：数据（车牌 / 化学 / 化学式 / 人物）=====
+  // 全部走 dataLink()：点一下 → 让宿主拿 q 查词典（或列全表）→ 结果回来画成按钮。
+  // 插件不带任何数据，万象更新后重开面板即生效。
+  var data = [
+    cell("车牌号段 ▸", dataLink("__cat_", "车牌", "dict_car.txt"), cols),
+    cell("化学元素 ▸", dataLink("", "化学", "dict_chem.txt", "code"), cols),
+    cell("化学式 ▸", dataLink("", "化学式", "dict_formula.txt"), cols),
+    cell("历史人物 ▸", dataLink("__catP_", "人物", "dict_person.txt"), cols),
+    cell("车牌与人物带分组：先选省份/首字，再选具体条目。\n"
+      + "化学元素与化学式条目多且首字不重复，进页即一次列全。\n"
+      + "点条目上屏（化学元素注入万象触发码，其余上屏条目本身）。\n"
+      + "数据来自万象 tips_show.txt，随万象更新。", "", cols)
+  ];
+
+  /**
+   * 数据类目入口：构造一个「让宿主去查词典」的指令。
+   *
+   * 两类取数路径，由 cat 是否为空区分：
+   *   有 catalog（车牌 / 人物）→ 查分组哨兵词，宿主前缀匹配出全部省份/首字
+   *   无 catalog（化学 / 化学式）→ all:true 让宿主扫表，一次列全
+   *
+   * 【src 为什么必须带】四类数据共用一张 dict 表。一次列全若不限定来源，
+   * 点「化学元素」会把车牌、人物、化学式一起倒出来——用户找氢却看到粤B。
+   * src 是词典文件名（宿主落盘时的产物名），是文件事实，不含业务语义。
+   *
+   * 【mode 为什么必须带】化学的 def 是万象触发码（/hxh），点条目要注入码、
+   * 让 Rime 自己出候选；车牌/人物的 def 是释义（地名/别名），点条目要上屏词本身。
+   * 混用会把「粤S」的释义「广东深圳」当码打出去。
+   */
+  function dataLink(cat, title, src, mode) {
+    var o = { page: "data", title: title, src: src, mode: mode || "word" };
+    if (cat) {
+      o.cat = cat;
+      o.q = cat;              // 分组哨兵：查它 → 宿主前缀匹配出全部分组
+    } else {
+      o.all = true;           // 无分组：直接列全表（按 src 过滤）
+    }
+    return P + JSON.stringify(o);
+  }
 
   // ===== Tab 4：统计（input_statistics.lua）=====
   var stats = [
@@ -164,6 +480,16 @@ function renderPanel(query, ctx) {
     cell("· 计算器 / 数字大写 / Unicode 是「前置码」类：注入后进入对应模式，再输入内容。", ""),
     cell("· 符号库 / 表情库带 ? 后缀，进入模糊搜索入口。", ""),
     cell("· 本插件零计算、零数据：结果全是 Rime 现算的，万象更新后按钮永久有效。", ""),
+    cell("——", ""),
+    cell("· 「数据」页与其它页不同：那里点条目上屏的不是触发码，而是条目本身。", ""),
+    cell("· 车牌：先选省份再选号段，上屏如「粤S」；人物：先选首字再选人名，上屏如「平原君」。", ""),
+    cell("· 化学元素：点元素名注入它的万象触发码（如「氢」→ /hxh），候选栏里自己出元素详情。", ""),
+    cell("· 化学式：点条目上屏式子本身（如「AgCl」），释义（氯化银）只是给你对照看的。", ""),
+    cell("· 数据由宿主在开面板前从万象 lua/data/tips_show.txt 现同步，万象一更新就跟着变；", ""),
+    cell("　面板里是空的，说明当前方案不是万象，或刚更新万象还没重开过面板。", ""),
+    cell("——", ""),
+    cell("· 「方案开关」接管了「更多」面板里万象注册的开关（上下文 / 简码 / 表情 / 全角 / 注释 / 简繁 / 字集…），"
+      + "那里不再重复显示；部署、同步、方案菜单不是开关，仍留在「更多」面板。", ""),
     cell("· 点按后没有候选时：先确认当前方案是「万象」，再检查引导符是否与方案 key_binder 一致。", "")
   ];
 
@@ -181,6 +507,7 @@ function renderPanel(query, ctx) {
       tab("常用", daily),
       tab("历法", calendar),
       tab("工具", tools),
+      tab("数据", data),
       tab("统计", stats),
       tab1("设置", settingsCells),
       tab1("说明", help)

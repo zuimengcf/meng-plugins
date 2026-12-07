@@ -2,6 +2,8 @@
 
 93 张贴吧表情 webp 单包平铺（无 tab 头），点按直插发送。
 
+> 当前版本 **1.5**（正式版，指纹已登记进宿主官方表）。
+
 ## 文件
 - `plugin/manifest.json` — 声明
 - `plugin/plugin.js` — 渲染：合并 packs 平铺单 grid（表情包不分组）

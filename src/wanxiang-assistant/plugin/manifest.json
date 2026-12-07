@@ -1,13 +1,48 @@
 {
   "id": "wanxiang-assistant",
   "name": "万象助手",
-  "version": "1.5",
+  "version": "1.11",
   "apiVersion": 1,
   "type": "script",
   "action": "panel",
   "ui": "frame",
   "hooks": [],
   "icon": "auto_awesome",
+  "statusAreaHide": [
+    "fcitx-rime-*-*"
+  ],
+  "dict": {
+    "defSearch": true,
+    "panelMax": 300
+  },
+  "rimeLua": [
+    {
+      "from": "data/tips_show.txt",
+      "prefix": "车牌：",
+      "out": "dict_car.txt",
+      "autoOrient": true,
+      "catalog": "__cat_"
+    },
+    {
+      "from": "data/tips_show.txt",
+      "prefix": "化学：",
+      "out": "dict_chem.txt",
+      "reverse": false
+    },
+    {
+      "from": "data/tips_show.txt",
+      "prefix": "化学式：",
+      "out": "dict_formula.txt",
+      "reverse": false
+    },
+    {
+      "from": "data/tips_show.txt",
+      "prefix": "人物：",
+      "out": "dict_person.txt",
+      "reverse": false,
+      "catalog": "__catP_"
+    }
+  ],
   "settings": [
     {
       "key": "prefix",
@@ -51,5 +86,5 @@
       ]
     }
   ],
-  "description": "万象 Lua 功能的按钮面板：点一下就把触发码送进编码流，让 Rime 自己出候选。插件零计算、零数据，只做触发码映射——万象更新后按钮永久有效。含日期时间、农历节气节日、小助手、计算器、数字大写、符号表情、数学符号、UUID、随机密码、输入统计等。注入完自动回键盘，候选栏立刻可见。"
+  "description": "万象 Lua 功能的按钮面板：点一下就把触发码送进编码流，让 Rime 自己出候选。插件零计算、零数据，只做触发码映射——万象更新后按钮永久有效。含日期时间、农历节气节日、小助手、计算器、数字大写、符号表情、数学符号、UUID、随机密码、输入统计等命令页，以及四类数据页（车牌号段、化学元素、化学式、历史人物）。数据页同样不打包任何数据：宿主在开面板前从万象 lua/data/tips_show.txt 现同步成词典，万象一更新面板跟着变。车牌与人物按省份/首字分组下钻，化学元素与化学式一次列全；点条目即上屏（化学元素注入它的万象元素码，让候选栏自己出详情）。注入完自动回键盘，候选栏立刻可见。"
 }

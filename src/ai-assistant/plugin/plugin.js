@@ -30,7 +30,7 @@ var REPLACE = "\uE000REPLACE\uE000";
 // 版本横幅：必须与 manifest.json 的 version 同步。
 // 排版进首屏底部，用户一眼能确认「设备上跑的到底是哪一版」——避免改了代码却
 // 因为包没装上而反复看到旧行为，把时间浪费在错误的方向上。
-var PLUGIN_VERSION = "1.7.1";
+var PLUGIN_VERSION = "1.10";
 
 // 搜索上下文规模上限：一条结果留多少字、一共取几条。
 // 取 8 条是为了让模型有交叉印证的机会；单条 500 字足够覆盖定语与限定条件，
@@ -38,9 +38,13 @@ var PLUGIN_VERSION = "1.7.1";
 var SEARCH_MAX_ITEMS = 8;
 var SEARCH_SNIPPET_KEEP = 500;
 // 正文抽取（/v1/extract）单篇与合计的字数上限。
-// 上限口径是 UTF-8 字节：6000 字中文约 18KB，两三篇也远低于回喂预算。
+//
+// 【预算怎么算的】总上下文按 15000 算，搜索那段 8 条 × 500 字已经占掉约 8000，
+// 剩下 7000 是正文的地盘。所以合计上限封在 7000，单篇 6000——一篇够用，
+// 两篇就会把搜索摘要挤掉一半，模型反而看不到「有哪几条」。
+// 上限口径是 UTF-8 字节，7000 字中文约 21KB，远低于宿主回喂的字节预算。
 var EXTRACT_KEEP_CHARS = 6000;
-var EXTRACT_TOTAL_CHARS = 14000;
+var EXTRACT_TOTAL_CHARS = 7000;
 
 // ===== 词典默认提示词 =====
 // 三条硬约束，都是实测踩出来的：
@@ -295,12 +299,13 @@ function modelMismatch(cfg) {
  *   - max_tokens=2048：思维链 461 进 reasoning_content，content 是干净回答，
  *     finish_reason=stop，耗时 15.9s —— 和 800 几乎一样快，但结果可用。
  *  所以 800~1500 这个区间对推理模型是「花了钱又没有产出」的夹层，抬到 2000 起。
+ *  上限放到 15000：长文润色、政策全文这类任务 4000 明显不够，会半路截断。
  *  非推理模型不受影响（它们本来就用不到那么多）。
  */
 function resolveMaxTokens(cfg) {
   var n = parseInt(cfg.aiMaxTokens, 10);
-  if (!isFinite(n) || n <= 0) return 2048;
-  return Math.max(2000, Math.min(4000, n));
+  if (!isFinite(n) || n <= 0) return 15000;
+  return Math.max(2000, Math.min(15000, n));
 }
 
 
@@ -505,7 +510,7 @@ function parseSearchResults(cfg, body) {
  * "...(content truncated)"、在 markdown/JSON 场景直接截断无标记。
  * 这里再截到 EXTRACT_KEEP_CHARS，因为回喂 ctx、请求体都要过字节预算。
  */
-var EXTRACT_MAX_PAGES = 2;
+var EXTRACT_MAX_PAGES = 1;
 
 /** 该提供商是否支持正文抽取，返回抽取端点或空串 */
 function extractEndpoint(cfg) {
@@ -532,11 +537,33 @@ function extractTargets(cfg, body) {
   return out;
 }
 
-/** 构造正文抽取请求（一批，最多 EXTRACT_MAX_PAGES 个） */
-function buildExtractRequests(cfg, body) {
+/**
+ * 从用户输入里揪出第一个 http(s) 链接。
+ *
+ * 【为什么要这么做】用户把链接贴进来，多半是「这篇讲了什么」这类请求。
+ * 此时拿整串文字去搜索引擎搜，命中的常是同题材的别的页面，而不是这一篇；
+ * 链接本身就是最精确的定位，直接交给 /v1/extract 取正文，比搜索准得多，
+ * 还省掉「改写 + 搜索」两轮等待。
+ *
+ * 末尾标点必须吃掉：中文输入里「https://a.com/x。」很常见，
+ * 带着句号去请求会直接 404。
+ */
+function firstUrlIn(text) {
+  var m = String(text || "").match(/https?:\/\/[^\s<>"'\u3000，。；：！？（）【】「」《》]+/i);
+  if (!m) return "";
+  return m[0].replace(/[。，、；：！？,.;:!?)\]）】」》]+$/, "");
+}
+
+/**
+ * 构造正文抽取请求（一批，最多 EXTRACT_MAX_PAGES 个）。
+ *
+ * urls 显式传入时（链接直抓）不再走 extractTargets：用户亲手指定的链接
+ * 不该被「跳过图片/压缩包」那套启发式过滤掉，抓不到也要试过才算数。
+ */
+function buildExtractRequests(cfg, body, urls) {
   var ep = extractEndpoint(cfg);
   if (!ep) return [];
-  var urls = extractTargets(cfg, body);
+  if (!urls) urls = extractTargets(cfg, body);
   if (!urls.length) return [];
   var hdr = { "Content-Type": "application/json" };
   var k = (cfg.searchKey || "").trim();
@@ -603,12 +630,14 @@ function buildAuthHeaders(cfg) {
 }
 
 // ===== AI chat 请求构造（OpenAI 兼容）=====
-function buildAiRequest(cfg, systemPrompt, userText, searchContext) {
+function buildAiRequest(cfg, systemPrompt, userText, searchContext, ctxLabel) {
   var url = aiEndpoint(cfg);
   if (!url) return null; // 地址缺失：由调用方给出可读错误，绝不静默换家
   var content = userText;
   if (searchContext) {
-    content = "以下是网络搜索到的参考信息：\n" + searchContext +
+    // 标题要如实说这批上下文是从哪来的：直抓页面时还写「网络搜索到的参考信息」，
+    // 模型会把一整篇正文当成检索摘要，答起来抓不到重点。
+    content = (ctxLabel || "以下是网络搜索到的参考信息：") + "\n" + searchContext +
       "\n\n请参考以上信息回答：\n" + userText;
   }
   return {
@@ -1104,15 +1133,38 @@ var DEFAULT_CHAT_RULES = "你是实用的中文 AI 助手，通过输入法面�
  *  一旦用户真的开了搜索，这条规则就变成了反向指令——模型看到搜索结果，
  *  还被要求「提示用户去开启联网搜索」，于是回答里出现「建议你开启联网搜索」，
  *  而搜索明明已经开了。这不是模型不听话，是提示词自相矛盾。
- *  规则必须跟着实际状态走：开了就别提开启，关了才提示。 */
+ *  规则必须跟着实际状态走。
+ *
+ *  【为什么关了也**不让模型**去提示】「提示用户可以开启联网搜索」这句一旦写进
+ *  提示词，模型就会把它当成回答的一部分输出——用户看到的正文里混进
+ *  「建议你开启联网搜索」，既污染了答案，又把一句本该由界面负责的引导
+ *  说成了 AI 的话。界面层完全有能力自己显示这条提醒（见 chatSearchHint），
+ *  而且只在真的没开搜索时出现一次，比让模型每次自由发挥可靠得多。
+ *
+ *  所以这里两条都只约束模型「不要提搜索」，提示改由 UI 承担。
+ */
 function chatSearchRule(settings) {
   var on = settings.useSearch === "true";
   if (on) {
     return "④实时信息已经为你检索好并附在问题里，直接据此回答；" +
-      "不要建议用户「开启联网搜索」——它已经开启了。";
+      "不要在回答里提「联网搜索」或任何检索过程。";
   }
-  return "④涉及时效性信息而你无法确认时，提示用户可以开启「联网搜索」；" +
-    "当前「未开启」。";
+  return "④直接用你已有的知识回答，不要在回答里提「联网搜索」「检索」等字眼，" +
+    "也不要建议用户开启任何功能——需要时的引导由界面负责。";
+}
+
+/**
+ * 【界面层提示】没开联网搜索时，在结果页顶部提示一句，由 UI 显示而非模型输出。
+ *
+ * 为什么放在 UI：
+ *  - 模型输出会混进正文，用户分不清哪句是答案、哪句是系统唠叨；
+ *  - 模型每次措辞都不同，还未必记得说；
+ *  - UI 提示可以只在「真的没开」时出现，且用固定措辞。
+ * 开了搜索就完全不出现——那时根本没什么要提醒的。
+ */
+function chatSearchHint(settings) {
+  return settings.useSearch === "true" ? "" :
+    "🌐 联网搜索未开启，以下回答仅基于模型已有知识，可能不含最新信息。";
 }
 
 /** 对话系统提示词 = 当前时间 + 用户提示词 + 联网状态规则。
@@ -1135,6 +1187,81 @@ function replySystem(cfg) {
     "若有多段则以空行分隔。最后一段才是当前要回复的对象，" +
     "前面的段落是理解它所需的上下文。请勿把多段内容当成一段不通顺的文字。";
   return base ? base + "\n" + note : note;
+}
+
+// ===== 关键词模式：输入框开头写「ss 」「ai 」直接触发功能 =====
+//
+// 【为什么需要】面板要先点「AI 助手 → 对话 → 等搜索 → 等回答」，四步。
+// 而用户真正频繁的动作只有两个：「搜一下这个」「问一下这个」。打字时手已经在
+// 键盘上，没有理由为了这两件事离开输入框去点面板。
+//
+// 【两个前缀的语义】
+//   ss xxx  → 搜索。**强制联网**，不管 useSearch 开没开——用户明确写了 ss，
+//             就是「我要搜」，这时候还被一个全局开关拦下是荒谬的。
+//   ai xxx  → 对话。**强制不搜**，同样不管 useSearch 开没开——写 ai 是要模型
+//             自己的判断/知识，去搜反而把「它怎么想」变成了「别人怎么说」。
+//
+// 【为什么用「前缀 + 空格」而不是纯前缀】
+//   纯前缀会和正常输入打架：英文里 "aime"、"ssr"、「ai写作」都是正常词。
+//   要求后面跟一个空格，才算「声明式用法」，误触概率趋近于零。
+//   常见中文输入法里，空格本身就是上屏第一个候选，用户打「ai 」时本来就在敲空格。
+//
+// 【为什么必须在插件层做】宿主把输入框全文当 query 传进来（renderPanel 第一个参数），
+// 前缀在插件里解析即可，不需要改宿主、不需要额外权限、也不依赖任何输入法特性。
+var KEYWORD_SS = "ss";
+var KEYWORD_AI = "ai";
+
+/**
+ * 两个前缀各自一个开关（插件设置「⑧ 关键词前缀」）。
+ *
+ * 【为什么要有开关】前缀是「输入框里的触发词」，不是每个人都想要：
+ * 有人把 ss 当写作缩写（截图 / social science），一打「ss 报告」就莫名去搜索。
+ * 分成两个开关而不是一个总开关——想只留 ss、不要 ai 的人很常见，反之亦然。
+ *
+ * 【默认开】老用户升级后手感不该变，所以默认值与 manifest 的 defaultValue 一致。
+ * 判据写成「不等于 "false" 就算开」：未设置、脏值、空串都当开，只有明确关掉才关。
+ */
+function kwOn(settings, which) {
+  var key = which === KEYWORD_SS ? "kwSS" : "kwAI";
+  return settings[key] !== "false";
+}
+
+/**
+ * 解析输入框开头的关键词前缀。
+ * 返回 null（没有前缀）或 {feature, text, label}。
+ *
+ * 【匹配规则】严格按「前缀 + 一个空格 + 任意内容」。空格只吃一个：
+ * 用户写 "ss  杭州" 时，多出来的空格属于他要搜的内容（可能是刻意的）。
+ * 大小写不敏感（手机键盘常首字母大写）；全角空格也认（中文输入法常见）。
+ *
+ * 【关掉的开关在这里就拦住】返回 null 等于「没有前缀」，输入框原文会原样走下去，
+ * 首屏功能入口、直接点「对话」都不受影响。绝不能只关掉搜索、把文字吃掉——
+ * 那样用户打「ss 报告」会发现内容莫名少了两个字。
+ */
+function parseKeyword(raw, settings) {
+  var s = String(raw == null ? "" : raw);
+  // 前导空白不算内容：用户可能先误敲了空格
+  var lead = s.replace(/^[\s\u3000]+/, "");
+  var m = /^(ss|ai)[ \u3000]([\s\S]*)$/i.exec(lead);
+  if (!m) return null;
+  var kw = m[1].toLowerCase();
+  if (!kwOn(settings || {}, kw)) return null;
+  var text = m[2].replace(/^[\s\u3000]+|[\s\u3000]+$/g, "");
+  // 光写个 "ss " 没跟内容：不算触发，当作普通输入（否则会弹出空结果页）
+  if (!text) return null;
+  return kw === KEYWORD_SS
+    ? { feature: "chat", text: text, label: "搜索", forceSearch: true }
+    : { feature: "chat", text: text, label: "问 AI", forceSearch: false };
+}
+
+/** 应用关键词覆盖后的设置副本。不改原对象——同一份 settings 后面还要用来渲染界面。 */
+function withSearchOverride(settings, forceSearch) {
+  var out = {};
+  for (var k in settings) {
+    if (settings.hasOwnProperty(k)) out[k] = settings[k];
+  }
+  out.useSearch = forceSearch ? "true" : "false";
+  return out;
 }
 
 // ===== 功能定义：feature → {promptKey 或动态, 取文本, 标签} =====
@@ -1273,6 +1400,99 @@ var IMG_PRESET_MODELS = {
   custom: []
 };
 
+/**
+ * 面板内可点的生图参数（「⑥ 图片」屏 → 点一项 → 列出可选值 → 点一下写入）。
+ *
+ * 【为什么做成这个结构而不是让用户填表】面板不能弹系统选择框，只能自己画格子；
+ * 但「点一下轮换」在 7 个尺寸、5 类参数上根本没法用——用户点八次才回到原值，
+ * 还不知道中间漏了哪个。所以每一项单独一屏，把所有选项一次列出来打勾。
+ *
+ * values 里第一项「不发送」是这些参数能安全存在的关键：不是每家都认
+ * quality / style / watermark / prompt_extend，默认不发就不会被服务端拒绝。
+ */
+var IMG_PARAM_DEFS = {
+  imageGenSize: {
+    label: "尺寸",
+    values: [
+      { v: "1024x1024", t: "1024×1024　1:1 方形（默认）" },
+      { v: "768x768", t: "768×768　1:1 小方图（省额度）" },
+      { v: "1024x1792", t: "1024×1792　9:16 竖屏手机" },
+      { v: "1792x1024", t: "1792×1024　16:9 横屏" },
+      { v: "768x1024", t: "768×1024　3:4 竖版" },
+      { v: "1024x768", t: "1024×768　4:3 横版" },
+      { v: "1328x1328", t: "1328×1328　智谱常用方图" }
+    ]
+  },
+  imageGenN: {
+    label: "张数",
+    values: [
+      { v: "1", t: "1 张（默认）" },
+      { v: "2", t: "2 张" },
+      { v: "4", t: "4 张（部分商不支持）" }
+    ]
+  },
+  imageGenQuality: {
+    label: "画质",
+    values: [
+      { v: "unset", t: "不发送（兼容性最好，默认）" },
+      { v: "standard", t: "standard 标准" },
+      { v: "hd", t: "hd 高清（更贵）" }
+    ]
+  },
+  imageGenStyle: {
+    label: "风格",
+    values: [
+      { v: "unset", t: "不发送（默认）" },
+      { v: "vivid", t: "vivid 鲜艳" },
+      { v: "natural", t: "natural 自然" }
+    ]
+  },
+  imageGenWatermark: {
+    label: "水印",
+    values: [
+      { v: "unset", t: "不发送（默认）" },
+      { v: "false", t: "关（不要水印）" },
+      { v: "true", t: "开（带水印）" }
+    ]
+  },
+  imageGenPromptExtend: {
+    label: "提示词扩写",
+    values: [
+      { v: "unset", t: "不发送（默认）" },
+      { v: "false", t: "关（严格按我写的画）" },
+      { v: "true", t: "开（模型帮你补全描述）" }
+    ]
+  }
+};
+
+/** 某一项参数的当前值（未设时取第一项，即「默认」那一条） */
+function imgParamValue(defKey, cfg) {
+  var def = IMG_PARAM_DEFS[defKey];
+  if (!def) return "";
+  var raw = (cfg[defKey] || "").trim();
+  if (!raw) return def.values[0].v;
+  // 老值不在清单里（比如被手工改过）→ 照原样显示，别假装它是默认值
+  return raw;
+}
+
+/** 面板那一行的文案：「尺寸：1024×1024 1:1 方形」 */
+function imgParamRowText(defKey, cfg) {
+  var def = IMG_PARAM_DEFS[defKey];
+  if (!def) return defKey;
+  var cur = imgParamValue(defKey, cfg);
+  var t = cur;
+  for (var i = 0; i < def.values.length; i++) {
+    if (def.values[i].v === cur) { t = def.values[i].t; break; }
+  }
+  return def.label + "：" + t;
+}
+
+/**
+ * 生图尺寸预设（设置页 select 用，与 IMG_PARAM_DEFS.imageGenSize 同源）。
+ * 保留为独立常量是因为 manifest 的 options 是纯字符串列表，不能在运行时读 JS。
+ */
+var IMG_SIZE_PRESETS = IMG_PARAM_DEFS.imageGenSize.values;
+
 /** 生图提供商 key（未知值按 reuse 处理，老配置没有这个键） */
 function imgProviderKey(cfg) {
   var p = (cfg.imageGenProvider || "reuse").trim();
@@ -1320,7 +1540,12 @@ function resolveImageGenModel(cfg) {
   return resolveModel(cfg);
 }
 
-/** 生图尺寸：选「自定义」时读 imageGenSizeCustom；不同商格式不同（x 或 *） */
+/**
+ * 生图尺寸：面板里选的是预设值（见 IMG_SIZE_PRESETS）。
+ *
+ * 老配置里可能还留着 `custom` + `imageGenSizeCustom`（两个键已从设置页下线），
+ * 这里继续认，免得升级后瞬间回到 1024×1024；新用户根本不会再碰到这两个键。
+ */
 function resolveImageGenSize(cfg) {
   var s = (cfg.imageGenSize || "1024x1024").trim();
   if (s === "custom") {
@@ -1331,10 +1556,29 @@ function resolveImageGenSize(cfg) {
 }
 
 /**
- * 额外参数：一行 JSON，直接并进请求体。
- * 生图接口各家的可选参数差别极大（seed / watermark / negative_prompt /
- * guidance_scale / prompt_extend / style …），逐个做成设置项会变成几十项垃圾。
- * 给一个 JSON 口袋，想调哪个填哪个，填错也不影响必需字段。
+ * 生图可选参数：三项「不发送 / 开 / 关」的语义。
+ *
+ * 【为什么不能只做开关】这些字段各家支持不一：豆包认 prompt_extend、OpenAI 认
+ * quality/style、别的商两个都不认。一律塞进请求体，不认的那家可能直接 400。
+ * 所以三态是必需的：默认「不发送」= 该字段根本不出现在请求体里。
+ */
+/** 读一个三态参数：返回 undefined 表示不发送 */
+function imgTri(cfg, key) {
+  var v = (cfg[key] || "").trim();
+  if (!v || v === "unset") return undefined;
+  return v;
+}
+
+/** 三态参数 → 布尔（用于 watermark / prompt_extend） */
+function imgBool(cfg, key) {
+  var v = imgTri(cfg, key);
+  if (v === undefined) return undefined;
+  return v === "true" || v === "1" || v === "on";
+}
+
+/**
+ * 额外参数：老配置的一行 JSON（设置页已下线，只有升级上来的用户还带着）。
+ * 保留解析是为了不让这些人的参数在升级后静默失效——填过的东西不该消失。
  */
 function parseImageGenExtra(cfg) {
   var raw = (cfg.imageGenExtra || "").trim();
@@ -1347,16 +1591,43 @@ function parseImageGenExtra(cfg) {
   }
 }
 
+/** 生图张数：限 1~4（面板只有 1/2/4 三档，这里兜住被改成别的值的情况） */
+function resolveImageGenN(cfg) {
+  var n = parseInt(cfg.imageGenN, 10);
+  if (!isFinite(n) || n < 1) return 1;
+  return Math.min(4, n);
+}
+
 function buildImageGenRequest(cfg, prompt) {
   var url = imageGenEndpoint(cfg);
   if (!url) return null;
   var body = {
     model: resolveImageGenModel(cfg),
     prompt: prompt,
-    n: 1,
+    n: resolveImageGenN(cfg),
     size: resolveImageGenSize(cfg),
     response_format: "b64_json"
   };
+  // ── 结构化参数：没选「不发送」才进请求体 ──
+  var q = imgTri(cfg, "imageGenQuality");
+  if (q !== undefined) body.quality = q;
+  var st = imgTri(cfg, "imageGenStyle");
+  if (st !== undefined) body.style = st;
+  var wm = imgBool(cfg, "imageGenWatermark");
+  if (wm !== undefined) body.watermark = wm;
+  var pe = imgBool(cfg, "imageGenPromptExtend");
+  if (pe !== undefined) body.prompt_extend = pe;
+  var seed = (cfg.imageGenSeed || "").trim();
+  if (seed) {
+    // 种子必须是数字：填了字就当没填，别把 "abc" 发过去换一个 400
+    var sn = parseInt(seed, 10);
+    if (isFinite(sn)) body.seed = sn;
+  }
+  var neg = (cfg.imageGenNegative || "").trim();
+  if (neg) body.negative_prompt = neg;
+
+  // 老配置的 JSON 口袋最后并入：它当初就是「覆盖同名字段」的语义，
+  // 保持这个顺序，升级后行为与本机原来完全一致。
   var extra = parseImageGenExtra(cfg);
   if (extra) {
     for (var k in extra) body[k] = extra[k];
@@ -1604,11 +1875,32 @@ function renderPanel(query, ctx) {
   var clipboard = (ctx.clipboard || "").trim();
   var responses = ctx.netResponses || [];
 
+  // ─── 关键词模式：输入框以「ss 」或「ai 」开头 → 直接按对话跑，跳过首屏 ───
+  //
+  // 【为什么必须在 entryScreen 之前】这是整个功能成立的前提。用户打 "ss 杭州天气"
+  // 就是想搜，如果这里还先给他看一遍功能入口列表、再让他自己点「对话」，
+  // 那这个前缀等于没写——省下的步骤又被加回来了。
+  //
+  // 【怎么接进现有链路】把 action 合成一个 {feature:"chat"}，后面的阶段机
+  // （改写 → 搜索 → 抽正文 → AI）原样复用，一行都不用改。区别只在搜索开关：
+  // 前缀强制覆盖，settings 上叠一层副本，**不改用户真实设置**。
+  //
+  // 【开关】两个前缀各自受「⑧ 关键词前缀」里的开关管（kwSS / kwAI），默认开。
+  // 关掉的那个前缀在 parseKeyword 里就返回 null，等于「没有前缀」——原文原样往下走。
+  // 换句话说：这段代码在开关关掉时整段都不会生效，行为与没写这个功能时一致。
+  var kw = parseKeyword(query, settings);
+  var kwTag = "";
+  if (kw) {
+    query = kw.text;
+    settings = withSearchOverride(settings, kw.forceSearch);
+    if (!action) action = { feature: "chat" };
+    kwTag = kw.label;
+  }
+
   // ─── 首屏：无 action，渲染功能入口 ───
   if (!action) {
     return entryScreen(query, clipboard, settings, ctx);
   }
-
   // ─── 首屏动作（act）：设置类 / 选择类，与「功能」是两条独立分支 ───
   // 必须放在 featureDef 之前，否则 act 会被当成未知 feature 报错。
   if (action.act) {
@@ -1616,7 +1908,7 @@ function renderPanel(query, ctx) {
     if (actView) return actView;
   }
 
-  var feature = action.feature;
+var feature = action.feature;
 
   // ─── 【实验性】识图/生图：独立于 featureDef 的图片链路 ───
   // 响应判定优先：net 多轮里「带着响应回来」是常态，发起分支只在没有对应响应时走。
@@ -1657,6 +1949,9 @@ function renderPanel(query, ctx) {
   // ─── 普通功能（对话/词典/回复/润色）：featureDef 取提示词与文本 ───
   var feat = featureDef(feature, settings, query, clipboard);
   if (!feat) return err("未知功能：" + feature);
+  // 关键词前缀改写了标签（搜索 / 问 AI），结果页的页签和标题跟着变——
+  // 否则用户打了 ss，结果页却写「对话结果」，看不出这条是搜来的还是模型自己答的
+  if (kwTag) feat.tag = kwTag;
 
   // 输入为空（词典/润色/对话没输入框内容，回复没剪贴板内容）
   if (!feat.text) {
@@ -1665,6 +1960,21 @@ function renderPanel(query, ctx) {
       : "输入框为空。先输入内容再打开本功能。");
   }
 
+  // ─── 链接直抓：输入里带了链接，就不搜了 ───
+  // 用户贴链接时想知道的是「这一篇讲了什么」。拿整串文字去搜，命中的往往是
+  // 同题材的别的页面，正文一多反而把真正那一篇挤掉；链接本身就是最精确的定位。
+  // 所以有链接就跳过「改写 + 搜索」两轮，直接把链接交给 /v1/extract。
+  //
+  // 仍然挂三个前提：① 联网搜索开着（关掉就是「完全不联网」，不能偷偷发请求）；
+  // ② 「抽取网页正文」开着——这是直抓的手段本身，关掉它这条捷径就不成立，
+  //    免得用户关了抽取却发现还在发 extract 请求；
+  // ③ 不是润色。润色是对「这段文字」改写，把它换成「这个链接的正文」是另一种活，
+  //    用户贴链接要润色时，他要的仍是对那串文字本身下手。
+  var directUrl = "";
+  if (settings.useSearch === "true" && extractOn(settings) && feature !== "polish") {
+    var cand = firstUrlIn(feat.text);
+    if (cand && extractEndpoint(settings)) directUrl = cand;
+  }
   // ─── 按 netResponses 里的响应 id 判断当前阶段（跨轮状态见文件头注释）───
   // AI 响应现在带槽号（id="ai@N"），因为托底重试会让同一轮链出现多个 AI 响应。
   // 取**最后一条**：既有响应里最后回来的那条就是「最终采用」的答案。
@@ -1694,12 +2004,40 @@ function renderPanel(query, ctx) {
       if (fbReq) return { type: "net", requests: [fbReq] };
     }
     return resultScreen(feat, aiResp, searchResp, query, settings, refineResp,
-      aiRespIdx, attempts, responses);
+      aiRespIdx, attempts, responses, directUrl);
   }
-
   var useSearch = settings.useSearch === "true";
   var useRefine = useSearch && settings.refineQuery === "true";
 
+  var skipSearch = !!directUrl;
+  var searchContext = "";
+  var searchInfo = null;
+
+  // ─── 阶段 0：链接直抓 ───
+  // 抽过就不重发（与阶段 3.5 同一个理由：端点部署不对会一直重试到耗完轮次）。
+  if (skipSearch) {
+    var directDone = false;
+    for (var di = 0; di < responses.length; di++) {
+      if (/^extract\d+$/.test(responses[di].id || "")) { directDone = true; break; }
+    }
+    if (!directDone) {
+      var dReqs = buildExtractRequests(settings, "", [directUrl]);
+      if (dReqs.length) return { type: "net", requests: dReqs };
+      skipSearch = false; // 端点推不出来（地址异常）：退回搜索链路
+    }
+    if (skipSearch) {
+      var dText = parseExtracted(responses);
+      if (dText) {
+        searchContext = "以下是用户指定链接的完整正文：\n" + dText;
+        searchInfo = { count: 1, text: dText };
+      } else {
+        searchContext = "（无法读取该链接的正文，请基于你自己的知识回答，并说明这一点）";
+        searchInfo = { count: 0, text: "" };
+      }
+    }
+  }
+
+  // ─── 阶段 1～3：改写 / 搜索 / 抽正文（只有非直抓时才走）───
   // 阶段 1：AI 改写搜索词（未做则先做）——把口语问句变成检索式
   // 放在搜索之前，且必须有可用端点；构造失败则直接跳过，不阻塞搜索
   //
@@ -1709,7 +2047,7 @@ function renderPanel(query, ctx) {
   // 用户输入已经是「杭州明天限行吗」这种短问句时，直接搜命中率并不差，
   // 不值得为了改写多等 17 秒——短句跳过改写，省掉一整轮。
   // 长句/口语叙述（「我明天想开车去杭州西湖那边玩，不知道限不限号」）才值得改写。
-  var needRefine = useRefine && !refineResp && shouldRefine(feat.text);
+  var needRefine = !skipSearch && useRefine && !refineResp && shouldRefine(feat.text);
   if (needRefine) {
     var rr = buildRefineRequest(settings, feat.text);
     if (rr) return { type: "net", requests: [rr] };
@@ -1721,15 +2059,13 @@ function renderPanel(query, ctx) {
   var searchTerm = useRefine ? refinedQuery(settings, refineResp, feat.text) : feat.text;
 
   // 阶段 2：搜索未做（useSearch 开且 searchResp 尚无）→ 发搜索请求
-  if (useSearch && !searchResp) {
+  if (!skipSearch && useSearch && !searchResp) {
     var sr = buildSearchRequest(settings, searchTerm);
     if (sr) return { type: "net", requests: [sr] };
     // 搜索构造失败（provider=none/SearXNG 未填地址）：静默降级为直问 AI
   }
 
   // 阶段 3：搜索响应已回喂（或无需搜索）→ 发正文抽取 / 正文已回喂 → 发 AI 请求
-  var searchContext = "";
-  var searchInfo = null;
   if (searchResp && searchResp.status === 200) {
     searchInfo = parseSearchResults(settings, searchResp.body || "");
     searchContext = searchInfo.text;
@@ -1773,7 +2109,8 @@ function renderPanel(query, ctx) {
   // 首次请求：发给「激活的那个配置槽」，id 带槽号，便于托底逻辑判断进度
   var activeIdx = parseInt(parseProfiles(settings).active, 10);
   if (!isFinite(activeIdx) || activeIdx < 0) activeIdx = 0;
-  var aiReq = taggedAiRequest(settings, activeIdx, feat.system, feat.text, searchContext);
+  var aiReq = taggedAiRequest(settings, activeIdx, feat.system, feat.text, searchContext,
+    directUrl ? "以下是用户指定链接的页面正文：" : "");
   if (!aiReq) {
     var prov = settings.aiProvider || "deepseek";
     if (prov === "custom") {
@@ -1873,8 +2210,8 @@ function profileCount(cfg) {
   return n > 0 ? n : 1;
 }
 /** 把一次 AI 请求包成「带槽号 id」，便于从 responses 反推这次是哪家答的 */
-function taggedAiRequest(cfg, idx, systemPrompt, userText, searchContext) {
-  var req = buildAiRequest(cfg, systemPrompt, userText, searchContext);
+function taggedAiRequest(cfg, idx, systemPrompt, userText, searchContext, ctxLabel) {
+  var req = buildAiRequest(cfg, systemPrompt, userText, searchContext, ctxLabel);
   if (!req) return null;
   req.id = "ai@" + idx;
   return req;
@@ -1961,6 +2298,15 @@ function entryScreen(query, clipboard, settings, ctx) {
   var provKey = settings.aiProvider || "deepseek";
   var provLabel = PROVIDER_LABEL[provKey] || provKey;
   var cells = [];
+
+  // ── 关键词前缀（ss / ai）──
+  //
+  // 首屏不再放说明行，也不再提示「缺空格」。理由：那行提示天天占一格，用户看两天
+  // 就自动滤掉，真需要时反而读不到；「忘了空格」只在头几次打字时出现，为它常驻
+  // 一行不划算。用法写在插件设置「⑧ 关键词前缀」里，两个开关各自带 hint。
+  //
+  // 唯一要守住的前提在 parseKeyword：开关关掉的前缀必须完全当普通文字返回，
+  // 不能吃掉内容，也不能留下「ss 报告」少两个字的错觉。
 
   // ── A. 功能入口 ──
   cells.push({
@@ -2341,20 +2687,36 @@ function allSettingsScreen(settings, query, clipboard) {
   cells.push({
     text: "生图端点：" + (imageGenEndpoint(settings) || "（未配 → 无法生图）")
   });
-  cells.push({
-    text: "生图尺寸：" + resolveImageGenSize(settings) + "　点此切",
-    commit: setOneCommit("imageGenSize", nextImageGenSize(settings))
-  });
+  // 生图参数：每项点进去选，不再让用户手写像素或 JSON
   cells.push({
     text: "生图密钥：" + (settings.imageGenKey ? "单独填了" : "复用 AI 密钥")
   });
+  for (var pk in IMG_PARAM_DEFS) {
+    cells.push({
+      text: imgParamRowText(pk, settings) + "　点此选",
+      commit: AI_PREFIX + JSON.stringify({ act: "imgParam", key: pk })
+    });
+  }
+  // 种子与反向提示词是自由文本，面板没有输入框 → 只显示当前值并指路
   cells.push({
-    text: "额外参数：" + ((settings.imageGenExtra || "").trim()
-      ? "已填 " + String(settings.imageGenExtra).length + " 字符"
-      : "未填（如 seed / watermark / negative_prompt）")
+    text: "随机种子：" + ((settings.imageGenSeed || "").trim() || "未填（每次都不一样）") +
+      "　↳ 到设置页改"
   });
   cells.push({
-    text: "　↳ 生图地址/密钥/额外参数是长文本 → 到插件设置「⑥ 图片」组改。"
+    text: "反向提示词：" + ((settings.imageGenNegative || "").trim()
+      ? "已填（" + String(settings.imageGenNegative).length + " 字）"
+      : "未填") + "　↳ 到设置页改"
+  });
+  // 旧版 JSON 口袋：只在真的填过时才提一句，不占正常用户的屏
+  if ((settings.imageGenExtra || "").trim() || (settings.imageGenSizeCustom || "").trim()) {
+    cells.push({
+      text: "　↳ 检测到旧版「额外参数 / 自定义尺寸」有值，仍会生效；想清掉去设置页清空。",
+      commit: ""
+    });
+  }
+  cells.push({
+    text: "　↳ 生图地址/密钥/模型名是长文本 → 到插件设置「⑥ 图片」组改。",
+    commit: ""
   });
 
   // ── ⑦ 历史记录（manifest 1 项）──
@@ -2368,16 +2730,29 @@ function allSettingsScreen(settings, query, clipboard) {
     text: "　每次拿到 AI 回答自动存一条（问题/回答/模型/时间），存插件目录，升级不丢。"
   });
 
+  // ── ⑧ 关键词前缀（manifest 2 项）──
+  // 放最后：它是「输入框里的快捷写法」，不是日常要调的东西。
+  // 关掉不影响任何已有功能——那两个前缀不再被识别，内容照常当普通文字。
+  var ssOn = kwOn(settings, KEYWORD_SS);
+  var aiOn = kwOn(settings, KEYWORD_AI);
+  cells.push({ text: "⑧ 关键词前缀", commit: "" });
+  cells.push({
+    text: (ssOn ? "✓ " : "　") + "「ss 内容」直接搜索：" + (ssOn ? "开" : "关"),
+    commit: setOneCommit("kwSS", ssOn ? "false" : "true")
+  });
+  cells.push({
+    text: (aiOn ? "✓ " : "　") + "「ai 内容」直接问 AI：" + (aiOn ? "开" : "关"),
+    commit: setOneCommit("kwAI", aiOn ? "false" : "true")
+  });
+  cells.push({
+    text: "　开：输入框以「前缀 + 一个空格」开头就直接跑，无视联网开关；\n　关：这两个词当普通文字，内容一个字都不少。"
+  });
+  cells.push({
+    text: "　用法不再写在首屏了（常驻提示会被无视），只在插件设置这一组里。"
+  });
+
   cells.push({ text: "← 返回", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
   return { type: "grid", cols: 1, cells: cells };
-}
-
-/** 尺寸轮换顺序：点一下换下一个（面板不能弹选择框，只能用轮换） */
-function nextImageGenSize(cfg) {
-  var order = ["1024x1024", "768x768", "1024x1792", "1792x1024", "custom"];
-  var cur = (cfg.imageGenSize || "1024x1024").trim();
-  var i = order.indexOf(cur);
-  return order[(i < 0 ? 0 : i + 1) % order.length];
 }
 
 /** 历史留存条数轮换：0→20→50→100→200→500→0（面板不能弹选择框，只能用轮换） */
@@ -2504,9 +2879,56 @@ function actScreen(action, query, clipboard, settings, responses, ctx) {
     return { type: "grid", cols: 1, cells: mcells };
   }
 
-  if (act === "back") {
-    return entryScreen(query, clipboard, settings, ctx);
+/**
+ * 生图参数选择屏：一项参数一屏，把全部可选值列出来打勾。
+ *
+ * 【为什么不用「点一下轮换下一个」】尺寸有 7 个候选、每个参数还有 3 档，
+ * 轮换意味着用户要连点 4~7 次才回到原值，中途没有「我现在选的是哪个」的全局视野。
+ * 一屏列出全部候选 + ✓ 标当前值，一次点按就到位。
+ *
+ * 【为什么不放进系统设置页】这些是「这次想画多大的、要不要水印」这类临时决定，
+ * 每换一次都要跳出去再回来。放在面板里，画图前顺手改。
+ */
+if (act === "imgParam") {
+  var pkey = action.key || "";
+  var pdef = IMG_PARAM_DEFS[pkey];
+  if (!pdef) {
+    return err("未知的生图参数：" + pkey);
   }
+  var pcur = imgParamValue(pkey, settings);
+  var pcells = [];
+  pcells.push({ text: "生图" + pdef.label + "（当前：" + pcur + "）", commit: "" });
+  for (var pv = 0; pv < pdef.values.length; pv++) {
+    var item = pdef.values[pv];
+    pcells.push({
+      text: (item.v === pcur ? "✓ " : "　") + item.t,
+      commit: setOneCommit(pkey, item.v)
+    });
+  }
+  // 尺寸额外给一句「各家支持不一」的提醒：选完报 400 时用户才知道先试回默认
+  if (pkey === "imageGenSize") {
+    pcells.push({
+      text: "　各家支持的尺寸范围不同，被拒就换回 1024×1024 再试。",
+      commit: ""
+    });
+  }
+  if (pkey === "imageGenQuality" || pkey === "imageGenStyle" ||
+    pkey === "imageGenWatermark" || pkey === "imageGenPromptExtend") {
+    pcells.push({
+      text: "　该字段不是每家都认：选「不发送」就完全不写进请求体。",
+      commit: ""
+    });
+  }
+  pcells.push({
+    text: "← 返回生图设置",
+    commit: AI_PREFIX + JSON.stringify({ act: "allSettings" })
+  });
+  return { type: "grid", cols: 1, cells: pcells };
+}
+
+if (act === "back") {
+  return entryScreen(query, clipboard, settings, ctx);
+}
   // 全部设置一览：把散落的开关集中一屏
   if (act === "allSettings") {
     return allSettingsScreen(settings, query, clipboard);
@@ -2868,7 +3290,7 @@ function fallbackHint(settings, attempts) {
 }
 
 // ===== 结果屏 =====
-function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiRespIdx, attempts, responses) {
+function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiRespIdx, attempts, responses, directUrl) {
   if (aiResp.status === 0) {
     var errMsg = aiResp.error || "网络错误";
     // 按根因给「是什么问题 + 该怎么办」。宿主回传的 retryable / attempts
@@ -2930,13 +3352,30 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   if (reply.truncated && riskyReplace) {
     return errWithPreview(
       "回答被 max_tokens 截断，内容不完整，未写入输入框。\n" +
-      "当前 max_tokens=" + resolveMaxTokens(settings) + "，建议调高到 3000~4000 后重试。",
+      "当前 max_tokens=" + resolveMaxTokens(settings) + "，建议调高到 8000 以上后重试。",
       text, feat.tag + "（截断）");
   }
 
   // 主结果：点按 = 直接替换输入框全文（AI 输出是对原文的改写/解释，插入会与原文重复）
   // 第二格留「插入」通道给不想丢原文的场景。原文仍在「原文」页可见。
   var cells = [];
+  // ── 联网状态提示（只在没开搜索时出现，且只对「对话」）──
+  //
+  // 放在最前面而不是塞进正文：这是界面在说明「答案的依据是什么」，
+  // 属于元信息，不该混进 AI 的正文里（模型一旦自己说出来就污染了输出，
+  // 而且每次措辞不同、还未必记得说）。提示词那边已经明确禁止模型提搜索，
+  // 两处配合才既干净又不漏提示。
+  //
+  // 为什么只对 chat：词典/润色/回复问的是「这段文字怎么写」，本来就不需要
+  // 联网；在那几页挂一句「未开启联网」只会让人以为功能不完整。
+  // 判据用 feat.tag 而非 feature：本函数只收 feat，拿不到 feature 名，
+  // 用 "对话" 这个标签等价判定（featureDef 里 chat → tag "对话"）。
+  if (feat && feat.tag === "对话") {
+    var hint = chatSearchHint(settings);
+    if (hint) {
+      cells.push({ text: hint, commit: "" });
+    }
+  }
   cells.push({ text: "⇄ 替换输入框全文", commit: REPLACE + text });
   cells.push({ text: "↳ 改为插入到光标处", commit: text });
 
@@ -2966,7 +3405,10 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   ];
   var refined = refineResp ? refinedQuery(settings, refineResp, "") : "";
   var hitNote = "";
-  if (searchResp) {
+  if (directUrl) {
+    // 直抓模式没有搜索响应：不动 hitNote（那条走的是「命中几条」的口径，
+    // 这里根本没有检索结果可数），来源信息由下面的 trace 行承担。
+  } else if (searchResp) {
     if (searchResp.status === 200) {
       // 必须用解析结果里的 reason 区分三件事：真没搜到 / 内容被截断 / 结构解析失败。
       // 只报「命中 0 条」会把后两种伪装成第一种，用户会以为搜索质量差，
@@ -2998,7 +3440,7 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   // 正文抽取状态：抽了几篇、成功几篇。不写这行的话，用户无法区分
   // 「没抽」和「抽了但全失败」，也就无从判断该关掉开关还是改配置。
   var exNote = "";
-  if (extractOn(settings) && searchResp && searchResp.status === 200) {
+  if (extractOn(settings) && (directUrl || (searchResp && searchResp.status === 200))) {
     var exTotal = 0, exOk = 0, exChars = 0;
     var rl = responses || [];
     for (var ei = 0; ei < rl.length; ei++) {
@@ -3012,7 +3454,7 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
         } catch (e) { }
       }
     }
-    if (exTotal === 0) exNote = "正文：未抽取（无可抽 URL）";
+    if (exTotal === 0) exNote = directUrl ? "正文：未抽取（未发出抓取请求）" : "正文：未抽取（无可抽 URL）";
     else if (exOk === 0) exNote = "正文：" + exTotal + " 篇全部失败（不影响结论，仅少一层细节核对）";
     else exNote = "正文：" + exOk + "/" + exTotal + " 篇成功，约 " + exChars + " 字";
   } else if (extractOn(settings)) {
@@ -3030,10 +3472,11 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   // 「命中 5 条」和「本次未产生检索结果」同时出现在同一屏。
   // 现在统一按 status 判断，与 hitNote 用同一个事实。
   if (settings.useSearch === "true") {
-    trace += "\n🌐 联网：已开启" + (searchResp ? "" : "（本轮无搜索响应）");
+    trace += "\n🌐 联网：已开启" + (directUrl ? "（已跳过搜索，直接抓取链接）" : (searchResp ? "" : "（本轮无搜索响应）"));
   } else {
     trace += "\n🌐 联网：未开启（仅用模型自身知识）";
   }
+  if (directUrl) trace += "\n🔗 直接抓取：" + directUrl;
   if (refined) trace += "\n✏️ 检索词（AI 改写）：" + refined;
   if (hitNote) trace += "\n📄 " + hitNote;
   if (exNote) trace += "\n📑 " + exNote;

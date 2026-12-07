@@ -2,6 +2,8 @@
 
 URL 净化 + 链接提取二合一（粘贴变换型）。
 
+> 当前版本 **1.6**（正式版，指纹已登记进宿主官方表）。目录名 `js-link` 是历史名，**装进设备的包 id 是 `link-tools`**。
+
 ## 文件
 - `plugin/plugin.js` — 双模式逻辑（transform 入口）
 - `plugin/rules.json` — 规则数据：paramBlacklist/paramPatterns/domainRules/mirrorRules
@@ -28,7 +30,7 @@ URL 净化 + 链接提取二合一（粘贴变换型）。
 **加域名规则**：rules.json 的 `domainRules`。
 
 ## 打包
-- `python3 tools/meng_pack.py link-tools` → `dist/link-tools-v<version>.meng`
+- `python3 tools/meng_pack.py js-link` → `dist/link-tools-v<version>.meng`（产物名用 id，不用目录名）
 
 ## 机制
 - PasteTransform：粘贴时宿主调 `transform(text, ctx)`；ctx 含 rules/customMirror/settings
@@ -38,4 +40,26 @@ URL 净化 + 链接提取二合一（粘贴变换型）。
 ## 升级注意
 - manifest `version` +1；rules.json 是数据驱动——改规则不用动逻辑
 - 黑名单大小写敏感（参数名精确匹配）
-- 规则数据在 `plugin/rules.json`，规则生成工具在工作区 `plugins-tools/link-rules-tools/`（build_rules.py 等）
+- 规则数据全在 `plugin/rules.json`，改规则不用动逻辑代码
+
+## 解码界限（v1.5 起，1.6 收编为正式版）
+
+链接内部的 `%XX` 分两类，判据是「解开会不会改变参数结构」：
+
+| 类别 | 字符 | 处理 | 理由 |
+|------|------|------|------|
+| 换写法 | `%3A`→`:`　`%2F`→`/`　`%40`→`@`　`%3F`→`?`　`%21 %24 %2A %2D %2E %5F %7E` | **还原** | 只是同一值的另一种写法，服务端两种都认 |
+| 分隔符 | `%26`(&)　`%3D`(=)　`%23`(#) | **保持** | 解开会把值切成新参数 / 变成锚点，浏览器在此切断 |
+| 嵌套风险 | `%25`(%)　`%3B %2C`(;,) | **保持** | 双重编码可绕过校验；`;` `,` 在旧服务端被当分隔符 |
+| 编码语义 | `%2B`(+)　`%20`(空格) | **保持** | form 编码里 `+` 等于空格；裸露空格 URL 非法 |
+| 链接边界 | `%22 %27 %3C %3E %28 %29`(`" ' < > ( )`) | **保持** | **本插件 `URL_REGEX` 的终止符**，解开会把链接截断，后续参数剥不掉 |
+
+**路径段（`?` 之前）一律不动**：`%2F` 在路径里可能被服务端当作分隔符校验。
+
+典型效果（图片代理类链接，内层地址被整段转义进 query）：
+```
+→ https://example.com/proxy/image?url=https%3A%2F%2Fimg.example.net%2Fa%2Fb.jpg
+✓ https://example.com/proxy/image?url=https://img.example.net/a/b.jpg
+```
+
+改解码逻辑后必跑本地校验脚本（25 项断言，覆盖上表每一类字符）；该脚本不在本仓库内。

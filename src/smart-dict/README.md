@@ -2,6 +2,8 @@
 
 47 万条离线词典：面板打开自动查输入框全文，点按词条替换全文并上屏释义。
 
+> 当前版本 **1.2**（正式版，指纹已登记进宿主官方表）。
+
 ## 文件
 - `plugin/dict_*.txt` — 词库 TSV（word\tdef）：hot/cn/en/game/acg/person/ai/brand/net/main
 - `plugin/plugin.js` — 结果渲染（宿主搜索，脚本只画 UI）
@@ -23,4 +25,4 @@
 ## 升级注意
 - 词库改动必须重打包（tools/meng_pack.py）；manifest `version` +1
 - TSV 制表符分隔，UTF-8；空行自动跳过
-- 词库构建脚本与 frost 源数据在工作区 `plugins-tools/smart-dict-ref/`（analyze_hot/check_dedup/merge_hot/parse_scel/rebuild_frost/repack/split_dict 等），不在插件包内
+- 词库从多个网络词表汇总去重而成，构建脚本不在本仓库内；最终产物是 `plugin/dict_*.txt` 一组 TSV

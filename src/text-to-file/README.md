@@ -2,6 +2,8 @@
 
 把输入框内容（空则剪贴板最新文本）导出为 txt/md/html 文件并分享。
 
+> 当前版本 **1.2**（正式版，指纹已登记进宿主官方表）。
+
 ## 文件
 - `plugin/manifest.json` — 声明（含 defaultFormat 设置）
 - `plugin/plugin.js` — 面板 UI + 格式智能识别

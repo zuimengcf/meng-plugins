@@ -1,0 +1,368 @@
+{
+  "id": "barcode",
+  "name": "二维码与条码",
+  "version": "1.10",
+  "apiVersion": 1,
+  "type": "script",
+  "action": "panel",
+  "ui": "frame",
+  "hooks": [],
+  "icon": "qr_code",
+  "settings": [
+    {
+      "key": "source",
+      "label": "生成内容来自",
+      "type": "select",
+      "defaultValue": "inputbox",
+      "group": "生成",
+      "hint": "输入框 = 把当前输入的文字画成码；剪贴板 = 把剪贴板最近一条文本画成码。面板里也能直接切换。",
+      "options": [
+        "inputbox|输入框文字",
+        "clipboard|剪贴板文字"
+      ]
+    },
+    {
+      "key": "format",
+      "label": "默认码制",
+      "type": "select",
+      "defaultValue": "qrcode",
+      "group": "生成",
+      "hint": "首屏的大按钮固定是二维码，不受这里影响。这一项决定「外观」页预览图和样式调整用哪种码制画——调颜色时看到的就是它。",
+      "options": [
+        "qrcode|二维码",
+        "aztec|Aztec",
+        "datamatrix|Data Matrix",
+        "pdf417|PDF417",
+        "code128|Code 128",
+        "code39|Code 39",
+        "code93|Code 93",
+        "codabar|Codabar",
+        "ean13|EAN-13",
+        "ean8|EAN-8",
+        "upca|UPC-A",
+        "upce|UPC-E",
+        "itf|ITF"
+      ]
+    },
+    {
+      "key": "showRare",
+      "label": "首屏显示冷门码制",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "生成",
+      "hint": "关掉后首屏只留二维码按钮和一排常用条码（Code 128 / EAN-13 / UPC-A / ITF），Aztec、Data Matrix、PDF417、Code 39/93、Codabar、EAN-8、UPC-E 会收起来。日常扫商品、印快递单用不到它们，收起后首屏能短一截。"
+    },
+    {
+      "key": "ec",
+      "label": "二维码纠错等级",
+      "type": "select",
+      "defaultValue": "M",
+      "group": "生成",
+      "hint": "等级越高越耐污损和遮挡，但同样内容需要更多像素。L 约 7%、M 约 15%、Q 约 25%、H 约 30%。加 logo 时建议 H。",
+      "options": [
+        "L|L（7%，最省）",
+        "M|M（15%，默认）",
+        "Q|Q（25%）",
+        "H|H（30%，最耐脏）"
+      ]
+    },
+    {
+      "key": "size",
+      "label": "生成图片尺寸",
+      "type": "select",
+      "defaultValue": "0",
+      "group": "生成",
+      "hint": "1024 = 推荐。多数聊天软件（Telegram 等）会把短边小于 800 的图片重新压成有损缩略图，二维码模块边缘因此长出伪影，图看着没问题、对方却扫不出来。选 512/768 只适合本机自己扫码或只插入不发送。",
+      "options": [
+        "0|1024（推荐）",
+        "512|512 像素（易被压缩）",
+        "768|768 像素（易被压缩）"
+      ]
+    },
+    {
+      "key": "margin",
+      "label": "码外白边（静区）",
+      "type": "select",
+      "defaultValue": "2",
+      "group": "生成",
+      "hint": "二维码四周留白的宽度，单位是模块。规范要求4，但实测 1~4 在 1024 尺寸下标准码全都能扫（123 条内容 × 4 档 = 492 次、EC=M 与 EC=H 都全过）——留白越少、码越占满图，贴在深色背景上也更容易被相机当成边界。2 是安全与面积的平衡点；填 1 适合需要码尽量小的场景，但不要把码贴到深色背景上。",
+      "options": [
+        "1|1 模块（最窄，码最大）",
+        "2|2 模块（默认）",
+        "3|3 模块",
+        "4|4 模块（规范标准）"
+      ]
+    },
+    {
+      "key": "fg",
+      "label": "前景色（模块色）",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "形如 #1A237E。留空 = 纯黑。深底浅码要把前景设浅、背景设深，两者明度必须相反，否则扫不出。"
+    },
+    {
+      "key": "fg2",
+      "label": "前景渐变第二色",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "留空 = 不渐变。要看到渐变效果，「渐变方式」不能是 none，且这个颜色要和前景色不同。"
+    },
+    {
+      "key": "bg",
+      "label": "背景色",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "留空 = 纯白。"
+    },
+    {
+      "key": "bg2",
+      "label": "背景渐变第二色",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "留空 = 背景不渐变。"
+    },
+    {
+      "key": "gradient",
+      "label": "渐变方式",
+      "type": "select",
+      "defaultValue": "none",
+      "group": "外观",
+      "hint": "对前景与背景同时生效。要渐变必须同时设好第二色（fg2/bg2），否则等于纯色。",
+      "options": [
+        "none|不渐变",
+        "linear|线性",
+        "radial|径向"
+      ]
+    },
+    {
+      "key": "angle",
+      "label": "线性渐变角度",
+      "type": "select",
+      "defaultValue": "0",
+      "group": "外观",
+      "hint": "0 = 从左到右，90 = 从上到下。只有「渐变方式 = 线性」时有用。",
+      "options": [
+        "0|0°（左→右）",
+        "45|45°",
+        "90|90°（上→下）",
+        "135|135°",
+        "180|180°（右→左）",
+        "225|225°",
+        "270|270°（下→上）",
+        "315|315°"
+      ]
+    },
+    {
+      "key": "shape",
+      "label": "模块形状",
+      "type": "select",
+      "defaultValue": "square",
+      "group": "外观",
+      "hint": "圆点/圆角更美观但会削弱模块边界，小图或内容很长时建议用方块。连片系列会把「外侧无相邻黑块」的角变圆，视觉上最精致。",
+      "options": [
+        "square|方块（最稳）",
+        "rounded|圆角",
+        "extra-rounded|大圆角",
+        "dot|圆点",
+        "classy|连片圆",
+        "classy-rounded|连片大圆"
+      ]
+    },
+    {
+      "key": "eyeFrame",
+      "label": "定位角外框形状",
+      "type": "select",
+      "defaultValue": "square",
+      "group": "外观",
+      "hint": "三个角上的回字外框。圆环 = 圆形三段结构，仍保持 1:1:3:1:1 的黑白比例，不影响定位。",
+      "options": [
+        "square|方",
+        "rounded|圆角",
+        "extra-rounded|大圆角",
+        "dot|圆环"
+      ]
+    },
+    {
+      "key": "eyeBall",
+      "label": "定位角内点形状",
+      "type": "select",
+      "defaultValue": "square",
+      "group": "外观",
+      "hint": "回字中心那 3×3 的方块。改成圆点只是造型差异，比例不变。",
+      "options": [
+        "square|方",
+        "dot|圆"
+      ]
+    },
+    {
+      "key": "eyeColor",
+      "label": "定位角颜色",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "留空 = 同前景色。想突出三个角就单独设一个颜色。"
+    },
+    {
+      "key": "eyeRingAlpha",
+      "label": "定位角白环透明度",
+      "type": "select",
+      "defaultValue": "100",
+      "group": "外观",
+      "hint": "三个回字中间那圈白环的不透明度。100 = 纯背景色（默认，最稳）；越低环越透，角的颜色会透上来，视觉上更柔和。低于 40 会与黑环糊在一起，扫码器可能定位失败，所以下限锁在 40。",
+      "options": [
+        "100|不透明",
+        "85|略透",
+        "70|中透",
+        "50|较透",
+        "40|最透"
+      ]
+    },
+    {
+      "key": "logo",
+      "label": "中心 logo 文件名",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "留空 = 不加 logo。把图片（png/jpg/webp）放进插件目录 files/plugins/barcode/ 下，之后在面板「样式 → 中心 logo」里直接点选，不用手打文件名。logo 会压住数据模块，务必把纠错等级调到 H。"
+    },
+    {
+      "key": "logoScale",
+      "label": "logo 尺寸",
+      "type": "select",
+      "defaultValue": "22",
+      "group": "外观",
+      "hint": "logo 边长占码图短边的百分比。超过 30% 遮掉的数据模块太多，纠错冗余就顶不住，扫不出来。",
+      "options": [
+        "10|10%（最稳）",
+        "16|16%",
+        "22|22%（默认）",
+        "28|28%（偏大）"
+      ]
+    },
+    {
+      "key": "logoMargin",
+      "label": "logo 留白",
+      "type": "select",
+      "defaultValue": "8",
+      "group": "外观",
+      "hint": "logo 外圈补一圈背景色的宽度（占 logo 边长百分比），避免 logo 直接贴着模块产生干扰。",
+      "options": [
+        "0|0%（无留白）",
+        "8|8%（默认）",
+        "16|16%",
+        "24|24%"
+      ]
+    },
+    {
+      "key": "bgImage",
+      "label": "背景图文件名（照片铺满）",
+      "type": "text",
+      "defaultValue": "",
+      "group": "外观",
+      "hint": "留空 = 不用背景图。只对二维码生效：照片整张铺满码区，二维码直接生成在照片上面——每个模块只在中心盖一小块载码（约面积 1/9），其余是原样照片，所以照片的细节和层次完整保留。图片放进插件目录 files/plugins/barcode/ 后，在面板「外观 → 背景图」里点选即可，不用手打文件名。照片要有明暗层次：纯色或大面积死黑的图铺上去也好看，只是照片本身没内容。"
+    },
+    {
+      "key": "bgStrength",
+      "label": "照片强度",
+      "type": "select",
+      "defaultValue": "100",
+      "group": "外观",
+      "hint": "照片始终全对比度铺满，这一项只控制中心载码块的明暗间隔：100 = 中心块纯黑/纯白（最稳），越低中心块越接近照片本身的亮度、越融图。实测下限 175 级间隔（本项约 1）仍可解，再低就会在缩小/模糊后失手。生成后会自动本机解一次，读不回来会提示你调高，图照样给你。",
+      "options": [
+        "0|关（不用背景图）",
+        "40|40%（很融图，仅亮照片）",
+        "60|60%（可试）",
+        "80|80%（推荐）",
+        "100|100%（最稳）"
+      ]
+    },
+    {
+      "key": "caption",
+      "label": "图上印出码的内容",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "外观",
+      "hint": "开启后，把码里存的内容印在码图下方一条带上，图发出去对方不用扫就知道是什么。太长（一行放不下）时整条不显示——不截断、不折行，因为「半截链接」比不显示更容易误导人。"
+    },
+    {
+      "key": "captionSize",
+      "label": "图上文字字号",
+      "type": "select",
+      "defaultValue": "中",
+      "group": "外观",
+      "hint": "文字大小。字号越大越容易看清，但也越容易因「一行放不下」而不显示。",
+      "options": [
+        "小|小",
+        "中|中（默认）",
+        "大|大"
+      ]
+    },
+    {
+      "key": "slot",
+      "label": "当前存档位",
+      "type": "select",
+      "defaultValue": "1",
+      "group": "存档",
+      "hint": "logo 与背景图分三个存档位存放，切换即换一整套图和背景。0 = 不使用存档位（直接改 logo / bgImage 设置）。",
+      "options": [
+        "0|关闭（直连设置）",
+        "1|存档位 1",
+        "2|存档位 2",
+        "3|存档位 3"
+      ]
+    },
+    {
+      "key": "slot1Logo",
+      "label": "存档 1 · logo",
+      "type": "text",
+      "defaultValue": "",
+      "group": "存档",
+      "hint": "第 1 个存档位保存的 logo 文件名。一般不用手填——在面板「外观 → 存档位」里点「存入本槽」即可。"
+    },
+    {
+      "key": "slot1Bg",
+      "label": "存档 1 · 背景图",
+      "type": "text",
+      "defaultValue": "",
+      "group": "存档",
+      "hint": "第 1 个存档位保存的背景图文件名。同样由面板「存入本槽」写入，无需手填。"
+    },
+    {
+      "key": "slot2Logo",
+      "label": "存档 2 · logo",
+      "type": "text",
+      "defaultValue": "",
+      "group": "存档",
+      "hint": "第 2 个存档位保存的 logo 文件名。一般不用手填——在面板「外观 → 存档位」里点「存入本槽」即可。"
+    },
+    {
+      "key": "slot2Bg",
+      "label": "存档 2 · 背景图",
+      "type": "text",
+      "defaultValue": "",
+      "group": "存档",
+      "hint": "第 2 个存档位保存的背景图文件名。同样由面板「存入本槽」写入，无需手填。"
+    },
+    {
+      "key": "slot3Logo",
+      "label": "存档 3 · logo",
+      "type": "text",
+      "defaultValue": "",
+      "group": "存档",
+      "hint": "第 3 个存档位保存的 logo 文件名。一般不用手填——在面板「外观 → 存档位」里点「存入本槽」即可。"
+    },
+    {
+      "key": "slot3Bg",
+      "label": "存档 3 · 背景图",
+      "type": "text",
+      "defaultValue": "",
+      "group": "存档",
+      "hint": "第 3 个存档位保存的背景图文件名。同样由面板「存入本槽」写入，无需手填。"
+    }
+  ],
+  "description": "二维码与条码工具：①生成——首屏大按钮固定为二维码（任意文字、网址、中文都能装，容量约 2900 字节），下面另列常用条码（Code 128 / EAN-13 / UPC-A / ITF）；点任意码制即用它生成。生成后结果页会原文摊开这张码封装的内容供核对，可一键上屏比对。外观可自定义：前景/背景色、线性或径向渐变、6 种模块形状、定位角造型、中心 logo；点图片直接插入输入框。v1.4 起 logo 与背景图可「选图即用」，并支持三组存档位快速切换。②识别——从剪贴板图片或导入的图片里读出码（16 种可识别，含 MaxiCode 与 GS1 DataBar），结果点一下即上屏。冷门码制（Aztec / Data Matrix / PDF417 / Code 39/93 / Codabar / EAN-8 / UPC-E）可在设置里收起或展开。全部在本机完成，不联网、不申请相机权限。"
+}
