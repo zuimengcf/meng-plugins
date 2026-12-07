@@ -5,6 +5,7 @@ __pycache__/
 *.pyc
 # 注意：dist/*.meng 是发布产物，应入仓（插件仓库的核心交付物）
 # RELEASES.tsv 发布台账，应入仓
-
+# dist/*.zip 是 CI/本地打出的导入容器，可由 dist/*.meng 随时重建，不入仓
+dist/*.zip
 # 插件回归测试（本地开发用，远程仓库不传）
 test/
