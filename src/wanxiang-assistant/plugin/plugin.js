@@ -36,6 +36,14 @@ function renderPanel(query, ctx) {
   var A = "\uE00AACT\uE00A";
   // ACTION 二级页通道（与宿主 ACTION_PREFIX 一致）
   var P = "\uE002ACTION\uE002";
+  // 原样上屏通道（必须与宿主 RAW_PREFIX 逐字符一致）。
+  //
+  // 【为什么需要它】K 通道把内容当物理按键注入编码流，让 Rime 自己算候选——
+  // 那是给「触发码」用的（/rq、/hxh 要进引擎才能出东西）。而数据条目
+  // （粤B 广东深圳）是**成品文本**，进编码流只会被当成拼音拆解：
+  // 汉字无键码直接落字，字母有键码就成了编码，于是「冀A」把 A 送进候选，
+  // 上屏变成一串粘在一起的乱码。RAW 原样提交、不求值、不过引擎。
+  var RAW = "\uE00CRAW\uE00C";
 
   // 开关显示名：只是标签，不参与逻辑。未知 option 原样显示，
   // 保证万象以后新增的开关也能出现（不会因为没翻译就被藏起来）。
@@ -164,13 +172,21 @@ function renderPanel(query, ctx) {
         var dg = rows[di];
         var gw = dg.word == null ? "" : String(dg.word);
         var gname = dg.def == null ? "" : String(dg.def);
-        // 索引行的 def 就是分组字；def 缺失时从 word 剥掉哨兵前缀兜底
-        if (!gname && gw.indexOf(cat) === 0) gname = gw.substring(cat.length);
-        if (!gname) continue;
+        // 分组字：必须从哨兵词里剥出来，不能拿 def 当查询词。
+        //
+        // 【为什么不能用 def】def 是**给人看的标签**，宿主现在写成
+        // 「京 · 京A」这种带示例的形式（只有组字一个字符没人看得懂是哪一类）。
+        // 而点这一格的目的是「查这一组」，查询词必须是那个单个组字——
+        // 拿 "京 · 京A" 去前缀匹配，一条都命中不了，二级页直接空。
+        // 所以显示用 def、查询用剥出来的组字，两者分开。
+        var gchar = (gw.indexOf(cat) === 0) ? gw.substring(cat.length) : "";
+        if (!gchar) continue;
+        // def 缺失（旧版产物）时退回组字本身，至少还能点
+        if (!gname) gname = gchar;
         dCells.push({
           text: gname,
           commit: P + JSON.stringify({
-            page: "data", cat: cat, q: gname, title: title, src: src, mode: mode
+            page: "data", cat: cat, q: gchar, title: title, src: src, mode: mode
           }),
           span: 1
         });
@@ -211,10 +227,30 @@ function renderPanel(query, ctx) {
       //   显示 = 词　释义（两段都看得见，用户能对上自己在找什么）
       //   提交 = mode=code 且 def 是 / 开头的触发码 → 注入那个码
       //          否则 → 注入词本身
+      //
+      // 【为什么普通词条要连释义一起上屏】这一格在面板上写的是「沪A　上海市」，
+      // 用户点它期待的就是这两段一起进输入框——他看到的是一整条内容。
+      // 旧实现只提交 word，于是面板显示「沪A　上海市」、输入框里只有「沪A」，
+      // 当场就把「所见即所得」破坏了：用户会以为释义丢了，再点一次、再删一遍。
+      // 释义是这条数据的有效内容（城市名 / 人物别名 / 化学式中文名），
+      // 不是给面板看的注释——所以在面板里怎么呈现，就怎么上屏。
+      //
+      // 触发码那一支不能带释义：那一列 def 是「/hxh」这种要送进引擎的码，
+      // 拼上释义会变成 "/hxh　氢" 打进编码流，Rime 一个候选都出不来。
+      //
+      // 【普通词条必须走 RAW，不能走 K】这是上屏通道选错导致的乱码。
+      // K 是「逐字符当物理按键注入编码流」：汉字没有键码，会直接落字，
+      // 看起来没问题——**但字母有键码**。于是「冀A」被当成拼音编码喂进 Rime，
+      // A 自己成了候选触发，用户看到的就是「沪　上海崇明区R冀　河北石家庄AA」
+      // 这种把相邻两条数据都粘进来的乱码。
+      // 数据条目是**成品文本**，本来就不该让引擎再算一遍；只有触发码
+      // （化学元素的 /hxh）需要经过引擎，那一支才用 K。RAW 通道原样上屏，
+      // 不求值、不进编码流，正是成品文本该走的路径。
       var isCode = (mode === "code") && d.charAt(0) === "/";
+      var commitText = isCode ? d : (d ? w + "　" + d : w);
       dCells.push({
         text: w + (d ? "　" + d : ""),
-        commit: K + (isCode ? d : w),
+        commit: (isCode ? K : RAW) + commitText,
         span: 2
       });
       shown++;

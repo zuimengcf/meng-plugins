@@ -1,7 +1,13 @@
-// 文本转文件面板：把输入框内容（空则剪贴板最新内容）导出为 txt/md/html 文件。
+// 文本转文件面板：把输入框内容（空则剪贴板最新内容）导出为 txt/md/html 文件，或排成一张图片。
 // 点按走宿主 EXPORT_PREFIX 通道（\uE000EXPORT\uE000 + JSON），
 // 宿主读全文写 files/documents/ 并弹系统分享。脚本只做 UI 与格式判定。
 var EXPORT = "\uE000EXPORT\uE000";
+// 【前缀必须与宿主逐字符一致】宿主 PluginPanelWindow 里是 private const，
+// 抄错一个 \uE00x 就静默无反应（不报错、也不执行），排查起来极费时间。
+//   SETTING = \uE003SETTING\uE003  通用写设置通道，{"set":[{key,value}]}
+//   ASSET   = \uE00DASSET\uE00D    素材导入：拉起系统选择器，选中后写回设置项
+var SETTING = "\uE003SETTING\uE003";
+var ASSET = "\uE00DASSET\uE00D";
 
 // —— 智能识别 Markdown 语法 ——
 function looksLikeMarkdown(s) {
@@ -16,10 +22,323 @@ function looksLikeHtml(s) {
   return re.test(s);
 }
 
+// —— 文件名预览 ——
+// 【必须与宿主 deriveFileName 同口径】面板上给用户看的名字，就是落盘后的名字。
+// 两边规则一旦不一致，用户看到的「将保存为」就是假的。规则：
+//   1. 取首个非空行，剥掉行首/行尾的 Markdown·HTML 结构标记；
+//   2. 在 6..20 字之间找第一个句读（。！？!?；;，,、），找到就收在那里——那是一句话的自然结尾；
+//   3. 找不到就硬切前 16 字，再往回退到最近的空格（≥6 字处），避免把英文单词劈成两半；
+//   4. 清洗非法字符；整串不含任何文字/数字（如「。。。。。」）则返回空，让宿主用兜底前缀。
+
+// 是否含「能当名字」的字符：拉丁、数字、中日韩、西里尔。
+// 【为什么不用 \p{L}】QuickJS 的 unicode 属性转义支持随版本浮动，列范围最稳。
+var NAME_WORD_RE = /[0-9A-Za-z\u00C0-\u024F\u0400-\u04FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/;
+
+function previewName(source) {
+  var lines = String(source || "").replace(/\r\n/g, "\n").split("\n");
+  var head = "";
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i].replace(/^\s+|\s+$/g, "");
+    if (t) { head = t; break; }
+  }
+  if (!head) return "";
+  var stripped = head
+    .replace(/^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+|`{3,}\S*\s*)/, "")
+    .replace(/^<[^>]{1,16}>/, "")   // 行首标签，如 <p>
+    .replace(/<[^>]{1,16}>$/, "")   // 行尾标签，如 </p>（否则 / 与 > 会被清洗成下划线）
+    .replace(/^\s+|\s+$/g, "");
+  if (!stripped) return "";
+  // 在 6..20 字之间找第一个句读
+  var limit = Math.min(20, stripped.length - 1);
+  var breakAt = -1;
+  for (var j = 6; j <= limit; j++) {
+    if ("。！？!?；;，,、".indexOf(stripped.charAt(j)) >= 0) { breakAt = j; break; }
+  }
+  var name;
+  if (breakAt >= 6) {
+    name = stripped.slice(0, breakAt);
+  } else if (stripped.length <= 16) {
+    // 整句不到 16 字：本来就没被切断，直接用全句。
+    // 【不能在这里也退回空格】「Python 是最好的语言吗」只有 14 字，
+    // 退回空格会得到「Python」——一个词，比标题短得没道理。
+    name = stripped;
+  } else {
+    name = stripped.slice(0, 16);
+    // 退回最近的空格：英文句子没有句读，硬切会切在单词中间
+    var sp = name.lastIndexOf(" ");
+    if (sp >= 6) name = name.slice(0, sp);
+  }
+  name = name.replace(/[\\\/:*?"<>|\n\r\t]/g, "_").replace(/[._ ]+$/, "");
+  // 整句都是标点（「。。。。。」）：这不是名字，交回宿主用「文本/笔记/页面」兜底
+  if (!NAME_WORD_RE.test(name)) return "";
+  return name;
+}
+
 function renderPanel(query, ctx) {
   var settings = (ctx && ctx.settings) || {};
   var defaultFormat = settings.defaultFormat || "auto";
-  var text = (query || "").trim();
+  var typed = (query || "");
+  // 【不能对输入框做 trim】用户可能就是想要一段空白（缩进、留白、空格排的图形字符画），
+  // trim 掉再判空就会把它当成「没输入」，转而去读剪贴板，正文彻底被吞。
+  // 判空只看长度是否为 0，不看内容是不是全空白。
+  var typedHas = typed.length > 0;
+  // 【必须和宿主取同一个来源】宿主导出时：输入框有内容用输入框，空则读剪贴板。
+  // 面板若只认输入框，输入框空着时预览的「文件名」就是凭空编的——
+  // 用户看到的和真正落盘的会是两个名字。所以这里同步走同一条回退。
+  var clipped = String((ctx && ctx.clipboard) || "").trim();
+  var text = typedHas ? typed : clipped;
+  var fromClipboard = !typedHas && !!clipped;
+
+  // —— 图片样式参数 ——
+  // 【为什么参数要在这里拼进 JSON】宿主 EXPORT 通道以前把图片尺寸、字号、行距、
+  // 配色全写死在 Kotlin 里（private const），插件一个都改不了：想换个排面就得改
+  // 宿主源码重编译。现在宿主改成读 JSON 里的 png* 键并做范围钳制，这里负责把
+  // 用户在设置页选的值传过去。宿主那边解析失败会退回默认值，所以传错不会出不了图。
+  var THEMES = {
+    light: { bg: "#FFFFFF", color: "#202024" },
+    dark: { bg: "#1B1B1F", color: "#EDEDF0" },
+    paper: { bg: "#F6F1E4", color: "#3A3226" },
+    ink: { bg: "#0E0E10", color: "#D8D8DC" }
+  };
+  function num(key, fallback) {
+    var v = parseFloat(settings[key]);
+    return isFinite(v) ? v : fallback;
+  }
+  // 【自定义颜色】支持色值也支持颜色名：`#RRGGBB` / `RRGGBB` / `#AARRGGBB` / `yellow` / `深红`。
+// 为什么要自己校验而不直接丢给宿主：宿主 PngStyle 解析失败会**静默退回预设色**，
+// 用户填错一个字符看不出任何反应，只会觉得「我设的颜色没生效」。
+// 面板上先判一次，就能明确告诉他是「填了但格式不对」还是「没填用预设」。
+//
+// 【为什么现在要收色名】手打 #D94A4A 记不住，改一个色要翻调色板；
+// 「yellow」「red」是用户脑子里本来就有的词。色名表全小写匹配，中文也认常用别名。
+// 只收一批常用色，不做完整的 CSS 147 色——那会让 hint 无法枚举，
+// 也没必要为「想用 beige 还是 blanchedalmond」写一屏说明。
+var COLOR_NAMES = {
+  // ── 英文常用色 ──
+  black: "#000000", white: "#FFFFFF", gray: "#808080", grey: "#808080",
+  silver: "#C0C0C0", red: "#FF0000", crimson: "#DC143C", maroon: "#800000",
+  orange: "#FFA500", yellow: "#FFD700", gold: "#FFD700", olive: "#808000",
+  green: "#008000", lime: "#00FF00", teal: "#008080", cyan: "#00FFFF",
+  blue: "#0000FF", navy: "#000080", purple: "#800080", violet: "#EE82EE",
+  pink: "#FFC0CB", magenta: "#FF00FF", brown: "#A52A2A", beige: "#F5F5DC",
+  cream: "#FFFDD0", ivory: "#FFFFF0", snow: "#FFFAFA",
+  // ── 中文别名（用户更可能这么写）──
+  "黑": "#000000", "白": "#FFFFFF", "灰": "#808080", "银": "#C0C0C0",
+  "红": "#FF0000", "深红": "#8B0000", "橙": "#FFA500", "黄": "#FFD700",
+  "金": "#FFD700", "橄榄": "#808000", "绿": "#008000", "深绿": "#006400",
+  "青": "#008080", "蓝": "#0000FF", "深蓝": "#000080", "紫": "#800080",
+  "粉": "#FFC0CB", "洋红": "#FF00FF", "棕": "#A52A2A", "褐": "#A52A2A",
+  "米色": "#F5F5DC", "米黄": "#FFFDD0", "象牙": "#FFFFF0"
+};
+function parseColor(raw) {
+  var s = String(raw || "").trim();
+  if (!s) return "";
+  // 先认色名（大小写不敏感，去掉中间空格便于「light blue」这类写法）
+  var key = s.toLowerCase().replace(/\s+/g, "");
+  if (COLOR_NAMES[key]) return COLOR_NAMES[key];
+  // 再认十六进制
+  var hex = s.replace(/^#/, "");
+  // 三位简写 `#f0f` = `#ff00ff`：写渐变时 `#000/#fff` 比 `#000000/#ffffff` 好打太多，
+  // 而它又是 CSS 里人尽皆知的写法，不认反而别扭。
+  if (/^[0-9a-fA-F]{3}$/.test(hex)) {
+    return ("#" + hex.charAt(0) + hex.charAt(0) +
+      hex.charAt(1) + hex.charAt(1) +
+      hex.charAt(2) + hex.charAt(2)).toUpperCase();
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(hex)) return "#" + hex.toUpperCase();
+  if (/^[0-9a-fA-F]{8}$/.test(hex)) return "#" + hex.toUpperCase();
+  return "";
+}
+// ─── 渐变 ───
+//
+// 【写法】`起色/止色`，与用户给的例子一致：`red/blue`、`#ffffff/#f111ff`。
+// 两端都能用色名或色值，所以 `red/#0000FF`、`深蓝/金` 都成立。
+//
+// 【为什么是斜杠不是箭头】箭头 `->` 里全是会被当成正文的符号，
+// 用户在首行写 `red -> blue 正文` 时切词全乱。斜杠不在任何色名/色值里，
+// 切词阶段就能安全地把它当一个整体 token。
+var GRADIENT_RE = /^[^\/\s]+\/[^\/\s]+$/;
+function parseGradient(raw) {
+  var s = String(raw || "").trim();
+  if (!s || !GRADIENT_RE.test(s)) return null;
+  var parts = s.split("/");
+  if (parts.length !== 2) return null;
+  var a = parseColor(parts[0]);
+  var b = parseColor(parts[1]);
+  // 任一端解不出就整条作废：半截渐变画出来是「纯色→透明」，
+  // 比老老实实用纯色更难看，也更容易让用户以为色值写对了。
+  if (!a || !b) return null;
+  return { from: a, to: b };
+}
+  // 用户填了合法色 → 用他的；没填或填错 → 用预设（并让面板提示可改）
+  function colorOf(key, preset) {
+    return parseColor(settings[key]) || preset;
+  }
+  // 【钳制必须与宿主 PngStyle.fromJson 同口径】设置项已开放自定义输入，
+  // 用户可能填出超界或非法值；宿主侧 coerceIn 的区间在这里复刻一份，
+  // 面板预览显示的才是真正出图的参数（预览一个被宿主悄悄改掉的值就是假预览）。
+  // 区间来源：PluginPanelWindow.kt PngStyle.fromJson（width 320..2160，
+  // textSize 12..120，lineSpacing 1.0..3.0，padding 0..width/4）。
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function clampedParams() {
+    var width = Math.round(clamp(num("imgWidth", 1080), 320, 2160));
+    return {
+      width: width,
+      textSize: clamp(num("imgFontSize", 42), 12, 120),
+      lineSpacing: clamp(num("imgLineSpacing", 1.5), 1.0, 3.0),
+      padding: Math.round(clamp(num("imgPadding", 64), 0, width / 4))
+    };
+  }
+  function colors() {
+    var theme = THEMES[settings.imgTheme] || THEMES.light;
+    return { bg: colorOf("imgBgColor", theme.bg), color: colorOf("imgTextColor", theme.color) };
+  }
+  // ─── 首行快捷颜色指令 ───
+  //
+  // 【语法】只看第一行，用空格切成词，**只看首词和末词是不是颜色**。
+  // 颜色可以是纯色，也可以是渐变（`起色/止色`）：
+  //   red 正文 blue            → 红底蓝字，正文「正文」
+  //   red/blue 正文            → 红→蓝渐变底，正文「正文」（单侧 = 底色）
+  //   #fff/#f111ff 正文 金      → 渐变底 + 金色字
+  //   red 正文 #000/#fff       → 红底 + 黑→白渐变字
+  //   red 今天下雨了            → 白底红字（只有首词是颜色）
+  //   不是颜色 就是普通文本       → 首尾都不是颜色，整段照旧
+  //
+  // 【单侧只是「一个颜色词」时当文字色，是渐变时当底色】纯色单独出现多半是想
+  // 强调字；而 `red/blue` 这种写法本身就在描述一片面，当底色才符合直觉。
+  //
+  // 【为什么这样切就够】指令的形态本就是「颜色 + 内容 + 颜色」，首尾两个词
+  // 是不是颜色已经从结构上定死了它。不必再叠「正文不能以颜色词开头」之类判断——
+  // 那些只会在用户真写「red red 苹果」时把合法指令挡掉。
+  // 代价是「今天天气真好 red」会被当成指令、图里少个 red 词，
+  // 但面板会明确显示识别到的指令与剥出的正文，一眼能看出不对，改掉即可。
+  //
+  // 【正文怎么剥】颜色词都不进正文。
+  // 长度放到 20 是因为色值渐变 `#ffffff/#f111ff` 有 15 个字符，
+  // 卡在 12 会让这种写法在切词阶段就被拒掉。
+  var COLOR_WORD_RE = /^[#]?[0-9a-zA-Z\u4e00-\u9fff]{1,20}$/;
+  /**
+   * 把一个词解析成颜色 token。
+   * @returns {{hex:string}|{grad:{from:string,to:string}}|null}
+   */
+  function colorTokenOf(w) {
+    var t = String(w || "").trim();
+    if (!t) return null;
+    var g = parseGradient(t);
+    if (g) return { grad: g };
+    if (!COLOR_WORD_RE.test(t)) return null;
+    var c = parseColor(t);
+    return c ? { hex: c } : null;
+  }
+  /**
+   * @returns {{bg:string, fg:string, bgGrad:object, fgGrad:object, body:string, used:boolean}}
+   *   used=false 时 body 就是原文。
+   */
+  function parseColorDirective(t) {
+    var none = { bg: "", fg: "", bgGrad: null, fgGrad: null, body: t, used: false };
+    if (!t) return none;
+    var nl = t.indexOf("\n");
+    var first = nl >= 0 ? t.substring(0, nl) : t;
+    var rest = nl >= 0 ? t.substring(nl + 1) : "";
+    // 【带位置切词，而不是 split 后 join 回去】
+    // split(/\s+/) 把连续空格、Tab、全角空格一起吞掉了，正文里如果本来有
+    // `a  b  c` 这种对齐用的空格，拼回去全变成一个——用户没让改正文，不该动。
+    // 记下每个词的起止下标，剥颜色词时用 slice 取原串区间，中间的空格原样留着。
+    var toks = [];
+    var wordRe = /[^\s]+/g;
+    var m;
+    while ((m = wordRe.exec(first)) !== null) {
+      toks.push({ t: m[0], s: m.index, e: m.index + m[0].length });
+    }
+
+    // 只有一个词时，没法既当颜色又当正文
+    if (toks.length < 2) return none;
+
+    var head = colorTokenOf(toks[0].t);
+    var tail = colorTokenOf(toks[toks.length - 1].t);
+    if (!head && !tail) return none;
+
+    var bg = "", fg = "", bgGrad = null, fgGrad = null, bodyFirst;
+    if (head && tail) {
+      // 首尾都是颜色 → 背景 + 正文 + 文字色。
+      // 只有两个词（`red blue`）时没有正文、也分不清谁是背景谁是字色，不当指令。
+      if (toks.length < 3) return none;
+      if (head.grad) bgGrad = head.grad; else bg = head.hex;
+      if (tail.grad) fgGrad = tail.grad; else fg = tail.hex;
+      bodyFirst = first.slice(toks[1].s, toks[toks.length - 2].e);
+    } else if (head) {
+      // 只有首词是颜色：渐变当底色（描述一片面），纯色当文字色（强调字）
+      if (head.grad) bgGrad = head.grad; else fg = head.hex;
+      bodyFirst = first.slice(toks[1].s);
+    } else {
+      if (tail.grad) bgGrad = tail.grad; else fg = tail.hex;
+      bodyFirst = first.slice(0, toks[toks.length - 2].e);
+    }
+    // 正文被剥空了（如「red blue」）：没内容可上，退回整段当正文
+    if (!bodyFirst.trim()) return none;
+
+    var body = rest ? bodyFirst + "\n" + rest : bodyFirst;
+    return { bg: bg, fg: fg, bgGrad: bgGrad, fgGrad: fgGrad, body: body, used: true };
+  }
+  // 指令颜色优先于设置页自定义色，自定义色优先于预设色；渐变优先于纯色。
+  var directive = parseColorDirective(text);
+  function colors() {
+    var theme = THEMES[settings.imgTheme] || THEMES.light;
+    // 设置页也能填渐变（`red/blue`），与首行指令同一套写法
+    var setBgGrad = parseGradient(settings.imgBgColor);
+    var setFgGrad = parseGradient(settings.imgTextColor);
+    var bgGrad = directive.bgGrad || setBgGrad;
+    var fgGrad = directive.fgGrad || setFgGrad;
+    return {
+      // 有渐变时纯色项只是「退化值」：宿主按渐变画，纯色不参与。
+      // 但仍要给出去——万一宿主是旧版、不认渐变键，还能退回一个像样的纯色。
+      bg: directive.bg || colorOf("imgBgColor", theme.bg),
+      fg: directive.fg || colorOf("imgTextColor", theme.color),
+      bgGrad: bgGrad,
+      fgGrad: fgGrad
+    };
+  }
+  // 渐变角度：0 左→右，90 上→下（宿主默认），180 右→左，270 下→上
+  function gradientAngle() {
+    var v = parseFloat(settings.imgGradientAngle);
+    return isFinite(v) ? v : 90;
+  }
+  function pngParams() {
+    var c = colors();
+    var p = clampedParams();
+    var o = {
+      format: "png",
+      // 首行颜色指令已剥掉，图里只留正文——传 text 而不是让宿主读输入框原文
+      text: directive.body,
+      pngWidth: p.width,
+      pngTextSize: p.textSize,
+      pngLineSpacing: p.lineSpacing,
+      pngPadding: p.padding,
+      pngBg: c.bg,
+      pngColor: c.fg,
+      pngAlign: settings.imgAlign === "center" ? "center" : "left"
+    };
+    // 渐变：宿主收到 `起色/止色` 就画线性渐变，纯色键同时保留作兜底
+    if (c.bgGrad) o.pngBgGradient = c.bgGrad.from + "/" + c.bgGrad.to;
+    if (c.fgGrad) o.pngTextGradient = c.fgGrad.from + "/" + c.fgGrad.to;
+    if (c.bgGrad || c.fgGrad) o.pngGradientAngle = gradientAngle();
+    // 背景图：传文件名，宿主从本插件目录里读（白名单见 PngStyle.fromJson）
+    var bgImg = String(settings.imgBgImage || "").trim();
+    if (bgImg) o.pngBgImage = bgImg;
+    // 【不传 pngMinHeight】宿主默认 0 = 高度由内容决定。
+    // 早先这里按宽度 ×0.44 传了个最小高度，结果显示「晚安」两个字也撑成
+    // 1080×475 的一大块，中间几个字、四周全空。文字图是内容卡片，不该有固定画框。
+    // 需要固定比例（比如做统一尺寸的封面）时，装个新设置项显式传值即可。
+    if (settings.imgFit === "off") o.pngAutoFit = "off";
+    return o;
+  }
+  // 整体 JSON 编码一次：色值带 #，手拼容易漏引号或转义
+  function commitFor(format) {
+    // 三种文本格式也传正文：颜色指令是「这段文字该怎么呈现」的一部分，
+    // 导出 txt 时把它留在文件里同样是噪音。
+    if (format !== "png") return EXPORT + JSON.stringify({ format: format, text: directive.body });
+    return EXPORT + JSON.stringify(pngParams());
+  }
 
   function autoFormat(t) {
     if (looksLikeHtml(t)) return "html";
@@ -27,24 +346,130 @@ function renderPanel(query, ctx) {
     return "txt";
   }
 
-  var chosen = defaultFormat === "auto" ? autoFormat(text) : defaultFormat;
-  var brief = text.length > 14 ? text.slice(0, 14) + "…" : text;
+  var chosen = defaultFormat === "auto" ? autoFormat(directive.body) : defaultFormat;
+  // 摘要与文件名都基于**剥掉指令后的正文**：图里没有颜色词，预览就不该有
+  var briefText = directive.body;
+  // 【空白正文原样处理，绝不画成 ␠ 之类的占位符】用户输入的是空格，
+  // 出图就该是空白占位——把空格换成可见符号等于改了他的内容。
+  // 面板摘要同样保持原样：看起来是一片空，那正是它的真实样子。
+  var brief = briefText.length > 14 ? briefText.slice(0, 14) + "…" : briefText;
+  var title = previewName(briefText);
 
   var cells = [];
-  // 自动识别建议行（点按直接按建议格式导出）；来源：输入框/剪贴板
-  var src = text ? "输入框：" : "剪贴板：";
+  // 第一格：点它 = 按当前自动判定的格式导出（含图片参数）
+  var src = fromClipboard ? "剪贴板：" : (typedHas ? "输入框：" : "无内容：");
   cells.push({
-    text: src + (brief || "空") + "  →  " + chosen,
-    commit: EXPORT + '{"format":"' + chosen + '"}'
+    text: src + (brief || "请先在输入框打字，或复制一段文本") + "  →  " + chosen,
+    commit: commitFor(chosen)
   });
-  // 三个格式按钮
+  // 三个文本格式按钮
   var labels = [["纯文本 txt", "txt"], ["Markdown md", "md"], ["HTML html", "html"]];
   labels.forEach(function (l) {
     cells.push({
       text: l[0],
-      commit: EXPORT + '{"format":"' + l[1] + '"}'
+      commit: commitFor(l[1])
     });
   });
+  // 发成图片：样式取自设置页（宽度/字号/行距/留白/配色/对齐）。
+  //
+  // 【为什么这里要显示当前参数】用户改了设置却看不到效果时，最想知道的是
+  // 「我改的到底生效了吗」。把这几个值直接写在格子上，点之前的预期和点之后
+  // 的结果对得上，不用去设置页反复核对。
+  var cp = clampedParams();
+  var styleBrief = (cp.width + "px · " +
+    cp.textSize + "号 · " +
+    cp.lineSpacing + "倍行距");
+  cells.push({
+    text: "发成图片 png（" + styleBrief + "，先看预览）",
+    commit: commitFor("png")
+  });
+  // 文件名说明行：让用户点之前就知道分享出去会叫什么
+  // 兜底前缀与宿主 exportVia() 的 defPrefix 一一对应（txt=文本 / md=笔记 / html=页面），
+  // 正文取不出名字时（比如整段都是符号）两边才会落到这个值上——不一致就是又一个假预览。
+  var defPrefix = chosen === "md" ? "笔记" : (chosen === "html" ? "页面" : "文本");
+  cells.push({
+    text: "文件名：" + (title || defPrefix) + "（取正文句首，最长 16 字）",
+    commit: commitFor(chosen)
+  });
+
+  // 【这一格是说明，不是按钮】commit 留空 = 点它不上屏、也不生成图。
+  // 早先这里误接了 commitFor("png")，标签写着「去设置页调」却会在点按时直接出图，
+  // 用户点一下得到一张图，还以为自己进了设置。
+  var themeLabel = {
+    light: "白底深字", dark: "深底白字", paper: "米色纸感", ink: "墨黑底"
+  }[settings.imgTheme] || "白底深字";
+  // 配色说明：自定义颜色生效时写出实际色值——只报预设名会让用户以为自己的设置没生效
+  var cc = colors();
+  // 色值或渐变都能填，所以「自定义」要认两种写法；判空时渐变也算填了
+  var customBg = !!parseColor(settings.imgBgColor) || !!parseGradient(settings.imgBgColor);
+  var customFg = !!parseColor(settings.imgTextColor) || !!parseGradient(settings.imgTextColor);
+  // 把颜色/渐变描述成一段人话，供面板显示
+  function colorText(hex, grad) {
+    if (grad) return grad.from + "→" + grad.to + "（渐变）";
+    return hex;
+  }
+  var colorBrief;
+  if (directive.used) {
+    // 指令生效时如实报「哪段是指令、剥出来的正文是什么」——
+    // 万一用户本意是写正文（「今天天气真好 red」），一眼就能看出 red 被吃掉了
+    colorBrief = "背景 " + colorText(cc.bg, cc.bgGrad) +
+      " · 文字 " + colorText(cc.fg, cc.fgGrad) + "（首行指令）";
+  } else if (customBg || customFg) {
+    colorBrief = "背景 " + colorText(cc.bg, cc.bgGrad) +
+      " · 文字 " + colorText(cc.fg, cc.fgGrad) + "（自定义）";
+  } else {
+    colorBrief = themeLabel + "（预设）";
+  }
+  // 填了但格式不对：明确说出来，别让人对着「没生效」反复试。
+  // 注意渐变也是合法写法，所以「parseColor 失败」不等于填错——
+  // 必须两种都试过才判错，否则用户填了合法渐变会被骂「格式不对」。
+  var badBg = String(settings.imgBgColor || "").trim() && !customBg;
+  var badFg = String(settings.imgTextColor || "").trim() && !customFg;
+  if (badBg || badFg) {
+    colorBrief += "　⚠ " + (badBg ? "背景" : "文字") +
+      "色值格式不对（应为 #RRGGBB 或 起色/止色），用的是预设色";
+  }
+  // 背景图单独报：它和底色/渐变是三选一的优先级关系，用户需要知道谁在生效
+  var bgImgName = String(settings.imgBgImage || "").trim();
+  if (bgImgName) {
+    colorBrief += "　· 背景图 " + bgImgName + "（等比缩放不裁切，盖住颜色）";
+  }
+  // 角度只在真的用了渐变时才值得占字，否则是噪音
+  if (cc.bgGrad || cc.fgGrad) {
+    colorBrief += "　· 角度 " + gradientAngle() + "°";
+  }
+  cells.push({
+    text: "图片样式：" + colorBrief + " · " +
+      (settings.imgAlign === "center" ? "居中" : "左对齐") +
+      "（在插件详情页「图片」分组里调）",
+    commit: ""
+  });
+  // 选背景图：走宿主的 ASSET 通道（插件自身弹不了系统选择器，IME 没有 ActivityResult）。
+  // 选完图会落进本插件目录并把文件名写回 imgBgImage，重开面板即生效。
+  // 【为什么要有这个按钮】设置页里那项只是个文本框，得手打文件名——
+  // 而文件名是 `imgBgImage.png` 这种导出名，用户根本猜不到。按钮是唯一的可用入口。
+  cells.push({
+    text: bgImgName ? ("🖼 更换背景图（当前：" + bgImgName + "）") : "🖼 选择背景图（不裁切，等比缩放）",
+    commit: ASSET + JSON.stringify({ key: "imgBgImage" })
+  });
+  if (bgImgName) {
+    // 想撤掉时也要有路可走：把设置项清空，回到「只用底色/渐变」
+    cells.push({
+      text: "✕ 去掉背景图",
+      commit: SETTING + JSON.stringify({ set: [{ key: "imgBgImage", value: "" }] })
+    });
+  }
+  // 指令识别结果单独一行：让用户确认「哪些词被当成颜色剥掉了、正文最后是什么」。
+  // 这是唯一能自查误判的地方——把正文误当指令时，图里会少几个字，
+  // 不把剥剩下的正文摊出来，用户根本发现不了。
+  if (directive.used) {
+    var shown = directive.body.replace(/\n/g, " ⏎ ");
+    cells.push({
+      text: "🎨 首行按颜色指令处理，正文＝「" +
+        (shown.length > 20 ? shown.slice(0, 20) + "…" : shown) + "」",
+      commit: ""
+    });
+  }
 
   return { type: "grid", cols: 1, cells: cells };
 }

@@ -1,7 +1,7 @@
 {
   "id": "ai-assistant",
   "name": "AI 助手",
-  "version": "1.10",
+  "version": "1.13.2",
   "apiVersion": 1,
   "icon": "auto_awesome",
   "priority": 5,
@@ -152,7 +152,7 @@
       "type": "select",
       "defaultValue": "anysearch",
       "group": "③ 联网搜索",
-      "hint": "AnySearch 免密钥可用（匿名共享额度）。SearXNG 必须自己填实例地址。",
+      "hint": "AnySearch 免密钥可用（匿名共享额度）。自定义 = 填地址与密钥的 AnySearch 兼容接口（镜像站/自建均可）。SearXNG 必须自己填实例地址。配了搜索池时优先用池。",
       "options": [
         "anysearch|AnySearch（免密钥，默认）",
         "bocha|博查",
@@ -160,8 +160,67 @@
         "metaso|秘塔",
         "deepseek|DeepSeek 搜索",
         "searxng|SearXNG（自建）",
+        "custom|自定义（AnySearch 兼容）",
         "none|不联网"
       ]
+    },
+    {
+      "key": "searchPool",
+      "label": "搜索池",
+      "type": "profiles",
+      "defaultValue": "",
+      "group": "③ 联网搜索",
+      "hint": "多家搜索接口分摊额度：主选被限流/额度用尽时，按策略自动换家。每套含提供商、地址、密钥。填了它就不再用上面单选的那家。",
+      "fields": [
+        {
+          "key": "name",
+          "label": "名称",
+          "type": "text",
+          "defaultValue": "",
+          "hint": "随便起个名，如「镜像1」"
+        },
+        {
+          "key": "provider",
+          "label": "提供商",
+          "type": "select",
+          "defaultValue": "anysearch",
+          "options": [
+            "anysearch|AnySearch（兼容接口）",
+            "bocha|博查",
+            "zhipu|智谱搜索",
+            "metaso|秘塔",
+            "deepseek|DeepSeek 搜索",
+            "searxng|SearXNG（自建）",
+            "custom|自定义"
+          ]
+        },
+        {
+          "key": "url",
+          "label": "接口地址",
+          "type": "text",
+          "defaultValue": "",
+          "hint": "留空用该提供商默认地址；镜像站填完整端点"
+        },
+        {
+          "key": "key",
+          "label": "API 密钥",
+          "type": "secret",
+          "defaultValue": "",
+          "hint": "AnySearch 可留空（匿名额度）"
+        }
+      ]
+    },
+    {
+      "key": "searchStrategy",
+      "label": "搜索池策略",
+      "type": "select",
+      "options": [
+        "random|随机分摊（负载均衡，默认）",
+        "order|按顺序（失败换下一家）"
+      ],
+      "defaultValue": "random",
+      "group": "③ 联网搜索",
+      "hint": "随机分摊 = 每次随机挑一家，把额度分摊到多家（负载均衡）；按顺序 = 用第一顺位，失败自动换下一家重试一次。只在填了搜索池时生效。"
     },
     {
       "key": "searchKey",
@@ -460,6 +519,18 @@
       "defaultValue": "",
       "group": "⑥ 图片（实验性）",
       "hint": "留空 = 每次都不一样。填同一个数字（如 12345）+ 同一提示词 = 可复现同一张图。只能填数字。"
+    },
+    {
+      "key": "imageGenOptimizePrompt",
+      "label": "生图前用 AI 优化提示词",
+      "type": "select",
+      "options": [
+        "on|开（默认，先把一句话补成画面描述）",
+        "off|关（原样发给生图模型）"
+      ],
+      "defaultValue": "on",
+      "group": "⑥ 图片（实验性）",
+      "hint": "开：先让对话模型把一句话补成可见的画面描述（主体外观、环境、构图、光线、色调），再交给生图模型。超过 80 字的详细提示词自动跳过，不会被改写。优化失败一律回落原文，不会因此画不出图。注意这一步会多消耗一次对话额度。"
     },
     {
       "key": "imageGenNegative",

@@ -91,7 +91,7 @@ function cleanUrl(url, rules, keepFrag) {
   if (rules && rules.paramBlacklist) {
     for (var i = 0; i < rules.paramBlacklist.length; i++) bl[rules.paramBlacklist[i]] = true;
   }
-  var patterns = (rules && rules.paramPatterns) ? rules.paramPatterns : [];
+  var patterns = (rules && rules.paramPatterns) ? rules.paramPatterns.slice() : [];
   var host = hostOf(url);
   var domRules = null;
   if (rules && rules.domainRules) {
@@ -99,14 +99,29 @@ function cleanUrl(url, rules, keepFrag) {
     if (hostBase && rules.domainRules[hostBase]) domRules = rules.domainRules[hostBase];
     else if (host && rules.domainRules[host]) domRules = rules.domainRules[host];
   }
+  // 站点级规则与全局 paramPatterns 走同一套匹配（key.match(模式)）。
+  //
+  // 【为什么必须走正则而不是精确比对】domainRules 的数据来自 ClearURLs，
+  // 里面大量是模式而非字面量：`p[fd]_rd_[a-z]*`、`srs?`、`[a-z]*ref[a-z]*`。
+  // 旧实现把它们塞进 bl 精确表（bl[key]=true 后 key===名字 才算命中），
+  // 于是 138 个站点的规则里凡是带 [ ] * ? 的一条都没生效——
+  // 表面「规则已加载」，实际一个参数也没剥掉，且不会有任何报错。
+  //
+  // 现在统一 concat 到 patterns 里。代价是每次点按多跑几十条正则，
+  // 但只在「有 query 的链接」上跑，量级是毫秒以下，不值得为它做缓存。
   if (domRules) {
-    for (var d = 0; d < domRules.length; d++) bl[domRules[d]] = true;
+    for (var d = 0; d < domRules.length; d++) patterns.push(domRules[d]);
   }
 
   function isTracker(key) {
     if (bl[key] === true) return true;
     for (var p = 0; p < patterns.length; p++) {
-      if (key.match(patterns[p])) return true;
+      // 单条规则写坏（未闭合括号等）不能让整个净化失败：
+      // 上游数据是机器生成的，偶有语法错；这里吞掉那一条，
+      // 其余规则照常生效，比整段链接放弃处理合理。
+      try {
+        if (key.match(patterns[p])) return true;
+      } catch (e) { /* 跳过坏模式 */ }
     }
     return false;
   }

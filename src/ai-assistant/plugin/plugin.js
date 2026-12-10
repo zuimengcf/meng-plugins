@@ -30,7 +30,7 @@ var REPLACE = "\uE000REPLACE\uE000";
 // 版本横幅：必须与 manifest.json 的 version 同步。
 // 排版进首屏底部，用户一眼能确认「设备上跑的到底是哪一版」——避免改了代码却
 // 因为包没装上而反复看到旧行为，把时间浪费在错误的方向上。
-var PLUGIN_VERSION = "1.10";
+var PLUGIN_VERSION = "1.13.2";
 
 // 搜索上下文规模上限：一条结果留多少字、一共取几条。
 // 取 8 条是为了让模型有交叉印证的机会；单条 500 字足够覆盖定语与限定条件，
@@ -84,8 +84,126 @@ var SEARCH_LABEL = {
   "metaso": "秘塔",
   "deepseek": "DeepSeek 搜索",
   "searxng": "SearXNG",
+  "custom": "自定义",
   "none": "不联网"
 };
+
+// ===== 搜索池：多家搜索接口分摊额度 / 失败顺延 =====
+/**
+ * 【为什么用 profiles 而不是让人手写文本行】
+ * AI 模型那套「多配置」早就证明更好的做法：manifest 声明 type="profiles" 和字段表，
+ * 宿主出原生列表界面（新建/编辑/设为主力/删除，逐字段弹窗），序列化全在宿主侧。
+ * 让用户在一行里手打「提供商|地址|密钥」既容易打错，也没法用 select 选提供商——
+ * 拼错一个字母整行就被跳过，还看不出为什么。
+ *
+ * 【存储格式】宿主写的是 {"active":"0","items":[{name,provider,url,key}]}。
+ * 旧版本（本插件 1.13 早期）存的是文本行；两种都认，老用户的池不会因为升级消失。
+ *
+ * 【请求 id 约定】池模式第一发 id="search@N"（N=池序号），重试下一发 N+1…；
+ * 非池保持 id="search"。宿主原样回喂 id，解析时据此还原「这家响应用的是哪家」，
+ * parseSearchResults/parseCitations 各家字段结构不同，必须知道是谁的响应才能解。
+ */
+function parseSearchPool(cfg) {
+  var raw = String(cfg.searchPool || "");
+  var out = [];
+  if (!raw.trim()) return out;
+
+  // ── 新格式：宿主 profiles 序列化的 JSON ──
+  if (raw.trim().charAt(0) === "{") {
+    try {
+      var d = JSON.parse(raw);
+      var arr = (d && (d.items || d.slots)) || [];
+      if (Array.isArray(arr)) {
+        for (var i = 0; i < arr.length; i++) {
+          var it = arr[i] || {};
+          var p = String(it.provider || "").trim();
+          if (!p || p === "none" || !SEARCH_LABEL[p]) continue;
+          out.push({
+            provider: p,
+            url: String(it.url || "").trim(),
+            key: String(it.key || "").trim(),
+            name: String(it.name || "").trim()
+          });
+        }
+      }
+      return out;
+    } catch (e) {
+      return out; // JSON 坏了就当没配池，退回单选提供商，别让整条链挂掉
+    }
+  }
+
+  // ── 旧格式：每行「提供商|地址|密钥」（兼容 1.13 早期版本存下的值）──
+  raw.split("\n").forEach(function (line) {
+    var t = line.trim();
+    if (!t || t.charAt(0) === "#") return;
+    var seg = t.split("|");
+    var p = String(seg[0] || "").trim();
+    if (!p || p === "none") return;
+    if (!SEARCH_LABEL[p]) return; // 不认识的提供商整行跳过，别让一行笔误废掉整个池
+    out.push({ provider: p, url: String(seg[1] || "").trim(), key: String(seg[2] || "").trim(), name: "" });
+  });
+  return out;
+}
+/** 把池条目覆盖到一份 cfg 副本上（不动原 settings），后续构造/解析零改动 */
+function poolCfg(cfg, entry) {
+  var c = {};
+  for (var k in cfg) c[k] = cfg[k];
+  c.searchProvider = entry.provider;
+  if (entry.url) c.searchUrl = entry.url;
+  if (entry.key) c.searchKey = entry.key;
+  return c;
+}
+/** 从搜索响应的 id（search@N）还原该发用的池条目视图；非池响应用原 settings */
+function searchCtxCfg(cfg, resp) {
+  var m = /^search@(\d+)$/.exec((resp && resp.id) || "");
+  if (!m) return cfg;
+  var pool = parseSearchPool(cfg);
+  var e = pool[parseInt(m[1], 10)];
+  return e ? poolCfg(cfg, e) : cfg;
+}
+/**
+ * 池模式构造搜索请求。strategy：
+ *   random（默认）——随机挑一家分摊额度；同一家失败也不换（换就成变相顺序了，
+ *     分摊的意义是均摊请求量，不是容错）；
+ *   order ——用池里第一个没用过的，失败由调用方再要一发。
+ * usedIdx：已经发过的池序号（从响应 id 收集），全用过返回 null 终止重试。
+ */
+function buildPooledSearchRequest(cfg, query, usedIdx) {
+  var pool = parseSearchPool(cfg);
+  if (!pool.length) return null;
+  var idx = -1;
+  if (cfg.searchStrategy === "order") {
+    for (var i = 0; i < pool.length; i++) {
+      if (usedIdx.indexOf(i) < 0) { idx = i; break; }
+    }
+  } else {
+    var cand = [];
+    for (var j = 0; j < pool.length; j++) if (usedIdx.indexOf(j) < 0) cand.push(j);
+    if (!cand.length) return null;
+    idx = cand[Math.floor(Math.random() * cand.length)];
+  }
+  if (idx < 0) return null;
+  var req = buildSearchRequest(poolCfg(cfg, pool[idx]), query);
+  if (!req) return null;
+  req.id = "search@" + idx;
+  return req;
+}
+/** 搜索请求总入口：配了池走池（分摊/顺延），否则走单选提供商 */
+function buildSearchRequestEx(cfg, query, usedIdx) {
+  var pool = parseSearchPool(cfg);
+  if (pool.length) return buildPooledSearchRequest(cfg, query, usedIdx || []);
+  return buildSearchRequest(cfg, query);
+}
+/** 直抓链接正文用的端点视图：池里找第一家带地址的 AnySearch/自定义（兼容 /extract），没有用原 settings */
+function extractCfgOf(cfg) {
+  var pool = parseSearchPool(cfg);
+  for (var i = 0; i < pool.length; i++) {
+    if ((pool[i].provider === "anysearch" || pool[i].provider === "custom") && pool[i].url) {
+      return poolCfg(cfg, pool[i]);
+    }
+  }
+  return cfg;
+}
 
 // ===== 润色风格：风格名 → 风格提示（拼在润色提示词后） =====
 var POLISH_STYLES = {
@@ -385,6 +503,20 @@ function buildSearchRequest(cfg, query) {
       body: JSON.stringify({ query: query, count: 5, need_content: false })
     };
   }
+  if (p === "custom") {
+    // 自定义 = AnySearch 兼容接口（镜像站/自建），必须填地址
+    if (!cfg.searchUrl) return null;
+    var chdr = { "Content-Type": "application/json" };
+    var ck = (cfg.searchKey || "").trim();
+    if (ck) chdr["Authorization"] = "Bearer " + ck;
+    return {
+      id: "search",
+      method: "POST",
+      url: cfg.searchUrl,
+      headers: chdr,
+      body: JSON.stringify({ query: query, max_results: SEARCH_MAX_ITEMS, format: "markdown" })
+    };
+  }
   if (p === "searxng") {
     if (!cfg.searchUrl) return null; // SearXNG 必须填实例地址
     var q = encodeURIComponent(query);
@@ -454,7 +586,7 @@ function parseSearchResults(cfg, body) {
       return o.published_at || o.publishedDate || o.publish_date || o.date || "";
     }
 
-    if (p === "anysearch") {
+    if (p === "anysearch" || p === "custom") {
       var rs = (d.data && d.data.results) || d.results || [];
       for (var i = 0; i < rs.length && i < SEARCH_MAX_ITEMS; i++) {
         push(rs[i].title, pick(rs[i].content, rs[i].snippet), stampOf(rs[i]));
@@ -514,7 +646,8 @@ var EXTRACT_MAX_PAGES = 1;
 
 /** 该提供商是否支持正文抽取，返回抽取端点或空串 */
 function extractEndpoint(cfg) {
-  if (cfg.searchProvider !== "anysearch") return "";
+  if (cfg.searchProvider !== "anysearch" && cfg.searchProvider !== "custom") return "";
+  // custom 与 anysearch 共用地址逻辑：AnySearch 兼容镜像同样有 /v1/extract
   var base = (cfg.searchUrl || "https://api.anysearch.com/v1/search").trim();
   base = base.replace(/\/+$/, "");
   // 用户可能把 searchUrl 填成完整端点或镜像根，两种情况都能推出 extract
@@ -966,7 +1099,7 @@ function parseCitations(cfg, body) {
     out.push({ title: String(title || u).substring(0, 80), url: u.substring(0, 300) });
   }
   try {
-    if (p === "anysearch") {
+    if (p === "anysearch" || p === "custom") {
       var rs = (d.data && d.data.results) || d.results || [];
       for (var i = 0; i < rs.length && i < 5; i++) add(rs[i].title, rs[i].url || rs[i].link);
     } else if (p === "bocha") {
@@ -1641,6 +1774,108 @@ function buildImageGenRequest(cfg, prompt) {
   };
 }
 
+// ===== 【生图前优化提示词】=====
+/**
+ * 用户按一句话描述画面就能生图，但生图模型吃的是**视觉描述**，不是愿望。
+ * 「一只猫」能画，可画出来的猫和你脑子里那只没关系；生图模型没有追问的机会，
+ * 它只能照字面画。所以先让对话模型把这句话补成一段可见的画面描述，再交给生图。
+ *
+ * 【为什么由 AI 补而不是让用户自己写长】用户多半是在聊天/记事里顺手打一句就按生图，
+ * 让他先手写四行描述等于把功能门槛提到只有老手能用。补描述正是语言模型的强项。
+ *
+ * 【为什么强调「不许换主题」】优化器的自由度一旦放开，模型很容易把「一只猫」
+ * 扩写成「一只猫坐在窗台上看着雨中的城市」——那是它想画的，不是用户要的。
+ * 加主体、加环境都是有价值的扩写，换题材是越权。
+ */
+var IMG_PROMPT_REFINE_SYSTEM =
+  "你是文生图提示词优化器。把用户的一句话扩写成适合图像生成模型的一段提示词：" +
+  "① 必须保住用户原本要的主体与场景，不许换主题、不许凭空增加人物或关键物件；" +
+  "② 补上画面里真正看得见的信息：主体外观与材质、动作姿态、所处环境、构图与视角、光线、色调、画风与画质；" +
+  "③ 只写视觉上能看见的内容，不要写评价词（如「很好看」「有氛围」），也不要写画面之外的前因后果；" +
+  "④ 不要堆砌「8K、masterpiece、best quality、超高细节」这类各家支持不一的套话；" +
+  "⑤ 输出一段连续的描述性文字，不要编号、不要分段标题、不要引号、不要解释你做了什么；" +
+  "⑥ 语言与用户原话保持一致：用户写中文就用中文输出。";
+
+/** 生图前优化提示词的开关（默认开；历史配置没有这个键时按开处理） */
+function imgPromptRefineEnabled(cfg) {
+  return (cfg.imageGenOptimizePrompt || "on") !== "off";
+}
+
+/**
+ * 提示词是否值得再优化一轮。
+ *
+ * 用户自己已经写得很细时（四五十个字以上、把画面说清楚了），再让模型改写
+ * 只会引入偏差：原文是他想要的，优化稿是模型觉得更好的。所以长稿直接放过。
+ * 阈值放 80 字而不是更长，是因为真正的「详细提示词」通常远超这个长度——
+ * 八十到一百多字仍属于「说了大概」，补细节还有收益。
+ */
+var IMG_PROMPT_OPTIMIZE_SKIP_CHARS = 80;
+function shouldOptimizeImagePrompt(text) {
+  var t = String(text || "").trim();
+  if (!t) return false;
+  return t.length <= IMG_PROMPT_OPTIMIZE_SKIP_CHARS;
+}
+
+/** 优化提示词的请求（id="imgprompt"）：走对话端点，不碰生图端点 */
+function buildImagePromptRefineRequest(cfg, text) {
+  var url = aiEndpoint(cfg);
+  if (!url) return null;
+  return {
+    id: "imgprompt",
+    method: "POST",
+    url: url,
+    headers: buildAuthHeaders(cfg),
+    body: JSON.stringify({
+      model: resolveModel(cfg),
+      messages: [
+        { role: "system", content: IMG_PROMPT_REFINE_SYSTEM },
+        { role: "user", content: text }
+      ],
+      stream: false,
+      temperature: 0.6, // 略微放开：描述丰富度靠它；主题稳定靠 system 里的①
+      max_tokens: 800   // 推理型模型的思维链会吃掉几百 token，留足才不会污染正文
+    })
+  };
+}
+
+/** 从 netResponses 里取优化结果 */
+function imgPromptRespOf(responses) {
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].id === "imgprompt") return responses[i];
+  }
+  return null;
+}
+
+/**
+ * 取最终要交给生图的提示词。
+ *
+ * 任何一步不理想都回落原文——优化的语义是「锦上添花」，不是「前置条件」。
+ * 优化请求失败、模型回空、回的是一段解释而不是提示词，都用原话去画：
+ * 画出来的图不理想可以改，但如果因为优化失败而根本画不出图，那是功能损坏。
+ */
+function refinedImagePrompt(cfg, resp, original) {
+  var src = String(original || "").trim();
+  // 没有原文就没有「优化」可言：此时任何返回都只是模型凭空造的一段话，
+  // 拿它去画等于换掉了用户没写的主题。调用方本就不会在空输入时进来，
+  // 这里守住这条不变量，免得将来改调用顺序时把空稿子画成别人的画。
+  if (!src) return src;
+  if (!resp || resp.status !== 200) return src;
+  var t = parseAiText(resp.body || "");
+  if (!t) return src;
+  t = t.trim();
+  // 去掉模型偶尔仍会加上的包装：整段引号、前缀标签、Markdown 强调符
+  t = t.replace(/^```[a-z]*\s*/i, "").replace(/\s*```$/, "")
+    .replace(/^["'“「『]+|["'”」』]+$/g, "")
+    .replace(/^(优化后的?提示词|提示词|prompt)\s*[:：]\s*/i, "")
+    .replace(/^\*\*|\*\*$/g, "")
+    .trim();
+  // 太长（模型写成了小作文）或太短（等于没优化）都不如原文
+  if (t.length < 8 || t.length > 600) return src;
+  // 未分离思维链的模型：首行是分析过程 → 放弃
+  if (looksLikeThinking(t)) return src;
+  return t;
+}
+
 /** 生图响应 → {b64, ext} 或 {url}（按返回形态）；失败返回 {error} */
 function parseImageGen(body) {
   var d;
@@ -1672,8 +1907,20 @@ function imageGenRespOf(responses) {
   return null;
 }
 
-/** 生图响应 → 面板（图片格子 / 链接 / 错误屏） */
-function imageGenResult(resp) {
+/** 生图响应 → 面板（图片格子 / 链接 / 错误屏）
+ *
+ * [original] / [finalPrompt]：用户原话与最终送画的描述。两者不同说明中间经过 AI 优化，
+ * 结果页要把这件事说清楚并给出原文——否则用户看到一张和输入框里那句话不大一样的图，
+ * 会以为模型跑偏了，而实际上是优化器把描述补全了。
+ */
+function imageGenResult(resp, original, finalPrompt) {
+  var promptNote = [];
+  if (finalPrompt && original && finalPrompt !== original) {
+    promptNote = [
+      { text: "　↳ 已用 AI 优化描述（原话：「" + String(original).slice(0, 40) +
+          (String(original).length > 40 ? "…" : "") + "」）", commit: "" }
+    ];
+  }
   if (resp.status === 0) {
     return err("生图请求失败（网络层）：" + (resp.error || "未知") +
       "\n生图端点 = AI 地址去掉 /chat/completions 后接 /images/generations。\n" +
@@ -1699,7 +1946,7 @@ function imageGenResult(resp) {
         { text: "🖼️ 生图完成，对端只返回了链接（未返回图片数据）：", commit: "" },
         { text: gen.url, commit: gen.url },
         { text: "想让图片直接插到输入框：换支持 b64_json 的生图端点。", commit: "" }
-      ]
+      ].concat(promptNote)
     };
   }
   // b64_json：内联图片格子——缩略图直接显示，点按由宿主落盘 → commitImage 直插/分享
@@ -1709,7 +1956,7 @@ function imageGenResult(resp) {
       { text: "🖼️ 生图完成，点按图片 = 插入输入框", commit: "" },
       { imageData: gen.b64, imageExt: gen.ext },
       { text: "（目标 App 不支持直插时自动弹分享，可保存到相册）", commit: "" }
-    ]
+    ].concat(promptNote)
   };
 }
 
@@ -1931,19 +2178,45 @@ var feature = action.feature;
     if (!vreq) {
       return err("AI 接口地址为空，无法识图。\n请到插件设置检查「AI 接口地址」。");
     }
-    return { type: "net", requests: [vreq] };
+    return { type: "net", waiting: "正在识别图片…", requests: [vreq] };
   }
   if (feature === "imagegen") {
-    if (imageGenRespOf(responses)) return imageGenResult(imageGenRespOf(responses));
+    // 响应回来时：把「原话」和「最终送画的描述」一并带进结果页。
+    // query 是本次渲染的输入框原文（宿主每轮都会重新注入），
+    // finalPrompt 由优化响应算出来——两者不同就说明中间改写过。
+    if (imageGenRespOf(responses)) {
+      var oResp0 = imgPromptRespOf(responses);
+      var orig0 = (query || "").trim();
+      var fin0 = oResp0 ? refinedImagePrompt(settings, oResp0, orig0) : orig0;
+      return imageGenResult(imageGenRespOf(responses), orig0, fin0);
+    }
     var prompt = (query || "").trim();
     if (!prompt) {
       return err("输入框为空。先输入要画的内容（如「一只戴帽子的橘猫」）再打开生图。");
     }
-    var greq = buildImageGenRequest(settings, prompt);
+    // ── 第一轮：把一句话补成能画出来的视觉描述 ──
+    // 只在「开关开着 + 稿子还短 + 还没拿到优化结果」时走。
+    // 拿到优化结果后就不再重复请求：这一轮的目的是补描述，不是反复改写。
+    var optResp = imgPromptRespOf(responses);
+    if (
+      !optResp &&
+      imgPromptRefineEnabled(settings) &&
+      shouldOptimizeImagePrompt(prompt)
+    ) {
+      var oreq = buildImagePromptRefineRequest(settings, prompt);
+      // 对话端点没配（比如只配了生图地址）：跳过优化直接生图，不能让优化挡路
+      if (oreq) return { type: "net", waiting: "正在整理画面描述…", requests: [oreq] };
+    }
+    // ── 第二轮：用最终提示词生图 ──
+    var finalPrompt = optResp ? refinedImagePrompt(settings, optResp, prompt) : prompt;
+    var greq = buildImageGenRequest(settings, finalPrompt);
     if (!greq) {
       return err("AI 接口地址为空，无法生图。\n生图端点 = AI 地址去掉 /chat/completions 后接 /images/generations。");
     }
-    return { type: "net", requests: [greq] };
+    // 文案如实说这一轮在画什么：提示词被改写过时用户有权知道，
+    // 否则图出来和输入框里那句话不一样，会以为是模型跑偏。
+    var waitText = (optResp && finalPrompt !== prompt) ? "正在按优化后的描述生成图片…" : "正在生成图片…";
+    return { type: "net", waiting: waitText, requests: [greq] };
   }
 
   // ─── 普通功能（对话/词典/回复/润色）：featureDef 取提示词与文本 ───
@@ -1973,22 +2246,31 @@ var feature = action.feature;
   var directUrl = "";
   if (settings.useSearch === "true" && extractOn(settings) && feature !== "polish") {
     var cand = firstUrlIn(feat.text);
-    if (cand && extractEndpoint(settings)) directUrl = cand;
+    // 端点视图：池里第一家带地址的 AnySearch/自定义优先（兼容 extract），否则用全局设置
+    if (cand && extractEndpoint(extractCfgOf(settings))) directUrl = cand;
   }
   // ─── 按 netResponses 里的响应 id 判断当前阶段（跨轮状态见文件头注释）───
   // AI 响应现在带槽号（id="ai@N"），因为托底重试会让同一轮链出现多个 AI 响应。
   // 取**最后一条**：既有响应里最后回来的那条就是「最终采用」的答案。
   var aiResp = null, aiRespIdx = -1, searchResp = null, refineResp = null;
+  // responses 在本函数开头已由 ctx.netResponses 取好（见前面的 var responses = …），
+  // 这里不要再重新声明——曾误写成 responsesArg 导致 ReferenceError，第一轮渲染就崩。
   var attempts = aiAttempts(responses);
   if (attempts.length) {
     var lastAttempt = attempts[attempts.length - 1];
     aiResp = lastAttempt.resp;
     aiRespIdx = lastAttempt.index;
   }
-
+  // 搜索响应：池模式的 id 是 search@N，最后一条就是最终采用的那家
   for (var r = 0; r < responses.length; r++) {
-    if (responses[r].id === "search") searchResp = responses[r];
+    if (responses[r].id === "search" || /^search@\d+$/.test(responses[r].id || "")) searchResp = responses[r];
     if (responses[r].id === "refine") refineResp = responses[r];
+  }
+  // 池模式已用掉的池序号（从已发响应的 id 收集）
+  var searchUsedIdx = [];
+  for (var u = 0; u < responses.length; u++) {
+    var um = /^search@(\d+)$/.exec(responses[u].id || "");
+    if (um) searchUsedIdx.push(parseInt(um[1], 10));
   }
 
   // 阶段 4：AI 响应已回喂 → 判断「要不要切托底」，否则渲染结果
@@ -2001,7 +2283,7 @@ var feature = action.feature;
     }
     if (fb && !triedFallback && shouldFailover(aiResp)) {
       var fbReq = taggedAiRequest(fb.cfg, fb.index, feat.system, feat.text, searchContext);
-      if (fbReq) return { type: "net", requests: [fbReq] };
+      if (fbReq) return { type: "net", waiting: "主配置失败，正在换用托底配置…", requests: [fbReq] };
     }
     return resultScreen(feat, aiResp, searchResp, query, settings, refineResp,
       aiRespIdx, attempts, responses, directUrl);
@@ -2022,7 +2304,7 @@ var feature = action.feature;
     }
     if (!directDone) {
       var dReqs = buildExtractRequests(settings, "", [directUrl]);
-      if (dReqs.length) return { type: "net", requests: dReqs };
+      if (dReqs.length) return { type: "net", waiting: "正在读取链接正文…", requests: dReqs };
       skipSearch = false; // 端点推不出来（地址异常）：退回搜索链路
     }
     if (skipSearch) {
@@ -2050,32 +2332,52 @@ var feature = action.feature;
   var needRefine = !skipSearch && useRefine && !refineResp && shouldRefine(feat.text);
   if (needRefine) {
     var rr = buildRefineRequest(settings, feat.text);
-    if (rr) return { type: "net", requests: [rr] };
+    if (rr) return { type: "net", waiting: "正在优化搜索词…", requests: [rr] };
     // 无端点（自定义/ollama 未填地址）→ 静默跳过改写，走原搜索流程
   }
 
   // 改写后的检索词（改写失败/未开启/被思维链污染则一律回退原文，
 // 见 refinedQuery 内部的首行特征判断——语义是「跳过优化」，链路照常走）
   var searchTerm = useRefine ? refinedQuery(settings, refineResp, feat.text) : feat.text;
-
+  var pool = parseSearchPool(settings);
+  var poolHasOrder = pool.length && settings.searchStrategy === "order";
   // 阶段 2：搜索未做（useSearch 开且 searchResp 尚无）→ 发搜索请求
   if (!skipSearch && useSearch && !searchResp) {
-    var sr = buildSearchRequest(settings, searchTerm);
-    if (sr) return { type: "net", requests: [sr] };
-    // 搜索构造失败（provider=none/SearXNG 未填地址）：静默降级为直问 AI
+    var sr = buildSearchRequestEx(settings, searchTerm, searchUsedIdx);
+    if (sr) {
+      // 池模式：顺延重试时告诉用户这一发用的是第几家，别让人以为卡住了
+      var wait = poolHasOrder && searchUsedIdx.length
+        ? "搜索失败，正在换下一家（第 " + (searchUsedIdx.length + 1) + " 家）…"
+        : "正在联网搜索…";
+      return { type: "net", waiting: wait, requests: [sr] };
+    }
+    // 搜索构造失败（provider=none/SearXNG 未填地址/池全试完）：静默降级为直问 AI
+  }
+  // ─── 阶段 2.5：池顺延——search 响应已回但失败，且池里还有没用过的家 ───
+  // 只在 order 策略重试。random 的语义是分摊额度（每家平摊请求量），
+  // 失败就失败、降级直答，重试另一家会变相把所有流量集中到存活的那家，
+  // 分摊就名存实亡。顺延最多用遍池里每家一家一发。
+  if (!skipSearch && useSearch && searchResp && poolHasOrder &&
+      searchResp.status !== 200 && searchUsedIdx.length < pool.length) {
+    var retry = buildPooledSearchRequest(settings, searchTerm, searchUsedIdx);
+    if (retry) {
+      return { type: "net", waiting: "搜索失败，正在换下一家（第 " + (searchUsedIdx.length + 1) + " 家）…", requests: [retry] };
+    }
   }
 
   // 阶段 3：搜索响应已回喂（或无需搜索）→ 发正文抽取 / 正文已回喂 → 发 AI 请求
   if (searchResp && searchResp.status === 200) {
-    searchInfo = parseSearchResults(settings, searchResp.body || "");
+    // 池模式：响应 id 是 search@N，解析器认的是 searchProvider 的字段结构——
+    // 先还原成「该家」的配置视图再解，否则按 settings 里单选的那家去解别人家的响应，必然解析不出条目。
+    var srCfg = searchCtxCfg(settings, searchResp);
+    searchInfo = parseSearchResults(srCfg, searchResp.body || "");
     searchContext = searchInfo.text;
     // 开了引用开关：给每条结果加 [n] 编号，模型才能按编号标注来源。
     // 编号顺序与结果页「来源」页的清单顺序一致（都来自同一份响应体）。
     if (citationsOn(settings) && searchContext) {
-      var numbered = numberSearchContext(settings, searchResp.body || "");
+      var numbered = numberSearchContext(srCfg, searchResp.body || "");
       if (numbered.count) searchContext = numbered.text;
     }
-
     // ─── 阶段 3.5：抽正文 ───
     // 只在「有搜索结果 + 开了抽取 + 还没抽过」时发。抽过（哪怕全部失败）就不再重发，
     // 否则一旦 extract 端点部署不对，就会每轮重试直到耗完 NET_ROUNDS_MAX。
@@ -2084,8 +2386,8 @@ var feature = action.feature;
       if (/^extract\d+$/.test(responses[ri].id || "")) { extractedDone = true; break; }
     }
     if (!extractedDone && extractOn(settings) && searchInfo.count > 0) {
-      var exReqs = buildExtractRequests(settings, searchResp.body || "");
-      if (exReqs.length) return { type: "net", requests: exReqs };
+      var exReqs = buildExtractRequests(srCfg, searchResp.body || "");
+      if (exReqs.length) return { type: "net", waiting: "正在读取网页正文…", requests: exReqs };
       // 没有可抽的 URL（全是图片/压缩包）→ 直接往下走，不多耗一轮
     }
 
@@ -2121,7 +2423,7 @@ var feature = action.feature;
     }
     return err("AI 接口地址为空，无法发起请求。\n请到插件设置检查「AI 接口地址」。");
   }
-  return { type: "net", requests: [aiReq] };
+  return { type: "net", waiting: "AI 正在回答…", requests: [aiReq] };
 }
 
 // ===== 【新增】托底模型：失败时切到用户**指定**的那一个配置 =====
@@ -2294,6 +2596,11 @@ function entryScreen(query, clipboard, settings, ctx) {
   var styleLabel = style === "custom" ? "自定义" : style;
   var useSearch = settings.useSearch === "true";
   var spKey = settings.searchProvider || "";
+  // 池模式：显示「池 N 家」优先于单选提供商——真正决定这次搜谁的是池
+  var poolSize = parseSearchPool(settings).length;
+  var spLabel = poolSize
+    ? "池 " + poolSize + " 家·" + (settings.searchStrategy === "order" ? "按顺序" : "随机分摊")
+    : (SEARCH_LABEL[spKey] || spKey);
   var model = resolveModel(settings);
   var provKey = settings.aiProvider || "deepseek";
   var provLabel = PROVIDER_LABEL[provKey] || provKey;
@@ -2358,7 +2665,7 @@ function entryScreen(query, clipboard, settings, ctx) {
   // 联网：问时事要开、查词语要关，是整个面板改得最勤的一项。
   cells.push({
     text: (useSearch ? "🌐 联网：开" : "🌐 联网：关") +
-      (spKey && spKey !== "none" ? "（" + (SEARCH_LABEL[spKey] || spKey) + "）" : "") +
+      (spKey && spKey !== "none" ? "（" + spLabel + "）" : "") +
       "　点此" + (useSearch ? "关" : "开"),
     commit: setOneCommit("useSearch", useSearch ? "false" : "true")
   });
@@ -2568,6 +2875,12 @@ function allSettingsScreen(settings, query, clipboard) {
     commit: AI_PREFIX + JSON.stringify({ act: "pickSearch" })
   });
   cells.push({
+    text: "搜索池：" + (parseSearchPool(settings).length
+      ? parseSearchPool(settings).length + " 家 · " + (settings.searchStrategy === "order" ? "按顺序（失败换下一家）" : "随机分摊（负载均衡）")
+      : "未配（在插件设置「③ 联网搜索」里填）"),
+    commit: ""
+  });
+  cells.push({
     text: "搜索密钥：" + (settings.searchKey ? "已填" : "未填（AnySearch/SearXNG 可留空）")
   });
   cells.push({
@@ -2691,6 +3004,20 @@ function allSettingsScreen(settings, query, clipboard) {
   cells.push({
     text: "生图密钥：" + (settings.imageGenKey ? "单独填了" : "复用 AI 密钥")
   });
+  // 生图前优化提示词：短句按钮就是「补一句可见的画面描述」，
+  // 关掉它时生图模型只能照字面画「一只猫」，细节全靠运气。
+  cells.push({
+    text: (imgPromptRefineEnabled(settings) ? "✓ " : "　") +
+      "生图前用 AI 优化提示词：" + (imgPromptRefineEnabled(settings) ? "开" : "关"),
+    commit: setOneCommit(
+      "imageGenOptimizePrompt",
+      imgPromptRefineEnabled(settings) ? "off" : "on"
+    )
+  });
+  cells.push({
+    text: "　开：一句话先补成画面描述（外观/环境/构图/光线）再画；\n" +
+      "　超 80 字的详细提示词不改写；优化失败一律退回原话，不会画不出图。"
+  });
   for (var pk in IMG_PARAM_DEFS) {
     cells.push({
       text: imgParamRowText(pk, settings) + "　点此选",
@@ -2808,7 +3135,15 @@ function actScreen(action, query, clipboard, settings, responses, ctx) {
           ])
       });
     }
-    scells.push({ text: "← 返回（当前 " + (SEARCH_LABEL[scur] || "未选") + "）", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
+    scells.push({
+      // 说明行：自定义与搜索池都去插件设置填，面板没有文本输入能力（commit 留空防误点）
+      text: "　「自定义」在插件设置填地址；搜索池（多家负载均衡）也在那里配",
+      commit: ""
+    });
+    var ps = parseSearchPool(settings);
+    scells.push({ text: "← 返回（当前 " + (ps.length
+      ? "池 " + ps.length + " 家·" + (settings.searchStrategy === "order" ? "按顺序" : "随机分摊")
+      : (SEARCH_LABEL[scur] || "未选")) + "）", commit: AI_PREFIX + JSON.stringify({ act: "back" }) });
     return { type: "grid", cols: 1, cells: scells };
   }
   // ── 生图提供商：与 pickProvider 同构，但写的是 imageGen* 三个键 ──
@@ -2983,7 +3318,7 @@ if (act === "back") {
       };
     }
     preq.id = "panel-probe";
-    return { type: "net", requests: [preq] };
+    return { type: "net", waiting: "正在测试连接…", requests: [preq] };
   }
   // 配置管理：多套提供商配置的切换/新建/删除
   if (act === "profiles") {
@@ -3413,18 +3748,22 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
       // 必须用解析结果里的 reason 区分三件事：真没搜到 / 内容被截断 / 结构解析失败。
       // 只报「命中 0 条」会把后两种伪装成第一种，用户会以为搜索质量差，
       // 实际是内容在半路被切了——这是最难自己发现的一类故障。
-      var info = parseSearchResults(settings, searchResp.body || "");
+      var srCfg2 = searchCtxCfg(settings, searchResp);
+      var info = parseSearchResults(srCfg2, searchResp.body || "");
+      // 池模式：写明这次实际用的哪家（响应 id search@N 反推），配了池才显示
+      var viaNote = /^search@\d+$/.test(searchResp.id || "")
+        ? "（" + (SEARCH_LABEL[srCfg2.searchProvider] || srCfg2.searchProvider) + "）" : "";
       var cut = truncationNote(searchResp);
       if (info.count > 0) {
-        hitNote = "命中 " + info.count + " 条" + (cut ? "（" + cut + "）" : "");
+        hitNote = "命中 " + info.count + " 条" + viaNote + (cut ? "（" + cut + "）" : "");
       } else if (cut) {
-        hitNote = "搜索内容不完整：" + cut;
+        hitNote = "搜索内容不完整" + viaNote + "：" + cut;
       } else if (info.reason === "bad-json") {
-        hitNote = "搜索结果无法解析（响应体不完整或被对端改了结构）";
+        hitNote = "搜索结果无法解析" + viaNote + "（响应体不完整或被对端改了结构）";
       } else if (info.reason && info.reason.indexOf("api-error:") === 0) {
-        hitNote = "搜索接口报错：" + info.reason.substring(10);
+        hitNote = "搜索接口报错" + viaNote + "：" + info.reason.substring(10);
       } else {
-        hitNote = "搜索未返回条目，已用模型自身知识回答";
+        hitNote = "搜索未返回条目" + viaNote + "，已用模型自身知识回答";
       }
     } else if (searchResp.status === 0) {
       // 搜索失败不影响回答，所以只把「是否已重试过」带进附注，
@@ -3488,7 +3827,7 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   // 只在「开了引用开关 + 本次真有搜索结果」时出现：没搜到东西还列一页空标题
   // 只会让人以为搜索坏了。
   if (citationsOn(settings) && searchResp && searchResp.status === 200) {
-    var cites = parseCitations(settings, searchResp.body || "");
+    var cites = parseCitations(searchCtxCfg(settings, searchResp), searchResp.body || "");
     if (cites.length) {
       var citeCells = [];
       citeCells.push({
@@ -3513,7 +3852,7 @@ function resultScreen(feat, aiResp, searchResp, query, settings, refineResp, aiR
   // 不依赖引用开关：引用开关控制的是「答案里标不标注来源编号」，
   // 与「能否看到原始检索内容」是两件事——关掉引用的人一样会想看原始片段。
   if (searchResp && searchResp.status === 200) {
-    var rawInfo = parseSearchResults(settings, searchResp.body || "");
+    var rawInfo = parseSearchResults(searchCtxCfg(settings, searchResp), searchResp.body || "");
     if (rawInfo.count > 0) {
       var rawCells = [];
       rawCells.push({

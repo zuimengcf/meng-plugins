@@ -42,6 +42,13 @@ def pack_def(text: str) -> bytes:
 
 
 def main():
+    if len(sys.argv) < 3:
+        print("用法: python3 tools/build_dict_db.py <源 tsv> <目标 db>", file=sys.stderr)
+        print("例:   python3 tools/build_dict_db.py src/smart-dict/plugin/dict_main.txt /tmp/dict.db",
+              file=sys.stderr)
+        print("注意: 插件运行时会把 dict_*.txt 自动建库；此脚本仅用于离线预建、验证或调试。",
+              file=sys.stderr)
+        sys.exit(1)
     src, dst = sys.argv[1], sys.argv[2]
     t0 = time.time()
     conn = sqlite3.connect(dst)

@@ -250,14 +250,809 @@
   "spm_id_from"
  ],
  "domainRules": {
-  "x.com": [
-   "a",
-   "s",
+  "80000hours.org": [
+   "int_campaign"
+  ],
+  "9gag.com": [
+   "ref"
+  ],
+  "academic.oup.com": [
+   "redirectedFrom"
+  ],
+  "accounts.firefox.com": [
+   "entrypoint",
+   "form_type"
+  ],
+  "agata88.com": [
+   "source"
+  ],
+  "airbnb.com": [
+   "federated_search_id",
+   "search_type",
+   "source",
+   "source_impression_id"
+  ],
+  "aktualne.cz": [
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id"
+  ],
+  "aliexpress.com": [
+   "ws_ab_test",
+   "btsid",
+   "algo_expid",
+   "algo_pvid",
+   "gps-id",
+   "scm[_a-z-]*",
+   "cv",
+   "af",
+   "mall_affr",
+   "sk",
+   "dp",
+   "terminal_id",
+   "aff_request_id"
+  ],
+  "allegro.pl": [
+   "reco_id",
+   "sid"
+  ],
+  "allrecipes.com": [
+   "internalSource",
+   "referringId",
+   "referringContentType",
+   "clickId"
+  ],
+  "amazon.com": [
+   "p[fd]_rd_[a-z]*",
+   "qid",
+   "srs?",
+   "__mk_[a-z]{1,3}_[a-z]{1,3}",
+   "spIA",
+   "ms3_c",
+   "[a-z%0-9]*ie",
+   "refRID",
+   "colii?d",
+   "[^a-z%0-9]adId",
+   "qualifier",
+   "_encoding",
+   "smid",
+   "field-lbr_brands_browse-bin",
+   "ref_?",
+   "th",
+   "sprefix",
+   "crid",
+   "keywords",
+   "cv_ct_[a-z]+",
+   "linkCode",
+   "creativeASIN",
+   "ascsubtag",
+   "aaxitk",
+   "hsa_cr_id",
+   "sb-ci-[a-z]+",
+   "rnid",
+   "dchild",
+   "camp",
+   "creative",
+   "content-id",
+   "dib",
+   "dib_tag",
+   "social_share",
+   "starsLeft",
+   "skipTwisterOG"
+  ],
+  "apple.com": [
+   "app",
+   "ign-itsc[a-z]+"
+  ],
+  "argos.co.uk": [
+   "istCompanyId",
+   "istFeedId",
+   "istItemId",
+   "istBid",
+   "clickOrigin"
+  ],
+  "autoplus.fr": [
+   "idprob",
+   "hash",
+   "sending_id",
+   "site_id",
+   "dr_tracker"
+  ],
+  "backcountry.com": [
+   "CMP_SKU",
+   "MER",
+   "mr:trackingCode",
+   "mr:device",
+   "mr:adType",
+   "iv_",
+   "CMP_ID",
+   "k_clickid",
+   "rmatt",
+   "INT_ID",
+   "ti",
+   "fl"
+  ],
+  "bahn.de": [
+   "dbkanal_[0-9]{3}"
+  ],
+  "bbc.com": [
+   "xtor",
+   "at_[a-z_]+"
+  ],
+  "bestbuy.com": [
+   "irclickid",
+   "irgwc",
+   "loc",
+   "acampID",
+   "mpid",
+   "intl"
+  ],
+  "bigfishgames.com": [
+   "pc",
+   "npc",
+   "npv[0-9]+",
+   "npi"
+  ],
+  "bilibili.com": [
+   "callback",
+   "spm_id_from",
+   "from_source",
+   "from",
+   "seid",
+   "mid",
+   "share_source",
+   "msource",
+   "refer_from",
+   "share_from",
+   "share_medium",
+   "share_plat",
+   "share_tag",
+   "share_session_id",
+   "timestamp",
+   "unique_k",
+   "vd_source",
+   "plat_id",
+   "buvid",
+   "is_story_h5",
+   "up_id"
+  ],
+  "billiger.de": [
+   "log",
+   "p"
+  ],
+  "bing.com": [
+   "cvid",
+   "sk",
+   "sp",
+   "sc",
+   "qs",
+   "qp"
+  ],
+  "bloculus.com": [
+   "tl_[a-z_]+"
+  ],
+  "boredpanda.com": [
+   "h"
+  ],
+  "cafepedagogique.net": [
+   "actId",
+   "actCampaignType",
+   "actSource"
+  ],
+  "cell.com": [
+   "_returnURL"
+  ],
+  "ceneo.pl": [
+   "tag"
+  ],
+  "change.org": [
+   "source_location",
+   "psf_variant",
+   "share_intent"
+  ],
+  "clearurlstest.com": [
+   "test"
+  ],
+  "clearurlstest2.com": [
+   "test"
+  ],
+  "cnbc.com": [
+   "__source"
+  ],
+  "cnet.com": [
+   "ftag"
+  ],
+  "coolapk.com": [
+   "s"
+  ],
+  "dailycodingproblem.com": [
+   "email"
+  ],
+  "deeplearning.ai": [
+   "ecid",
+   "_hsmi",
+   "_hsenc"
+  ],
+  "diepresse.com": [
+   "from",
+   "xtor",
+   "xt_at"
+  ],
+  "disq.us": [
+   "cuid"
+  ],
+  "ebay.com": [
+   "_trkparms",
+   "_trksid",
+   "_from",
+   "hash"
+  ],
+  "eonline.com": [
+   "source",
+   "medium",
+   "content"
+  ],
+  "epicgames.com": [
+   "epic_affiliate",
+   "epic_gameId"
+  ],
+  "etsy.com": [
+   "click_key",
+   "click_sum",
+   "organic_search_click"
+  ],
+  "europe1.fr": [
+   "xtor"
+  ],
+  "facebook.com": [
+   "hc_[a-z_%\\[\\]0-9]*",
+   "[a-z]*ref[a-z]*",
+   "__tn__",
+   "eid",
+   "comment_tracking",
+   "dti",
+   "app",
+   "video_source",
+   "ftentidentifier",
+   "pageid",
+   "padding",
+   "ls_ref",
+   "action_history",
+   "tracking",
+   "referral_code",
+   "referral_story_type",
+   "eav",
+   "sfnsn",
+   "idorvanity",
+   "wtsid",
+   "rdc",
+   "rdr",
+   "paipv",
+   "_nc_x",
+   "_rdr",
+   "mibextid"
+  ],
+  "faei.cz": [
+   "sznclid",
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id"
+  ],
+  "fiverr.com": [
+   "context_referrer",
+   "source",
+   "ref_ctx_id",
+   "funnel"
+  ],
+  "flipkart.com": [
+   "otracker.?",
+   "ssid",
+   "[cilp]id",
+   "marketplace",
+   "store",
+   "srno",
+   "ppn",
+   "ppt",
+   "fm",
+   "collection-tab-name",
+   "sattr\\[\\]",
+   "p\\[\\]",
+   "st",
+   "qH",
+   "hpid",
+   "ctx",
+   "nnc"
+  ],
+  "forbes.com": [
+   "sh"
+  ],
+  "gamespot.com": [
+   "PostType",
+   "ServiceType",
+   "ftag",
+   "UniqueID",
+   "TheTime"
+  ],
+  "giphy.com": [
+   "ref"
+  ],
+  "github.com": [
+   "email_token",
+   "email_source"
+  ],
+  "gog.com": [
+   "track_click",
+   "link_id"
+  ],
+  "goodreads.com": [
+   "from_search",
+   "from_srp",
+   "qid",
+   "rank",
+   "ac"
+  ],
+  "google.com": [
+   "ved",
+   "bi[a-z]*",
+   "gfe_[a-z]*",
+   "ei",
+   "source",
+   "gs_[a-z]*",
+   "site",
+   "oq",
+   "esrc",
+   "uact",
+   "cd",
+   "cad",
+   "gws_[a-z]*",
+   "atyp",
+   "vet",
+   "_u",
+   "je",
+   "dcr",
+   "ie",
+   "sei",
+   "sa",
+   "dpr",
+   "btn[a-z]*",
+   "usg",
+   "aqs",
+   "sourceid",
+   "sxsrf",
+   "rlz",
+   "i-would-rather-use-firefox",
+   "pcampaignid",
+   "iflsig",
+   "fbs",
+   "ictx",
+   "cshid"
+  ],
+  "healio.com": [
+   "ecp",
+   "m_bt"
+  ],
+  "hhdotru.com": [
+   "vss",
    "t",
-   "cn",
-   "ref_url",
+   "swnt",
+   "grpos",
+   "ptl",
+   "stl",
+   "exp",
+   "plim"
+  ],
+  "hs.fi": [
+   "share"
+  ],
+  "idealo.de": [
+   "sid",
    "src",
-   "ref_src"
+   "siteId",
+   "lcb",
+   "leadOutUrl",
+   "offerListId",
+   "osId",
+   "cancelUrl",
+   "disc"
+  ],
+  "imdb.com": [
+   "ref_",
+   "pf_rd_[a-z]*"
+  ],
+  "indeed.com": [
+   "from",
+   "alid",
+   "[a-z]*tk"
+  ],
+  "instagram.com": [
+   "igshid",
+   "igsh"
+  ],
+  "iprima.cz": [
+   "sznclid",
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id"
+  ],
+  "kahoot.it": [
+   "refer_method"
+  ],
+  "lazada.com": [
+   "clickTrackInfo",
+   "abid",
+   "pvid",
+   "ad_src",
+   "spm",
+   "src",
+   "from",
+   "scm",
+   "pa",
+   "pid_pvid",
+   "did",
+   "mp",
+   "cid",
+   "impsrc",
+   "pos"
+  ],
+  "linkedin.com": [
+   "refId",
+   "trk",
+   "li[a-z]{2}",
+   "trackingId"
+  ],
+  "live.bilibili.com": [
+   "visit_id",
+   "session_id",
+   "broadcast_type",
+   "is_room_feed"
+  ],
+  "m.bilibili.com": [
+   "bbid",
+   "ts"
+  ],
+  "magento.com": [
+   "itm_campaign",
+   "itm_medium",
+   "itm_source",
+   "itm_term"
+  ],
+  "marketscreener.com": [
+   "type_recherche",
+   "mots",
+   "noredirect",
+   "RewriteLast",
+   "lien",
+   "aComposeInputSearch",
+   "type_recherche_forum",
+   "add_mots",
+   "countview"
+  ],
+  "medium.com": [
+   "source"
+  ],
+  "meetup.com": [
+   "rv",
+   "_xtd"
+  ],
+  "mercadolibre.com": [
+   "DEAL_ID",
+   "L",
+   "S",
+   "T",
+   "V",
+   "pdp_filters",
+   "position",
+   "search_layout",
+   "tracking_id",
+   "type",
+   "c_[_a-zA-Z]+",
+   "me\\.[_a-zA-Z]+",
+   "reco_[_a-zA-Z]+",
+   "ad_click_id"
+  ],
+  "metro.co.uk": [
+   "ito"
+  ],
+  "moosejaw.com": [
+   "cm_lm",
+   "cm_mmc",
+   "webUserId",
+   "spMailingID",
+   "spUserID",
+   "spJobID",
+   "spReportId"
+  ],
+  "mozilla.org": [
+   "src",
+   "platform",
+   "redirect_source"
+  ],
+  "mozillazine.org": [
+   "sid"
+  ],
+  "msn.com": [
+   "cvid",
+   "ocid"
+  ],
+  "net-parade.it": [
+   "pl"
+  ],
+  "netflix.com": [
+   "trackId",
+   "tctx",
+   "jb[a-z]*?"
+  ],
+  "newsletter.lidl.com": [
+   "x"
+  ],
+  "newyorker.com": [
+   "source",
+   "bxid",
+   "cndid",
+   "esrc",
+   "mbid"
+  ],
+  "nikkei.com": [
+   "adid",
+   "i_cid",
+   "n_cid",
+   "waad"
+  ],
+  "nordwolle.com": [
+   "_sc",
+   "_sid",
+   "_ss"
+  ],
+  "norml.org": [
+   "link_id",
+   "can_id",
+   "source",
+   "email_referrer",
+   "email_subject"
+  ],
+  "nova.cz": [
+   "sznclid",
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id"
+  ],
+  "novinky.cz": [
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id",
+   "source",
+   "seq_no"
+  ],
+  "nypost.com": [
+   "__twitter_impression"
+  ],
+  "nytimes.com": [
+   "smid"
+  ],
+  "office-partner.de": [
+   "sPartner",
+   "campaign"
+  ],
+  "onet.pl": [
+   "srcc",
+   "utm_v",
+   "utm_medium",
+   "utm_source"
+  ],
+  "ozon.ru": [
+   "partner"
+  ],
+  "prvnizpravy.cz": [
+   "xid"
+  ],
+  "quizlet.com": [
+   "funnelUUID"
+  ],
+  "readdc.com": [
+   "ref"
+  ],
+  "realtor.com": [
+   "ex",
+   "identityID",
+   "MID",
+   "RID"
+  ],
+  "reddit.com": [
+   "%24deep_link",
+   "\\$deep_link",
+   "correlation_id",
+   "ref_campaign",
+   "ref_source",
+   "%243p",
+   "rdt",
+   "\\$3p",
+   "%24original_url",
+   "\\$original_url",
+   "_branch_match_id",
+   "share_id"
+  ],
+  "redfin.com": [
+   "riftinfo"
+  ],
+  "respekt.cz": [
+   "sznclid",
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id"
+  ],
+  "reuters.com": [
+   "taid"
+  ],
+  "roblox.com": [
+   "refPageId"
+  ],
+  "seznamzpravy.cz": [
+   "dop_ab_variant",
+   "dop_source_zone_name",
+   "dop_req_id",
+   "dop_id",
+   "source",
+   "seq_no"
+  ],
+  "shopee.com": [
+   "publish_id",
+   "sp_atk",
+   "xptdk"
+  ],
+  "shutterstock.com": [
+   "src"
+  ],
+  "snapchat.com": [
+   "sc_referrer",
+   "sc_ua"
+  ],
+  "sohu.com": [
+   "pvid",
+   "scm"
+  ],
+  "space.bilibili.com": [
+   "spm_id_from"
+  ],
+  "spotify.com": [
+   "si"
+  ],
+  "steampowered.com": [
+   "snr"
+  ],
+  "support.mozilla.org": [
+   "as"
+  ],
+  "swp.de": [
+   "source"
+  ],
+  "taobao.com": [
+   "price",
+   "sourceType",
+   "suid",
+   "ut_sk",
+   "un",
+   "share_crt_v",
+   "sp_tk",
+   "cpp",
+   "shareurl",
+   "short_name",
+   "app",
+   "scm[_a-z-]*",
+   "pvid",
+   "algo_expid",
+   "algo_pvid",
+   "ns",
+   "abbucket",
+   "ali_refid",
+   "ali_trackid",
+   "acm",
+   "utparam",
+   "pos",
+   "abtest",
+   "trackInfo",
+   "utkn",
+   "scene",
+   "mytmenu",
+   "turing_bucket",
+   "lygClk",
+   "impid",
+   "bftTag",
+   "bftRwd",
+   "spm",
+   "_u"
+  ],
+  "tb.cn": [
+   "sm"
+  ],
+  "tchibo.de": [
+   "wbdcd"
+  ],
+  "techcrunch.com": [
+   "ncid",
+   "sr",
+   "sr_share",
+   "guccounter",
+   "guce_referrer",
+   "guce_referrer_sig"
+  ],
+  "teletrader.com": [
+   "internal"
+  ],
+  "theguardian.com": [
+   "CMP"
+  ],
+  "thetimes.co.uk": [
+   "shareToken"
+  ],
+  "thunderbird.net": [
+   "src"
+  ],
+  "tiktok.com": [
+   "u_code",
+   "preview_pb",
+   "_d",
+   "_t",
+   "_r",
+   "timestamp",
+   "user_id",
+   "share_app_name",
+   "share_iid",
+   "source"
+  ],
+  "tmall.com": [
+   "price",
+   "sourceType",
+   "suid",
+   "ut_sk",
+   "un",
+   "share_crt_v",
+   "sp_tk",
+   "cpp",
+   "shareurl",
+   "short_name",
+   "app",
+   "scm[_a-z-]*",
+   "pvid",
+   "algo_expid",
+   "algo_pvid",
+   "ns",
+   "abbucket",
+   "ali_refid",
+   "ali_trackid",
+   "acm",
+   "utparam",
+   "pos",
+   "abtest",
+   "trackInfo",
+   "user_number_id",
+   "utkn",
+   "scene",
+   "mytmenu",
+   "turing_bucket",
+   "lygClk",
+   "impid",
+   "bftTag",
+   "bftRwd",
+   "activity_id"
+  ],
+  "tokopedia.com": [
+   "src",
+   "trkid",
+   "whid"
+  ],
+  "tweakers.com": [
+   "nb",
+   "u"
+  ],
+  "twitch.com": [
+   "tt_medium",
+   "tt_content"
   ],
   "twitter.com": [
    "a",
@@ -267,19 +1062,104 @@
    "ref_url",
    "src",
    "ref_src"
+  ],
+  "vitamix.com": [
+   "_requestid",
+   "cid",
+   "dl",
+   "di",
+   "sd",
+   "bi"
+  ],
+  "vivaldi.com": [
+   "pk_campaign",
+   "pk_kwd"
+  ],
+  "walmart.com": [
+   "u1",
+   "ath[a-z]*"
+  ],
+  "weibo.com": [
+   "weibo_id",
+   "dt_dapp"
+  ],
+  "wired.com": [
+   "intcid"
+  ],
+  "wkorea.com": [
+   "ddw",
+   "ds_ch"
+  ],
+  "woot.com": [
+   "ref_?"
+  ],
+  "wps.com": [
+   "from"
+  ],
+  "x.com": [
+   "a",
+   "s",
+   "t",
+   "cn",
+   "ref_url",
+   "src",
+   "ref_src"
+  ],
+  "xiaohongshu.com": [
+   "xhsshare",
+   "author_share",
+   "type",
+   "xsec_source",
+   "share_from_user_hidden",
+   "app_version",
+   "ignoreEngage",
+   "app_platform",
+   "apptime",
+   "appuid",
+   "shareRedId",
+   "share_id",
+   "exSource",
+   "verifyUuid",
+   "verifyType",
+   "verifyBiz"
+  ],
+  "yandex.com": [
+   "lr",
+   "redircnt"
+  ],
+  "yle.fi": [
+   "origin"
+  ],
+  "youku.com": [
+   "tpa"
+  ],
+  "youtube.com": [
+   "feature",
+   "gclid",
+   "kw",
+   "si",
+   "pp"
+  ],
+  "zillow.com": [
+   "rtoken"
+  ],
+  "zoho.com": [
+   "iref"
   ]
  },
  "mirrorRules": {
-  "twitter.com": "fxtwitter.com",
-  "www.twitter.com": "www.fxtwitter.com",
-  "x.com": "fixupx.com",
-  "www.x.com": "www.fixupx.com",
   "bsky.app": "fxbsky.app",
-  "www.bsky.app": "www.fxbsky.app",
-  "tiktok.com": "fixtok.wuff.gay",
-  "www.tiktok.com": "www.fixtok.wuff.gay",
-  "vm.tiktok.com": "fixtok.wuff.gay",
+  "coolapk.com": "coolapk1s.com",
   "instagram.com": "67instagram.com",
-  "www.instagram.com": "www.67instagram.com"
+  "tiktok.com": "fixtok.wuff.gay",
+  "twitter.com": "fxtwitter.com",
+  "vm.tiktok.com": "fixtok.wuff.gay",
+  "www.bsky.app": "www.fxbsky.app",
+  "www.coolapk.com": "www.coolapk1s.com",
+  "www.instagram.com": "www.67instagram.com",
+  "www.tiktok.com": "www.fixtok.wuff.gay",
+  "www.twitter.com": "www.fxtwitter.com",
+  "www.x.com": "www.fixupx.com",
+  "x.com": "fixupx.com"
  }
 }

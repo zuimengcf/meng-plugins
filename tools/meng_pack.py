@@ -210,13 +210,20 @@ def record(paths: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="梦输入法插件打包流水线")
-    ap.add_argument("target", help="插件目录名 | all | --record 模式下传占位")
+    # target 必须可省：--record 模式只登记已有 .meng，不需要目录名。
+    # 以前写成必填位置参数，导致文档里的 `meng_pack.py --record dist/x.meng`
+    # 直接 argparse 报错退出——要么塞个无意义的占位参数才能跑。
+    ap.add_argument("target", nargs="?", help="插件目录名（与包 id 可能不同）；all 打包全部")
     ap.add_argument("--record", nargs="*", help="只登记已有 .meng，不重打包")
     args = ap.parse_args()
 
     if args.record is not None:
-        record(args.record or [])
+        if not args.record:
+            ap.error("--record 需要至少一个 .meng 路径")
+        record(args.record)
         return
+    if args.target is None:
+        ap.error("缺少 target：给出插件目录名，或用 all 打包全部")
     if args.target == "all":
         names = sorted(d for d in os.listdir(SRC) if os.path.isdir(os.path.join(SRC, d)))
         for n in names:

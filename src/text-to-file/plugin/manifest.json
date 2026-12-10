@@ -1,7 +1,7 @@
 {
   "id": "text-to-file",
   "name": "文本转文件",
-  "version": "1.2",
+  "version": "1.7.0",
   "apiVersion": 1,
   "icon": "description",
   "priority": 10,
@@ -22,7 +22,124 @@
       ],
       "defaultValue": "auto",
       "group": "输出"
+    },
+    {
+      "key": "imgWidth",
+      "label": "图片宽度（px）",
+      "type": "number",
+      "min": 320,
+      "max": 2160,
+      "step": 10,
+      "defaultValue": "1080",
+      "hint": "可自定义，320～2160 都行；越宽越清晰，但长文出来的文件也越大（部分聊天应用预览大图会慢）。常用值：720 窄 / 1080 默认 / 1440 清晰 / 2160 高清",
+      "group": "图片"
+    },
+    {
+      "key": "imgFontSize",
+      "label": "正文字号（px）",
+      "type": "number",
+      "min": 12,
+      "max": 120,
+      "step": 2,
+      "defaultValue": "42",
+      "hint": "可自定义，12～120 都行；长文会自动缩字号塞进高度上限，这里定的是起始字号。常用值：34 小 / 42 标准 / 52 大 / 64 特大",
+      "group": "图片"
+    },
+    {
+      "key": "imgLineSpacing",
+      "label": "行距（倍）",
+      "type": "number",
+      "min": 1.0,
+      "max": 3.0,
+      "step": 0.1,
+      "float": true,
+      "defaultValue": "1.5",
+      "hint": "可自定义，1.0～3.0 都行。常用值：1.2 紧凑 / 1.5 舒适 / 1.8 宽松 / 2.2 很宽（短句诗行）",
+      "group": "图片"
+    },
+    {
+      "key": "imgPadding",
+      "label": "四周留白（px）",
+      "type": "number",
+      "min": 0,
+      "max": 540,
+      "step": 8,
+      "defaultValue": "64",
+      "hint": "可自定义。上限按留白不超过宽度四分之一算的（宽度 2160 时最多 540）；常用值：32 小 / 64 标准 / 96 大 / 128 很大（像海报）",
+      "group": "图片"
+    },
+    {
+      "key": "imgTheme",
+      "label": "配色",
+      "type": "select",
+      "options": [
+        "light|白底深字（默认）",
+        "dark|深底白字",
+        "paper|米色纸感",
+        "ink|墨黑底，灰白字"
+      ],
+      "defaultValue": "light",
+      "hint": "预设配色，深底适合夜间阅读或做壁纸。下面的「背景颜色」「文字颜色」填了会覆盖对应的那一项。",
+      "group": "图片"
+    },
+    {
+      "key": "imgBgColor",
+      "label": "背景色 / 渐变",
+      "type": "text",
+      "defaultValue": "",
+      "hint": "留空用上面预设。可填：色名（white 白 / black 黑 / beige 米 / navy 深蓝 / 也认「米色」这类中文）、色值 #FFFFFF 或 #fff，或渐变「起色/止色」——如 red/blue、#ffffff/#f111ff、深蓝/金。填了渐变就按渐变画，忽略纯色。",
+      "group": "图片"
+    },
+    {
+      "key": "imgTextColor",
+      "label": "文字色 / 渐变",
+      "type": "text",
+      "defaultValue": "",
+      "hint": "留空用上面预设。可填：色名（black / white / red / yellow / 红 / 深蓝）、色值 #202024 或 #fff，或渐变「起色/止色」如 #000/#ffd700。注意与背景保持对比度。",
+      "group": "图片"
+    },
+    {
+      "key": "imgGradientAngle",
+      "label": "渐变角度",
+      "type": "number",
+      "defaultValue": "90",
+      "min": 0,
+      "max": 360,
+      "step": 5,
+      "hint": "0=从左到右，90=从上到下（默认），180=从右到左，270=从下到上。只有用到渐变时生效，背景与文字共用这个角度。",
+      "group": "图片"
+    },
+    {
+      "key": "imgBgImage",
+      "label": "背景图",
+      "type": "text",
+      "defaultValue": "",
+      "hint": "填插件目录里的图片文件名；更省事的办法是在面板里点「选择背景图」。背景图等比缩放铺满画布、绝不裁切，比例不合时四周露底色。设了背景图就会盖住上面的底色/渐变，文字仍画在最上层。",
+      "group": "图片"
+    },
+    {
+      "key": "imgFit",
+      "label": "尺寸自适应",
+      "type": "select",
+      "options": [
+        "on|跟着内容走（默认，短句出小卡片）",
+        "off|固定宽度（统一尺寸的封面才用）"
+      ],
+      "defaultValue": "on",
+      "hint": "关掉后无论几个字都出设定宽度的整图，短句会留下大片空白",
+      "group": "图片"
+    },
+    {
+      "key": "imgAlign",
+      "label": "文字对齐",
+      "type": "select",
+      "options": [
+        "left|左对齐（默认，长文好读）",
+        "center|居中（短句、题签）"
+      ],
+      "defaultValue": "left",
+      "group": "图片"
     }
   ],
-  "description": "文本转文件：把输入框内容（空则剪贴板最新内容）导出为 txt/md/html 文件。自动识别模式按内容智能判断 md/html 语法。点按即生成文件并弹系统分享。"
+  "description": "文本转文件：把输入框内容（空则剪贴板最新内容）导出为 txt/md/html 文件，或直接排成一张图片。自动识别模式按内容智能判断 md/html 语法。文件名取自正文首句（最长 16 字），点按即生成文件并弹系统分享。"
 }
