@@ -1,7 +1,7 @@
 {
   "id": "ai-assistant",
   "name": "AI 助手",
-  "version": "1.13.2",
+  "version": "1.14.0",
   "apiVersion": 1,
   "icon": "auto_awesome",
   "priority": 5,
@@ -35,6 +35,14 @@
         "doubao|豆包（火山方舟）",
         "moonshot|Kimi",
         "ollama|Ollama（本地/局域网）",
+        "openai|OpenAI",
+        "claude|Claude（需兼容网关）",
+        "gemini|Gemini（需兼容网关）",
+        "grok|Grok",
+        "mistral|Mistral",
+        "groq|Groq",
+        "openrouter|OpenRouter",
+        "together|Together",
         "custom|自定义（OpenAI 兼容）"
       ]
     },
@@ -160,6 +168,12 @@
         "metaso|秘塔",
         "deepseek|DeepSeek 搜索",
         "searxng|SearXNG（自建）",
+        "tavily|Tavily",
+        "brave|Brave Search",
+        "serper|Serper（Google）",
+        "exa|Exa",
+        "firecrawl|Firecrawl",
+        "jina|Jina 搜索",
         "custom|自定义（AnySearch 兼容）",
         "none|不联网"
       ]
@@ -185,13 +199,20 @@
           "type": "select",
           "defaultValue": "anysearch",
           "options": [
-            "anysearch|AnySearch（兼容接口）",
+            "anysearch|AnySearch（免密钥，默认）",
             "bocha|博查",
             "zhipu|智谱搜索",
             "metaso|秘塔",
             "deepseek|DeepSeek 搜索",
             "searxng|SearXNG（自建）",
-            "custom|自定义"
+            "tavily|Tavily",
+            "brave|Brave Search",
+            "serper|Serper（Google）",
+            "exa|Exa",
+            "firecrawl|Firecrawl",
+            "jina|Jina 搜索",
+            "custom|自定义（AnySearch 兼容）",
+            "none|不联网"
           ]
         },
         {

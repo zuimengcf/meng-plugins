@@ -30,7 +30,7 @@ var REPLACE = "\uE000REPLACE\uE000";
 // 版本横幅：必须与 manifest.json 的 version 同步。
 // 排版进首屏底部，用户一眼能确认「设备上跑的到底是哪一版」——避免改了代码却
 // 因为包没装上而反复看到旧行为，把时间浪费在错误的方向上。
-var PLUGIN_VERSION = "1.13.2";
+var PLUGIN_VERSION = "1.14.0";
 
 // 搜索上下文规模上限：一条结果留多少字、一共取几条。
 // 取 8 条是为了让模型有交叉印证的机会；单条 500 字足够覆盖定语与限定条件，
@@ -73,6 +73,15 @@ var PROVIDER_LABEL = {
   "doubao": "豆包",
   "moonshot": "Kimi",
   "ollama": "Ollama",
+  // ── 海外 ──
+  "openai": "OpenAI",
+  "claude": "Claude",
+  "gemini": "Gemini",
+  "grok": "Grok",
+  "mistral": "Mistral",
+  "groq": "Groq",
+  "openrouter": "OpenRouter",
+  "together": "Together",
   "custom": "自定义"
 };
 
@@ -84,8 +93,44 @@ var SEARCH_LABEL = {
   "metaso": "秘塔",
   "deepseek": "DeepSeek 搜索",
   "searxng": "SearXNG",
+  // ── 海外 ──
+  "tavily": "Tavily",
+  "brave": "Brave Search",
+  "serper": "Serper（Google）",
+  "exa": "Exa",
+  "firecrawl": "Firecrawl",
+  "jina": "Jina 搜索",
   "custom": "自定义",
   "none": "不联网"
+};
+
+// 哪几家搜索提供商**必须填密钥**（没有匿名额度）。
+// 用于首屏提前提示，避免用户切到 Tavily/Exa 后点了搜索才看到 401。
+var SEARCH_NEEDS_KEY = {
+  "bocha": true, "zhipu": true, "metaso": true, "deepseek": true,
+  "tavily": true, "brave": true, "serper": true, "exa": true,
+  "firecrawl": true,
+  // Jina 名义上可匿名，但实测机房/共享 IP 会被判 bad IP reputation 直接 403
+  // （返回文本 "AuthenticationRequiredError: …blocked from performing anonymous queries"），
+  // 所以按「必须填密钥」处理，首屏提前提示，别让用户以为地址填错了。
+  "jina": true
+};
+
+// 哪几家搜索提供商的 Base URL 可以自定义（镜像/自建/代理）。
+// 注意：海外几家**不建议**随便改地址，但企业网关/中转站确实需要，所以仍放行 custom。
+// tavily/serper/exa/brave/firecrawl 的官方端点路径各不相同，改地址一律按「用户填的是完整端点」处理。
+var SEARCH_BASE_URL = {
+  "anysearch": "https://api.anysearch.com/v1/search",
+  "bocha": "https://api.bochaai.com/v1/web-search",
+  "zhipu": "https://open.bigmodel.cn/api/paas/v4/web_search",
+  "metaso": "https://metaso.cn/api/v1/search",
+  "deepseek": "https://api.deepseek.com/v1/tools/search",
+  "tavily": "https://api.tavily.com/search",
+  "brave": "https://api.search.brave.com/res/v1/web/search",
+  "serper": "https://google.serper.dev/search",
+  "exa": "https://api.exa.ai/search",
+  "firecrawl": "https://api.firecrawl.dev/v1/search",
+  "jina": "https://s.jina.ai"
 };
 
 // ===== 搜索池：多家搜索接口分摊额度 / 失败顺延 =====
@@ -160,6 +205,49 @@ function searchCtxCfg(cfg, resp) {
   var pool = parseSearchPool(cfg);
   var e = pool[parseInt(m[1], 10)];
   return e ? poolCfg(cfg, e) : cfg;
+}
+
+/**
+ * 这一发搜索是否「值得换下一家」。
+ *
+ * 【判据来源】miurla/morphic 的 classifyRecoverableSearchError（lib/tools/search/providers/recoverable-error.ts）。
+ * 它只把 408 / 429 / 5xx / 传输层失败算作可恢复，理由是：
+ *   Client errors remain terminal because another provider should not be used to
+ *   reinterpret a malformed request.（客户端错误必须终止，不能拿另一家去重新解释畸形请求）
+ *
+ * 【为什么不能「非 200 就换」】原来的判据是 `status !== 200`，等于：
+ *   - 用户密钥填错（401）→ 换家继续发同一个错请求，最后看到的是别家的结果或「命中 0 条」，
+ *     真正原因「API密钥无效」被顺延流程彻底吞掉，用户永远查不出哪配错了；
+ *   - searchUrl 填错（404）→ 换家把配置错误掩盖掉；
+ *   - 余额耗尽（402）→ 换家能让本次出结果，但用户会一直以为还剩额度。
+ * 这些都是「用一个错误掩盖另一个错误」，比直接报错更坏。
+ *
+ * 【额外一条：200 但业务错误】秘塔实测会返回 HTTP 200 + {"errCode":2005,"errMsg":"API密钥无效"}。
+ * 只看 HTTP 码会把它当成功，于是既不顺延、也解析不出条目，最终显示「命中 0 条」。
+ * 所以这里顺带用 bizErrorOf 判一次响应体：有业务错误同样算这一发失败，
+ * 但**密钥类错误仍然终止**（换了也没用）。
+ */
+function recoverableFailureOf(cfg, resp) {
+  if (!resp) return null;
+  // 宿主协议：status=0 是网络层失败/被拒（开关、限额、超时）
+  if (resp.status === 0) return "网络层失败";
+  if (resp.status === 408) return "对端超时";
+  if (resp.status === 429) return "限流";
+  if (resp.status >= 500 && resp.status < 600) return "对端故障 " + resp.status;
+  // 4xx：一律终止（401/402/403/404 都是配置或额度问题，换家只会掩盖）
+  if (resp.status !== 200) return null;
+
+  // HTTP 200：还要看响应体里有没有业务错误
+  var body = resp.body || "";
+  var d;
+  try { d = JSON.parse(body); } catch (e) { return null; } // 残缺 JSON 不算可恢复，交给解析层报 bad-json
+  var err = bizErrorOf(cfg.searchProvider, d);
+  if (!err) return null;
+  // 业务错误里，「密钥/令牌无效」和「参数不合法」换家无用 → 终止
+  if (/密钥|令牌|key|token|invalid|authentication|unauthor|参数|param/i.test(err)) return null;
+  // 「并发上限 / 引擎无可用服务 / 未返回有效数据」这类是**对端此刻的状态**，换家有意义
+  if (/并发|上限|limit|rate|quota|额度|繁忙|busy|不可用|无可用|未返回/i.test(err)) return err;
+  return null; // 其余未知业务错误：保守终止，宁可报错也不静默换家
 }
 /**
  * 池模式构造搜索请求。strategy：
@@ -251,6 +339,8 @@ function aiEndpointSource(cfg) {
   var prov = cfg.aiProvider || "deepseek";
   if (prov === "custom") return "missing";
   if (prov === "ollama") return "missing"; // Ollama 也必须填电脑地址，回环没用
+  // Claude / Gemini 原生协议不是 OpenAI 兼容，必须由用户填兼容网关地址
+  if (prov === "claude" || prov === "gemini") return "missing";
   return prov;
 }
 
@@ -261,6 +351,19 @@ function aiEndpoint(cfg) {
     case "zhipu": return "https://open.bigmodel.cn/api/paas/v4/chat/completions";
     case "doubao": return "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
     case "moonshot": return "https://api.moonshot.cn/v1/chat/completions";
+    // ── 海外 ──
+    // 这四家都是原生 OpenAI 兼容，路径就是 /v1/chat/completions，不需要任何转换。
+    case "openai": return "https://api.openai.com/v1/chat/completions";
+    case "mistral": return "https://api.mistral.ai/v1/chat/completions";
+    case "groq": return "https://api.groq.com/openai/v1/chat/completions";
+    case "openrouter": return "https://openrouter.ai/api/v1/chat/completions";
+    case "together": return "https://api.together.xyz/v1/chat/completions";
+    case "grok": return "https://api.x.ai/v1/chat/completions";
+    // Claude 与 Gemini 的**原生**协议不是 OpenAI 兼容（Anthropic messages / generateContent），
+    // 直接套 chat/completions 会 404。这两家必须填各自的 OpenAI 兼容网关地址，
+    // 因此返回空串由调用方报错——绝不静默落到别家端点，那只会得到一个看不懂的 401。
+    case "claude": return "";
+    case "gemini": return "";
     // Ollama 在手机上 localhost 指向手机自身；必须由用户填电脑局域网 IP（aiUrl）
     case "ollama": return "";
     // 自定义但没填地址：返回空串，由调用方报错。
@@ -365,6 +468,15 @@ var PROVIDER_DEFAULT_MODEL = {
   "doubao": "",          // 必须填 ep-xxx（自定义接入点）或 doubao-*（预置接入点）
   "moonshot": "kimi-k3", // moonshot-v1-* 与 kimi-k2.5 已于 2026-08-31 下线
   "ollama": "qwen2.5:7b",
+  // ── 海外 ──（模型名各家差异大且更新快，一律留空由用户填，避免填了个已被下线的名字）
+  "openai": "gpt-5.1-mini",
+  "claude": "claude-sonnet-4-5",
+  "gemini": "gemini-2.5-flash",
+  "grok": "grok-4-fast",
+  "mistral": "mistral-small-latest",
+  "groq": "llama-3.3-70b-versatile",
+  "openrouter": "openai/gpt-5.1-mini",
+  "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
   "custom": ""
 };
 
@@ -374,9 +486,23 @@ var PROVIDER_MODEL_PREFIX = {
   "zhipu": /^glm/i,
   "doubao": /^(doubao|ep-)/i,
   "moonshot": /^(kimi|moonshot)/i,
+  // ── 海外 ──
+  "openai": /^(gpt-|o1|o3|o4|chatgpt)/i,
+  "claude": /^claude/i,
+  "gemini": /^(gemini|models\/gemini)/i,
+  "grok": /^grok/i,
+  "mistral": /^(mistral|codestral|pixtral|ministral|open-mistral|open-mixtral)/i,
+  "groq": /^(llama|mixtral|gemma|qwen|deepseek|whisper)/i,
+  // OpenRouter / Together 是聚合平台，模型名带「厂商/模型」斜杠或多种家族，
+  // 无法用前缀判断归属，因此不参与不匹配检测（用 /./ 表示「全部接受」）。
+  "openrouter": /./,
+  "together": /./,
   "ollama": /./,
   "custom": /./
 };
+
+/** 聚合平台：模型名跨厂商，不能拿别家的前缀规则去判定它用错了模型 */
+var AGGREGATOR_PROVIDERS = { "openrouter": true, "together": true, "groq": true };
 
 function resolveModel(cfg) {
   var m = (cfg.aiModel || "").trim();
@@ -395,14 +521,22 @@ function modelMismatch(cfg) {
   if (!m) return null;
   var own = PROVIDER_MODEL_PREFIX[prov];
   if (!own || own.test(m)) return null; // 匹配本家，或本家无规则（custom/ollama）
+  // 【聚合平台一律跳过】OpenRouter/Together/Groq 本身就是「一个端点跑各家模型」，
+  // 用 openai 前缀规则去判它「用错了模型」是错的——它们跑 gpt 完全合法。
+  if (AGGREGATOR_PROVIDERS[prov]) return null;
   for (var k in PROVIDER_MODEL_PREFIX) {
     if (k === prov) continue;
     if (k === "ollama" || k === "custom") continue; // 这两家无模型名规则，不能拿来判断归属
+    if (AGGREGATOR_PROVIDERS[k]) continue;          // 聚合平台的前缀不构成「归属」证据
     if (PROVIDER_MODEL_PREFIX[k].test(m)) {
       var suggest = PROVIDER_DEFAULT_MODEL[prov];
+      // Claude / Gemini 没有可直接用的端点，提示语要说明「需要填兼容网关地址」
+      var extra = (prov === "claude" || prov === "gemini")
+        ? "注意：" + PROVIDER_LABEL[prov] + " 原生协议不是 OpenAI 兼容，还需填兼容网关地址。"
+        : "";
       return "当前提供商是「" + prov + "」，但模型名「" + m + "」属于「" + k +
         "」。" + (suggest ? "建议改成「" + suggest + "」。" : "请填该商自己的模型名。") +
-        "路径：插件列表 → AI 助手 → 插件设置";
+        extra + "路径：插件列表 → AI 助手 → 插件设置";
     }
   }
   return null;
@@ -527,6 +661,123 @@ function buildSearchRequest(cfg, query) {
       headers: {}
     };
   }
+
+  // ══════════════════ 海外搜索提供商 ══════════════════
+  //
+  // 【为什么每家都要单独写】这几家的差异是三处同时不同，不是「换个地址」能通用的：
+  //   ① 认证：Bearer / x-api-key / X-Subscription-Token / api_key 塞 body
+  //   ② 入参：query+max_results / q+count / urls 数组 / query+numResults+contents
+  //   ③ 响应：results[] / web.results[] / organic[] / data.web[] / webPages.value[]
+  // 少对任何一处，用户切过去就是「静默 0 条」。所以宁可长，不可猜。
+  //
+  // 统一的地址策略：用户填了 searchUrl 就用它（中转站/网关场景），
+  // 没填就用 SEARCH_BASE_URL 里该家的官方端点。
+
+  if (p === "tavily") {
+    // Tavily 标准：api_key 放在 **body** 里，不认 Authorization 头。
+    // 端点：POST https://api.tavily.com/search
+    // 入参：query（≥5 字符，短了报错）、max_results、search_depth、include_raw_content
+    // 响应：{ results:[{title,url,content,raw_content,score,published_date}], answer }
+    if (!key) return null;
+    var tavUrl = (cfg.searchUrl || SEARCH_BASE_URL.tavily).trim();
+    return {
+      id: "search",
+      method: "POST",
+      url: tavUrl,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: key,
+        query: query.length < 5 ? query + "     ".slice(0, 5 - query.length) : query,
+        max_results: SEARCH_MAX_ITEMS,
+        // advanced 会带回更完整的正文片段，但计费更高；这里统一用 basic，
+        // 需要正文的用户开「抽取网页正文」走 /extract。
+        search_depth: "basic",
+        include_answer: false,
+        include_raw_content: false
+      })
+    };
+  }
+
+  if (p === "brave") {
+    // Brave：**GET** 请求，密钥放 X-Subscription-Token 头（不是 Bearer）。
+    // 响应：{ web:{ results:[{title,url,description,age,page_age}] } }
+    if (!key) return null;
+    var brUrl = (cfg.searchUrl || SEARCH_BASE_URL.brave).trim();
+    var brSep = brUrl.indexOf("?") >= 0 ? "&" : "?";
+    return {
+      id: "search",
+      method: "GET",
+      url: brUrl + brSep + "q=" + encodeURIComponent(query) +
+        "&count=" + SEARCH_MAX_ITEMS + "&text_decorations=false",
+      headers: {
+        "Accept": "application/json",
+        "X-Subscription-Token": key
+      }
+    };
+  }
+
+  if (p === "serper") {
+    // Serper（Google 结果）：密钥用 X-API-KEY，POST body 里字段名是 **q** 不是 query。
+    // 响应：{ organic:[{title,link,snippet,date}] }
+    if (!key) return null;
+    var spUrl = (cfg.searchUrl || SEARCH_BASE_URL.serper).trim();
+    return {
+      id: "search",
+      method: "POST",
+      url: spUrl,
+      headers: { "X-API-KEY": key, "Content-Type": "application/json" },
+      body: JSON.stringify({ q: query, num: SEARCH_MAX_ITEMS })
+    };
+  }
+
+  if (p === "exa") {
+    // Exa：密钥用 **x-api-key** 头；query 之外要靠 contents 才会带正文。
+    // 入参：{query, type:"auto", numResults, contents:{text:true, highlights:true}}
+    // 响应：{ results:[{title,url,text,highlights:[...],publishedDate}] }
+    if (!key) return null;
+    var exUrl = (cfg.searchUrl || SEARCH_BASE_URL.exa).trim();
+    return {
+      id: "search",
+      method: "POST",
+      url: exUrl,
+      headers: { "x-api-key": key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: query,
+        type: "auto",
+        numResults: SEARCH_MAX_ITEMS,
+        contents: { text: true, highlights: true }
+      })
+    };
+  }
+
+  if (p === "firecrawl") {
+    // Firecrawl：Bearer 认证；body 用 sources 数组 + limit。
+    // 响应：{ data:{ web:[{title,url,description,markdown}], news:[...] } }
+    if (!key) return null;
+    var fcUrl = (cfg.searchUrl || SEARCH_BASE_URL.firecrawl).trim();
+    return {
+      id: "search",
+      method: "POST",
+      url: fcUrl,
+      headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: query,
+        sources: ["web"],
+        limit: SEARCH_MAX_ITEMS
+      })
+    };
+  }
+
+  if (p === "jina") {
+    // Jina Reader 搜索：GET https://s.jina.ai/<urlencoded query>，密钥可留空（限速）。
+    // 返回的是 **Markdown 文本**而不是 JSON —— 解析分支单独处理（见 parseSearchResults）。
+    var jq = encodeURIComponent(query);
+    var jUrl = (cfg.searchUrl || SEARCH_BASE_URL.jina).trim().replace(/\/+$/, "");
+    var jHdr = { "Accept": "text/plain" };
+    if (key) jHdr["Authorization"] = "Bearer " + key;
+    return { id: "search", method: "GET", url: jUrl + "/" + jq, headers: jHdr };
+  }
+
   return null;
 }
 
@@ -542,9 +793,96 @@ function buildSearchRequest(cfg, query) {
  * 只能用自己的知识硬答——看起来像「搜索没搜到」，实际是内容在半路丢了。
  * 现在返回 {text, count, reason}：调用方既能拿到可用文本，也能知道为什么是空的。
  */
+/**
+ * 解析各家「HTTP 200 + 业务错误」的响应体，返回可读错误串（没问题返回空串）。
+ *
+ * 【为什么必须单独做】实测这几家的失败形态完全不同，混在成功路径里解析，
+ * 全都会退化成一个「命中 0 条」：
+ *   metaso   → {"errCode":2005,"errMsg":"API密钥无效"}          ← HTTP 200
+ *   bocha    → {"log_id":"…","message":"Invalid API KEY","code":"401"}
+ *   zhipu    → {"error":{"code":"401","message":"令牌已过期或验证不正确"}}
+ *   deepseek → {"error":{"message":"Authentication Fails…","code":"authentication_error"}}
+ *   anysearch→ {"code":0,…} 成功；失败时 code 非 0 且有 message
+ *
+ * 一律取**人话 message**，不要只回 code —— code 对用户毫无意义，
+ * 而「API密钥无效」能让用户立刻知道该去哪改。
+ */
+function bizErrorOf(p, d) {
+  if (!d || typeof d !== "object") return "";
+  function txt(v) {
+    if (!v) return "";
+    if (typeof v === "string") return v;
+    return String(v.message || v.msg || v.errMsg || v.code || "");
+  }
+  // 秘塔：用业务码 errCode，0 与 200 都是成功。成功时必有 webpages（可能为空数组）
+  if (p === "metaso") {
+    if (d.errCode !== undefined && String(d.errCode) !== "0" && String(d.errCode) !== "200") {
+      return "秘塔 errCode " + d.errCode + "：" + txt(d.errMsg || d.errCode);
+    }
+  }
+  // 博查：code 是**字符串** "200" 为成功；成功必带 data
+  if (p === "bocha") {
+    if (d.code !== undefined && String(d.code) !== "200" && !d.data) {
+      return "博查 code " + d.code + "：" + txt(d.message || d.msg);
+    }
+  }
+  // AnySearch / 自定义兼容接口：code 是**数字**，0 为成功
+  if (p === "anysearch" || p === "custom") {
+    if (d.code !== undefined && Number(d.code) !== 0 &&
+        !(d.data && d.data.results)) {
+      return "接口 code " + d.code + "：" + txt(d.message);
+    }
+  }
+  // 智谱 / DeepSeek / OpenAI 风格：error 对象（这三家 HTTP 码也是对的，这里兜 200 的情况）
+  if (d.error) {
+    var e = d.error;
+    var m = (typeof e === "string") ? e : (e.message || e.msg || e.code || "");
+    if (m) return txt(m);
+  }
+  // ── 海外几家 ──
+  // Tavily / Serper 的失败形态：{ detail:{ error: "…" } } 与 { message:"…", statusCode:4xx }
+  if (d.detail && (d.detail.error || d.detail.message)) {
+    return txt(d.detail.error || d.detail.message);
+  }
+  if (d.statusCode !== undefined && Number(d.statusCode) >= 400) {
+    return txt(d.message) || ("HTTP " + d.statusCode);
+  }
+  // Firecrawl：{ success:false, error:"…" }
+  if (d.success === false && d.error) return txt(d.error);
+  return "";
+}
+
 function parseSearchResults(cfg, body) {
   var empty = function (reason) { return { text: "", count: 0, reason: reason, items: [] }; };
   if (!body) return empty("empty-body");
+
+  // 【Jina 是唯一一家返回纯文本的】s.jina.ai 直接吐 Markdown，没有 JSON 可解。
+  // 不在这里拦下来，会走到 JSON.parse 失败 → bad-json → 用户看到「解析失败」，
+  // 而其实内容好好地躺在 body 里。按行切成条目，过滤掉导航性噪音。
+  if (cfg.searchProvider === "jina") {
+    var raw = String(body).replace(/\r\n/g, "\n");
+    // 报错时 Jina 也返回纯文本，且**不以 Error 开头**。实测匿名被拒时是：
+    //   "AuthenticationRequiredError: You have been blocked from performing anonymous queries …"
+    // 只认 /^Error:/ 会漏掉它，于是报错文本被当成正文塞进上下文。
+    if (/^\s*\w*(Error|Exception)\s*[:：]/.test(raw)) {
+      return empty("api-error:" + raw.split("\n")[0].substring(0, 80));
+    }
+    var lines = [];
+    raw.split("\n").forEach(function (ln) {
+      var t = ln.trim();
+      if (!t) return;
+      // Markdown 标题符号与图片语法对纯文本上下文没价值
+      t = t.replace(/^#{1,6}\s*/, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+      t = t.trim();
+      if (!t) return;
+      if (t.length < 3) return;
+      lines.push(t.length > SEARCH_SNIPPET_KEEP ? t.substring(0, SEARCH_SNIPPET_KEEP) + "…" : t);
+    });
+    if (!lines.length) return empty("no-hits");
+    var jitems = lines.slice(0, SEARCH_MAX_ITEMS);
+    return { text: jitems.join("\n"), count: jitems.length, reason: "", items: jitems };
+  }
+
   var d;
   try {
     d = JSON.parse(body);
@@ -555,6 +893,11 @@ function parseSearchResults(cfg, body) {
   }
   try {
     var p = cfg.searchProvider;
+    // 【先查业务错误，再解析结果】有几家把错误放在 **HTTP 200 + 自定义字段** 里，
+    // 不先看这里就会一路走到「解析出 0 条」，界面上显示「没搜到」，
+    // 而真实原因是密钥无效/额度耗尽——用户只会以为查询没命中，永远查不出问题。
+    var bizErr = bizErrorOf(p, d);
+    if (bizErr) return empty("api-error:" + bizErr);
     var items = [];
 
     // 【取值顺序：长的那份优先】原来一律 snippet || content，等于主动丢掉
@@ -581,9 +924,11 @@ function parseSearchResults(cfg, body) {
       var head = stamp ? "[" + stamp + "] " : "";
       items.push(head + (t || "") + ": " + c);
     }
-    // 兼容各家可能用的时间字段名
+    // 兼容各家可能用的时间字段名。
+    // datePublished 是**博查**的写法（北京时间戳，如 "2024-01-01T00:00:00+08:00"）；
+    // 漏了它，博查的结果就永远不带日期，模型会把旧闻当最新。
     function stampOf(o) {
-      return o.published_at || o.publishedDate || o.publish_date || o.date || "";
+      return o.published_at || o.published_date || o.publishedDate || o.publish_date || o.datePublished || o.date || o.page_age || "";
     }
 
     if (p === "anysearch" || p === "custom") {
@@ -616,6 +961,41 @@ function parseSearchResults(cfg, body) {
       for (var s = 0; s < ss.length && s < SEARCH_MAX_ITEMS; s++) {
         push(ss[s].title, pick(ss[s].content, ss[s].snippet), stampOf(ss[s]));
       }
+    } else if (p === "tavily") {
+      // { results:[{title,url,content,raw_content,score,published_date}] }
+      // raw_content 只有开了 include_raw_content 才有；content 是稳定字段。
+      var tv = d.results || [];
+      for (var t1 = 0; t1 < tv.length && t1 < SEARCH_MAX_ITEMS; t1++) {
+        push(tv[t1].title, pick(tv[t1].content, tv[t1].raw_content), stampOf(tv[t1]));
+      }
+    } else if (p === "brave") {
+      // { web:{ results:[{title,url,description,age,page_age}] } }
+      // 注意是 web.results，不是顶层 results —— 读错就是永远 0 条。
+      var bv = (d.web && d.web.results) || [];
+      for (var b1 = 0; b1 < bv.length && b1 < SEARCH_MAX_ITEMS; b1++) {
+        push(bv[b1].title, bv[b1].description, stampOf(bv[b1]) || bv[b1].page_age);
+      }
+    } else if (p === "serper") {
+      // { organic:[{title,link,snippet,date}] } —— URL 字段叫 link
+      var sv = d.organic || [];
+      for (var s1 = 0; s1 < sv.length && s1 < SEARCH_MAX_ITEMS; s1++) {
+        push(sv[s1].title, sv[s1].snippet, stampOf(sv[s1]));
+      }
+    } else if (p === "exa") {
+      // { results:[{title,url,text,highlights:[…],publishedDate}] }
+      // highlights 是**数组**，text 才是整段正文；两者都有时取更长的 text。
+      var ev = d.results || [];
+      for (var e1 = 0; e1 < ev.length && e1 < SEARCH_MAX_ITEMS; e1++) {
+        var hl = ev[e1].highlights;
+        var hlText = Array.isArray(hl) ? hl.join(" … ") : String(hl || "");
+        push(ev[e1].title, pick(ev[e1].text, hlText), stampOf(ev[e1]));
+      }
+    } else if (p === "firecrawl") {
+      // { data:{ web:[{title,url,description,markdown}], news:[…] } }
+      var fv = ((d.data && d.data.web) || []).concat((d.data && d.data.news) || []);
+      for (var f1 = 0; f1 < fv.length && f1 < SEARCH_MAX_ITEMS; f1++) {
+        push(fv[f1].title, pick(fv[f1].markdown, fv[f1].description), stampOf(fv[f1]));
+      }
     }
     // 服务端明确报错（有的搜索 API 用 200 + error 字段表示业务失败）
     if (!items.length && d.error) {
@@ -646,7 +1026,21 @@ var EXTRACT_MAX_PAGES = 1;
 
 /** 该提供商是否支持正文抽取，返回抽取端点或空串 */
 function extractEndpoint(cfg) {
-  if (cfg.searchProvider !== "anysearch" && cfg.searchProvider !== "custom") return "";
+  var p = cfg.searchProvider;
+  // 【DeepSeek 有官方抓取端点】2026-10 开放的 /v1/tools/fetch，直接返回 Markdown 全文。
+  // 之前这里只认 anysearch/custom，导致选了 DeepSeek 搜索后「抽取网页正文」开关
+  // 亮着却静默不抽（extractEndpoint 返回空 → buildExtractRequests 返回 []）。
+  if (p === "deepseek") {
+    var dUrl = (cfg.searchUrl || "").trim();
+    // 允许用户把 searchUrl 填成 /v1/tools/search 之类；取 Base 再拼 fetch
+    if (dUrl && /\/tools\/search$/i.test(dUrl.replace(/\/+$/, ""))) {
+      return dUrl.replace(/\/+$/, "").replace(/\/search$/i, "/fetch");
+    }
+    return "https://api.deepseek.com/v1/tools/fetch";
+  }
+  // 【博查 / 智谱 / 秘塔 / SearXNG 没有官方正文接口】不要硬凑端点：
+  // 拼一个不存在的 URL 只会白白吃掉宿主一轮请求和 8 个请求槽里的一个。
+  if (p !== "anysearch" && p !== "custom") return "";
   // custom 与 anysearch 共用地址逻辑：AnySearch 兼容镜像同样有 /v1/extract
   var base = (cfg.searchUrl || "https://api.anysearch.com/v1/search").trim();
   base = base.replace(/\/+$/, "");
@@ -702,13 +1096,20 @@ function buildExtractRequests(cfg, body, urls) {
   var k = (cfg.searchKey || "").trim();
   if (k) hdr["Authorization"] = "Bearer " + k;
   var reqs = [];
+  // 【请求体也按家分叉】AnySearch extract 与 DeepSeek fetch 的入参不同：
+  //   anysearch/custom: {"url":"…"}
+  //   deepseek        : {"url":"…"}  ← 同为单个 url，可共用
+  // 保留分叉结构是为了以后接真正的批量协议（如 Tavily 的 urls 数组）时不必重写循环。
+  var isDeepseek = (cfg.searchProvider === "deepseek");
   for (var i = 0; i < urls.length; i++) {
     reqs.push({
       id: "extract" + i,
       method: "POST",
       url: ep,
       headers: hdr,
-      body: JSON.stringify({ url: urls[i] })
+      body: JSON.stringify(isDeepseek
+        ? { url: urls[i], format: "markdown" }
+        : { url: urls[i] })
     });
   }
   return reqs;
@@ -724,7 +1125,10 @@ function parseExtracted(responses) {
     if (r.status !== 200) continue;
     var d;
     try { d = JSON.parse(r.body || ""); } catch (e) { continue; }
-    var data = d.data || {};
+    // 【各家的正文包在不同层】AnySearch 放在 d.data 里，DeepSeek fetch 直接放顶层。
+    // 原来一律读 d.data，DeepSeek 的正文会被读成空串，然后在下面的
+    // `if (!content) continue;` 里被静默丢掉 —— 抽过了、也返回 200、就是没内容。
+    var data = (d.data && (d.data.content || d.data.title)) ? d.data : d;
     var title = String(data.title || "").trim();
     var url = String(data.url || "").trim();
     var content = String(data.content || "");
@@ -1117,7 +1521,25 @@ function parseCitations(cfg, body) {
     } else if (p === "searxng") {
       var ss = d.results || [];
       for (var s = 0; s < ss.length && s < 5; s++) add(ss[s].title, ss[s].url);
+    } else if (p === "tavily") {
+      var tv = d.results || [];
+      for (var t1 = 0; t1 < tv.length && t1 < 5; t1++) add(tv[t1].title, tv[t1].url);
+    } else if (p === "brave") {
+      // web.results[]，URL 字段是 url
+      var bv = (d.web && d.web.results) || [];
+      for (var b1 = 0; b1 < bv.length && b1 < 5; b1++) add(bv[b1].title, bv[b1].url);
+    } else if (p === "serper") {
+      // organic[]，URL 字段叫 **link** 不是 url —— 这里读错，引用编号就全空
+      var sv = d.organic || [];
+      for (var s1 = 0; s1 < sv.length && s1 < 5; s1++) add(sv[s1].title, sv[s1].link);
+    } else if (p === "exa") {
+      var ev = d.results || [];
+      for (var e1 = 0; e1 < ev.length && e1 < 5; e1++) add(ev[e1].title, ev[e1].url);
+    } else if (p === "firecrawl") {
+      var fv = ((d.data && d.data.web) || []).concat((d.data && d.data.news) || []);
+      for (var f1 = 0; f1 < fv.length && f1 < 5; f1++) add(fv[f1].title, fv[f1].url);
     }
+    // jina 是纯文本，没有结构化 URL，不参与引用编号
   } catch (e) {
     return out;
   }
@@ -2353,15 +2775,24 @@ var feature = action.feature;
     }
     // 搜索构造失败（provider=none/SearXNG 未填地址/池全试完）：静默降级为直问 AI
   }
-  // ─── 阶段 2.5：池顺延——search 响应已回但失败，且池里还有没用过的家 ───
+  // ─── 阶段 2.5：池顺延——search 响应已回但**值得换家**，且池里还有没用过的家 ───
   // 只在 order 策略重试。random 的语义是分摊额度（每家平摊请求量），
   // 失败就失败、降级直答，重试另一家会变相把所有流量集中到存活的那家，
   // 分摊就名存实亡。顺延最多用遍池里每家一家一发。
+  //
+  // 【判据收紧了】原来是 `searchResp.status !== 200`，即任何失败都换家。
+  // 现在只换「对端临时性故障」（408/429/5xx/网络层/并发上限这类），
+  // 401 密钥错、402 余额尽、404 地址错一律终止并把真实原因报给用户——
+  // 那些是配置问题，换家只会把原因藏起来。详见 recoverableFailureOf。
   if (!skipSearch && useSearch && searchResp && poolHasOrder &&
-      searchResp.status !== 200 && searchUsedIdx.length < pool.length) {
-    var retry = buildPooledSearchRequest(settings, searchTerm, searchUsedIdx);
-    if (retry) {
-      return { type: "net", waiting: "搜索失败，正在换下一家（第 " + (searchUsedIdx.length + 1) + " 家）…", requests: [retry] };
+      searchUsedIdx.length < pool.length) {
+    // 只算一次：同一个响应反复判两次没有意义，也会让两处文案不一致的风险变高
+    var failWhy = recoverableFailureOf(searchCtxCfg(settings, searchResp), searchResp);
+    if (failWhy) {
+      var retry = buildPooledSearchRequest(settings, searchTerm, searchUsedIdx);
+      if (retry) {
+        return { type: "net", waiting: "搜索失败（" + failWhy + "），正在换下一家（第 " + (searchUsedIdx.length + 1) + " 家）…", requests: [retry] };
+      }
     }
   }
 
@@ -2601,6 +3032,9 @@ function entryScreen(query, clipboard, settings, ctx) {
   var spLabel = poolSize
     ? "池 " + poolSize + " 家·" + (settings.searchStrategy === "order" ? "按顺序" : "随机分摊")
     : (SEARCH_LABEL[spKey] || spKey);
+  // 这家必须填密钥却空着：首屏直接标出来。
+  // 不标的话，用户切到 Tavily/Exa 后点搜索只会拿到 401，还得自己猜是哪里没配。
+  var spMissKey = !poolSize && SEARCH_NEEDS_KEY[spKey] && !(settings.searchKey || "").trim();
   var model = resolveModel(settings);
   var provKey = settings.aiProvider || "deepseek";
   var provLabel = PROVIDER_LABEL[provKey] || provKey;
@@ -2666,6 +3100,7 @@ function entryScreen(query, clipboard, settings, ctx) {
   cells.push({
     text: (useSearch ? "🌐 联网：开" : "🌐 联网：关") +
       (spKey && spKey !== "none" ? "（" + spLabel + "）" : "") +
+      (spMissKey ? " ⚠️缺密钥" : "") +
       "　点此" + (useSearch ? "关" : "开"),
     commit: setOneCommit("useSearch", useSearch ? "false" : "true")
   });
