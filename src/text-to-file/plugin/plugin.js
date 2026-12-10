@@ -170,10 +170,7 @@ function parseGradient(raw) {
   if (!a || !b) return null;
   return { from: a, to: b };
 }
-  // 用户填了合法色 → 用他的；没填或填错 → 用预设（并让面板提示可改）
-  function colorOf(key, preset) {
-    return parseColor(settings[key]) || preset;
-  }
+  // 颜色取值走 resolveColor：三层优先级（指令 > 设置页 > 预设），纯色与渐变互斥。
   // 【钳制必须与宿主 PngStyle.fromJson 同口径】设置项已开放自定义输入，
   // 用户可能填出超界或非法值；宿主侧 coerceIn 的区间在这里复刻一份，
   // 面板预览显示的才是真正出图的参数（预览一个被宿主悄悄改掉的值就是假预览）。
@@ -204,8 +201,12 @@ function parseGradient(raw) {
   //   red 今天下雨了            → 白底红字（只有首词是颜色）
   //   不是颜色 就是普通文本       → 首尾都不是颜色，整段照旧
   //
-  // 【单侧只是「一个颜色词」时当文字色，是渐变时当底色】纯色单独出现多半是想
-  // 强调字；而 `red/blue` 这种写法本身就在描述一片面，当底色才符合直觉。
+  // 【单侧颜色词怎么定角色】按位置判，而不是按「纯色还是渐变」：
+  //   句首单色 `red 今天下雨了` → 文字色（用户想让字变红）
+  //   句首渐变 `red/blue 你好`  → 底色（渐变本身在描述一片面）
+  //   句尾无论纯色还是渐变     → 文字色（「正文 颜色」就是在说这段字的颜色）
+  // 【曾经的 bug】早先按「是不是渐变」一刀切，句尾渐变被塞进背景色，
+  // 用户写了 `你好 blue` 却看到底色变了、字没变。
   //
   // 【为什么这样切就够】指令的形态本就是「颜色 + 内容 + 颜色」，首尾两个词
   // 是不是颜色已经从结构上定死了它。不必再叠「正文不能以颜色词开头」之类判断——
@@ -267,11 +268,17 @@ function parseGradient(raw) {
       if (tail.grad) fgGrad = tail.grad; else fg = tail.hex;
       bodyFirst = first.slice(toks[1].s, toks[toks.length - 2].e);
     } else if (head) {
-      // 只有首词是颜色：渐变当底色（描述一片面），纯色当文字色（强调字）
+      // 只有首词是颜色：「颜色 正文」的形态既可指背景也可指字。
+      // 单色当文字色（用户写 `red 今天下雨了` 是想让字变红），
+      // 渐变当底色（`red/blue 你好` 本身就是一片面的描述）。
       if (head.grad) bgGrad = head.grad; else fg = head.hex;
       bodyFirst = first.slice(toks[1].s);
     } else {
-      if (tail.grad) bgGrad = tail.grad; else fg = tail.hex;
+      // 只有末词是颜色：「正文 颜色」——不管它是纯色还是渐变，
+      // 用户都是在说**这段正文该是什么颜色**，所以一律是文字色。
+      // 【曾经的 bug】早先这里把单侧渐变也归到背景色，结果
+      // `你好 #000/#fff` 的渐变跑到了底色上，句尾看着「不生效」。
+      if (tail.grad) fgGrad = tail.grad; else fg = tail.hex;
       bodyFirst = first.slice(0, toks[toks.length - 2].e);
     }
     // 正文被剥空了（如「red blue」）：没内容可上，退回整段当正文
@@ -282,20 +289,39 @@ function parseGradient(raw) {
   }
   // 指令颜色优先于设置页自定义色，自定义色优先于预设色；渐变优先于纯色。
   var directive = parseColorDirective(text);
+  /**
+   * 定一端的最终颜色。
+   *
+   * 【纯色与渐变必须互斥】曾经把两者各自独立算，于是「指令给了纯色 + 设置页给了渐变」
+   * 会同时成立：宿主见到渐变键就按渐变画，指令写的那个纯色被静默忽略。
+   * 优先级是「指令 > 设置页 > 预设」，且分三层各自独占：谁胜出谁就是这一端的全部。
+   *
+   * @param dHex / dGrad  指令给出的（可能都为 null）
+   * @param sRaw          设置页原串（可能是单色，也可能是 `起色/止色`）
+   * @param preset        预设色
+   * @returns {{hex:string, grad:object}}  grad 非 null 时 hex 只作旧宿主兜底
+   */
+  function resolveColor(dHex, dGrad, sRaw, preset) {
+    var sGrad = parseGradient(sRaw);
+    var sHex = parseColor(sRaw);
+    // ① 指令：给了渐变就只认渐变，给了纯色就只认纯色
+    if (dGrad) return { hex: dGrad.from, grad: dGrad };
+    if (dHex) return { hex: dHex, grad: null };
+    // ② 设置页同理，两者互斥
+    if (sGrad) return { hex: sGrad.from, grad: sGrad };
+    if (sHex) return { hex: sHex, grad: null };
+    // ③ 预设
+    return { hex: preset, grad: null };
+  }
   function colors() {
     var theme = THEMES[settings.imgTheme] || THEMES.light;
-    // 设置页也能填渐变（`red/blue`），与首行指令同一套写法
-    var setBgGrad = parseGradient(settings.imgBgColor);
-    var setFgGrad = parseGradient(settings.imgTextColor);
-    var bgGrad = directive.bgGrad || setBgGrad;
-    var fgGrad = directive.fgGrad || setFgGrad;
+    var bg = resolveColor(directive.bg, directive.bgGrad, settings.imgBgColor, theme.bg);
+    var fg = resolveColor(directive.fg, directive.fgGrad, settings.imgTextColor, theme.color);
     return {
-      // 有渐变时纯色项只是「退化值」：宿主按渐变画，纯色不参与。
-      // 但仍要给出去——万一宿主是旧版、不认渐变键，还能退回一个像样的纯色。
-      bg: directive.bg || colorOf("imgBgColor", theme.bg),
-      fg: directive.fg || colorOf("imgTextColor", theme.color),
-      bgGrad: bgGrad,
-      fgGrad: fgGrad
+      // 纯色项始终给出去：宿主是旧版、不认渐变键时还能退回一个像样的颜色。
+      // 渐变时用起色当兜底值，至少方向是对的。
+      bg: bg.hex, fg: fg.hex,
+      bgGrad: bg.grad, fgGrad: fg.grad
     };
   }
   // 渐变角度：0 左→右，90 上→下（宿主默认），180 右→左，270 下→上
