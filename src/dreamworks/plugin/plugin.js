@@ -37,92 +37,416 @@ function backCell() {
 }
 
 /* ============================ 1. 金融行情 ============================ */
+/* ---- 金融：公共小工具 ---- */
 
-function fxPanel(ctx) {
+/** 常用币种：顺序即展示顺序。名称只用于显示，接口只要三字母码。 */
+var CCY = [
+  ["USD", "美元"], ["CNY", "人民币"], ["EUR", "欧元"], ["JPY", "日元"],
+  ["GBP", "英镑"], ["HKD", "港币"], ["KRW", "韩元"], ["TWD", "新台币"],
+  ["SGD", "新加坡元"], ["AUD", "澳元"], ["CAD", "加元"], ["CHF", "瑞郎"],
+  ["THB", "泰铢"], ["MYR", "马币"], ["RUB", "卢布"], ["INR", "卢比"]
+];
+var CCY_NAMES = {};
+for (var _ci = 0; _ci < CCY.length; _ci++) CCY_NAMES[CCY[_ci][0]] = CCY[_ci][1];
+
+/** 三字母币种码校验；非法返回空串（避免把用户乱打的字拼进 URL） */
+function ccyCode(v) {
+  var s = trim(v).toUpperCase();
+  return /^[A-Z]{3}$/.test(s) ? s : "";
+}
+
+/**
+ * 从输入框取数字。
+ *
+ * 用户常带着符号和千分位打进来（"$1,200" "100元" "3.5万"），这里只剥符号不猜单位：
+ * 「万」这类中文量词留给用户自己换成 10000，猜错一次比不猜更麻烦。
+ */
+function numberIn(q) {
+  var s = String(q == null ? "" : q)
+    .replace(/[,，\s]/g, "")
+    .replace(/[^\d.\-+eE]/g, "");
+  var n = parseFloat(s);
+  return isNaN(n) || !isFinite(n) ? null : n;
+}
+
+/**
+ * 网络失败的可读面板。
+ *
+ * 【为什么不能直接拼 "HTTP " + status】宿主在网络层失败时回的是 status=0，
+ * 而 0 不是 HTTP 状态码——拼出来就是「HTTP 0」，用户没有可依据的判断。
+ * 新宿主会带 code（no_permission / net_disabled_plugin / read_timeout …）
+ * 与 hint（一句能照着做的话），直接显示 hint 即可；老宿主缺这两个字段时
+ * 退回 error 原文，至少不是假的状态码。
+ */
+function netFail(resp, what, retryAction) {
+  var cells = [];
+  var why;
+  if (resp && resp.hint) why = resp.hint;
+  else if (resp && resp.error) why = "错误：" + resp.error;
+  else why = "请求没有发出去：面板没拿到通道，或插件联网开关是关的。";
+  cells.push({ text: "⚠ " + (what || "请求") + "没有成功", commit: "" });
+  cells.push({ text: why, commit: "" });
+  if (resp && resp.attempts > 1) {
+    cells.push({ text: "已自动重试，共 " + resp.attempts + " 次。", commit: "" });
+  }
+  if (retryAction) {
+    cells.push({ text: "↻ 重试", commit: ACTION + JSON.stringify(retryAction) });
+  }
+  cells.push(backCell());
+  return { type: "tabs", tabs: [{ label: (what || "网络"), body: { type: "grid", cols: 1, cells: cells } }] };
+}
+
+/** 一句话 + 可选重试的提示面板（解析失败、数据为空这类本地错误用） */
+function msgPanel(text, retryAction, tabLabel) {
+  var cells = [{ text: text, commit: "" }];
+  if (retryAction) cells.push({ text: "↻ 重试", commit: ACTION + JSON.stringify(retryAction) });
+  cells.push(backCell());
+  return { type: "tabs", tabs: [{ label: tabLabel || "提示", body: { type: "grid", cols: 1, cells: cells } }] };
+}
+
+/**
+ * 汇率换算。
+ *
+ * 【三件事必须同时成立，缺一件用户就会觉得"不能用"】
+ *  1. 输入框里的数字就是金额，不再永远只算 1；
+ *  2. 「从」「到」两个币种都能指定，结果直接给出 A→B，不用自己在表里除来除去；
+ *  3. 换了「到」是本地重算（同一份 rates 里换一列），不该再打一次网络。
+ *
+ * 【为什么「从」变了必须重新请求】open.er-api 只给「基准 → 其他」一张表。
+ * 换「从」等于换基准，只能重新取；换「到」只是换一列。这个边界做进交互里，
+ * 用户切换目标币种时才感觉不到等待。
+ */
+function fxPanel(ctx, act, query) {
   var st = ctx.settings || {};
-  var base = trim(st.currencyBase || "CNY").toUpperCase();
-  if (!/^[A-Z]{3}$/.test(base)) base = "CNY";
+  act = act || {};
+  var from = ccyCode(act.from) || ccyCode(st.currencyBase) || "CNY";
+  var to = ccyCode(act.to);
+  if (to && to === from) to = "";
+  var amount = numberIn(query);
+  var base = amount == null ? 1 : amount;
+
+  // ---- 选「从」页：纯本地列表，点了才回到汇率页重新取 ----
+  if (act.pick === "from") {
+    var pcells = [{ text: "「从」哪个币种？（换基准要重新取一次汇率）", commit: "" }];
+    for (var i = 0; i < CCY.length; i++) {
+      var c = CCY[i][0];
+      pcells.push({
+        text: (c === from ? "● " : "○ ") + c + " " + CCY[i][1],
+        commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: c, to: to })
+      });
+    }
+    pcells.push({
+      text: "‹ 返回汇率",
+      commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: from, to: to })
+    });
+    return { type: "tabs", tabs: [{ label: "汇率 · 选「从」", body: { type: "grid", cols: 2, cells: pcells } }] };
+  }
+
+  var self = { cmd: "fx", sub: "rate", from: from, to: to };
+
+  // ---- 汇率页：首屏发一次请求（换「从」后由新 action 再发一次）----
   if (!ctx.netResponses) {
     return {
       type: "net",
+      waiting: "正在取 " + from + " 汇率…",
       requests: [{
         id: "fx",
-        url: "https://open.er-api.com/v6/latest/" + base,
+        url: "https://open.er-api.com/v6/latest/" + from,
         method: "GET",
         headers: { "Accept": "application/json" }
       }]
     };
   }
   var r = findResp(ctx, "fx");
-  if (!r) return { type: "label", text: "汇率请求未发出" };
-  if (r.status !== 200) {
-    return { type: "label", text: "汇率接口 HTTP " + r.status };
+  if (!r) return netFail(null, "汇率接口", self);
+  if (r.status !== 200) return netFail(r, "汇率接口", self);
+  var o;
+  try { o = JSON.parse(r.body); } catch (e) {
+    return msgPanel("汇率解析失败：" + e.message, self, "汇率");
   }
-  var out = [];
-  try {
-    var o = JSON.parse(r.body);
-    if (o.result !== "success" || !o.rates) {
-      return { type: "label", text: "汇率接口返回异常：" + String(r.body).slice(0, 160) };
-    }
-    var want = ["USD", "CNY", "EUR", "JPY", "GBP", "HKD", "KRW", "AUD", "CAD", "CHF", "SGD", "RUB"];
-    out.push("基准 " + base + " · 更新时间 " + (o.time_last_update_utc || "—"));
-    for (var i = 0; i < want.length; i++) {
-      var cur = want[i];
-      if (cur === base) continue;
-      if (o.rates[cur] == null) continue;
-      var v = o.rates[cur];
-      // 小额货币给 4 位，大额汇率给 2 位，读数不丢精度也不啰嗦
-      var s = v >= 1 ? v.toFixed(2) : v.toFixed(4);
-      out.push("1 " + base + " = " + s + " " + cur);
-    }
-  } catch (e) {
-    return { type: "label", text: "汇率解析失败：" + e.message };
+  if (o.result !== "success" || !o.rates) {
+    return msgPanel("汇率接口返回异常：" + String(r.body || "").slice(0, 160), self, "汇率");
   }
+  var rates = o.rates;
   var cells = [];
-  for (var j = 0; j < out.length; j++) cells.push({ text: out[j], commit: out[j] });
+  // 结果行：只有「到」定了才出换算结果
+  if (to) {
+    if (rates[to] == null) {
+      cells.push({ text: "接口里没有 " + to + " 的报价，换个目标币种。", commit: "" });
+    } else {
+      var line = fmtMoney(base) + " " + from + " = " + fmtCash(base * rates[to]) + " " + to;
+      cells.push({ text: "═ " + line + " ═", commit: line });
+    }
+  }
+  // 金额来源说明：让用户知道那个数字是从输入框取的，而不是写死 1
+  cells.push({
+    text: amount == null
+      ? "在输入框打数字可换金额（现在按 1 " + from + " 算）"
+      : "金额取自输入框：" + fmtMoney(amount) + " " + from,
+    commit: ""
+  });
+  // 改「从」
+  cells.push({
+    text: "⇄ 把「从」改成别的币种（当前 " + from + "）",
+    commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: from, to: to, pick: "from" })
+  });
+  // 币种表：点按 = 设为目标「到」，本地重算，不发新请求
+  for (var j = 0; j < CCY.length; j++) {
+    var cur = CCY[j][0];
+    if (cur === from) continue;
+    var v = rates[cur];
+    if (v == null) continue;
+    var one = "1 " + from + " = " + (v >= 1 ? v.toFixed(2) : v.toFixed(4)) + " " + cur;
+    cells.push({
+      text: (cur === to ? "● " : "○ ") + cur + " " + CCY_NAMES[cur] + "　" + one +
+        (amount == null ? "" : "　→ " + fmtCash(base * v)),
+      commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: from, to: cur })
+    });
+  }
+  cells.push({ text: "更新时间 " + (o.time_last_update_utc || "—"), commit: "" });
   cells.push(backCell());
-  return { type: "tabs", tabs: [{ label: "汇率", body: { type: "grid", cols: 1, cells: cells } }] };
+  return {
+    type: "tabs",
+    tabs: [{ label: "汇率 " + from + (to ? "→" + to : ""), body: { type: "grid", cols: 1, cells: cells } }]
+  };
 }
 
-function cryptoPanel(ctx) {
+
+/* ---- 虚拟货币 ---- */
+
+/**
+ * 热门币种：id（CoinGecko 唯一键）+ 显示用简称。
+ *
+ * 【为什么要这张表】CoinGecko 只认 id（bitcoin / ethereum），而这些 id 拼法
+ * 并不直观（币安币是 binancecoin 不是 bnb，瑞波是 ripple 不是 xrp）。
+ * 让用户在设置里背 id 才能用，等于把插件门槛抬到"查文档"级别。
+ * 表里的条目点一下就能加/减，输入框也可以直接打简称或中文名来筛。
+ */
+var COINS = [
+  // 主流
+  ["bitcoin", "BTC", "比特币"],
+  ["ethereum", "ETH", "以太坊"],
+  ["tether", "USDT", "泰达币"],
+  ["binancecoin", "BNB", "币安币"],
+  ["solana", "SOL", "Solana"],
+  ["ripple", "XRP", "瑞波"],
+  ["usd-coin", "USDC", "USD Coin"],
+  ["cardano", "ADA", "艾达币"],
+  ["dogecoin", "DOGE", "狗狗币"],
+  ["tron", "TRX", "波场"],
+  // 公链 / 平台币
+  ["avalanche-2", "AVAX", "雪崩"],
+  ["chainlink", "LINK", "Chainlink"],
+  ["polkadot", "DOT", "波卡"],
+  ["sui", "SUI", "Sui"],
+  ["toncoin", "TON", "Toncoin"],
+  ["near", "NEAR", "NEAR"],
+  ["aptos", "APT", "Aptos"],
+  ["arbitrum", "ARB", "Arbitrum"],
+  ["optimism", "OP", "Optimism"],
+  ["polygon-ecosystem-token", "POL", "Polygon"],
+  ["cosmos", "ATOM", "Cosmos"],
+  ["algorand", "ALGO", "Algorand"],
+  ["stellar", "XLM", "恒星币"],
+  ["hedera-hashgraph", "HBAR", "Hedera"],
+  ["internet-computer", "ICP", "互联网计算机"],
+  ["filecoin", "FIL", "Filecoin"],
+  ["ethereum-classic", "ETC", "以太经典"],
+  ["litecoin", "LTC", "莱特币"],
+  ["bitcoin-cash", "BCH", "比特现金"],
+  ["uniswap", "UNI", "Uniswap"],
+  ["aave", "AAVE", "Aave"],
+  ["maker", "MKR", "Maker"],
+  ["injective-protocol", "INJ", "Injective"],
+  ["sei-network", "SEI", "Sei"],
+  // 迷因 / 社区
+  ["shiba-inu", "SHIB", "柴犬币"],
+  ["pepe", "PEPE", "Pepe"],
+  ["dogwifcoin", "WIF", "dogwifhat"],
+  ["bonk", "BONK", "Bonk"],
+  ["floki", "FLOKI", "Floki"],
+  // 老牌 / 特殊
+  ["monero", "XMR", "门罗币"],
+  ["eos", "EOS", "EOS"],
+  ["vechain", "VET", "唯链"],
+  ["the-graph", "GRT", "The Graph"],
+  ["render-token", "RENDER", "Render"],
+  ["fetch-ai", "FET", "Fetch.ai"]
+];
+
+/** 当前要展示的币种 id 列表：action 覆盖设置，设置覆盖默认 */
+function coinIds(st, act) {
+  var raw = (act && act.ids) || st.cryptoSymbols || "bitcoin,ethereum";
+  var parts = String(raw).split(",");
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var t = trim(parts[i]).toLowerCase();
+    // id 只允许小写字母数字与连字符，别把用户乱打的东西拼进 URL
+    if (t && /^[a-z0-9\-]+$/.test(t) && out.indexOf(t) < 0) out.push(t);
+  }
+  return out.length ? out : ["bitcoin", "ethereum"];
+}
+
+/** 输入框里的词 → 匹配到的币种 id（输入框拿来当搜索词时用） */
+function coinSearch(q) {
+  var s = trim(q).toLowerCase();
+  if (!s) return null;
+  for (var i = 0; i < COINS.length; i++) {
+    var id = COINS[i][0], sym = COINS[i][1].toLowerCase(), cn = COINS[i][2];
+    if (id === s || sym === s || cn === s) return id;
+    if (id.indexOf(s) === 0 || cn.indexOf(s) >= 0) return id;
+  }
+  // 表里没有但长得像 id 的，直接用它查（新币种不必等插件更新）
+  if (/^[a-z0-9\-]{2,40}$/.test(s)) return s;
+  return null;
+}
+
+function cryptoPanel(ctx, act, query) {
   var st = ctx.settings || {};
-  var ids = trim(st.cryptoSymbols || "bitcoin,ethereum").replace(/\s+/g, "");
-  if (!ids) ids = "bitcoin,ethereum";
+  act = act || {};
+  var ids = coinIds(st, act);
+  // 输入框是"加一个币"的入口：打了字就把它当搜索词。
+  // 【只在看行情页自动加，选币页不加】否则选币页里用户点「●」想减掉这个币，
+  // 面板一重渲染又从输入框把它加回来——看起来就是「点了没反应」，永远减不掉。
+  var found = coinSearch(query);
+  var picking = act.pick === "coin";
+  if (found && !picking && ids.indexOf(found) < 0) ids = ids.concat([found]);
+  var self = { cmd: "fx", sub: "crypto", ids: ids.join(",") };
+
+  // 选币页（不联网）：热门列表 + 当前选择
+  if (act.pick === "coin") {
+    var pc = [{ text: "点一下加/减币种（已选 " + ids.length + " 个，最多 6 个）", commit: "" }];
+    if (found) {
+      var known = null;
+      for (var ci = 0; ci < COINS.length; ci++) if (COINS[ci][0] === found) known = COINS[ci];
+      pc.push({
+        text: (ids.indexOf(found) >= 0 ? "● 输入框匹配： " : "○ 输入框匹配： ") +
+          (known ? known[1] + " " + known[2] + "（" + found + "）" : found),
+        commit: ACTION + JSON.stringify({
+          cmd: "fx", sub: "crypto", pick: "coin",
+          ids: ids.indexOf(found) >= 0
+            ? ids.filter(function (x) { return x !== found; }).join(",")
+            : ids.concat([found]).join(",")
+        })
+      });
+    } else if (trim(query)) {
+      pc.push({ text: "输入框「" + trim(query).slice(0, 20) + "」没匹配到币种，试试英文简称或 id。", commit: "" });
+    }
+    for (var i = 0; i < COINS.length; i++) {
+      var cid = COINS[i][0];
+      var on = ids.indexOf(cid) >= 0;
+      pc.push({
+        text: (on ? "● " : "○ ") + COINS[i][1] + " " + COINS[i][2],
+        // 与选标的同理：加减留在本页，否则加一个就跳去行情页，连选几个要来回退。
+        commit: ACTION + JSON.stringify({
+          cmd: "fx", sub: "crypto", pick: "coin",
+          ids: on
+            ? ids.filter(function (x) { return x !== cid; }).join(",")
+            : ids.concat([cid]).join(",")
+        })
+      });
+    }
+    pc.push({ text: "‹ 看这些币的行情（" + ids.length + " 个）", commit: ACTION + JSON.stringify(self) });
+    pc.push(backCell());
+    return { type: "tabs", tabs: [{ label: "选币", body: { type: "grid", cols: 2, cells: pc } }] };
+  }
+
+  if (ids.length > 6) ids = ids.slice(0, 6);
+  var url = "https://api.coingecko.com/api/v3/simple/price?ids=" +
+    encodeURIComponent(ids.join(",")) + "&vs_currencies=usd,cny&include_24hr_change=true";
+
   if (!ctx.netResponses) {
     return {
       type: "net",
-      requests: [{
-        id: "coin",
-        url: "https://api.coingecko.com/api/v3/simple/price?ids=" +
-          encodeURIComponent(ids) + "&vs_currencies=usd,cny&include_24hr_change=true",
-        method: "GET",
-        headers: { "Accept": "application/json" }
-      }]
+      waiting: "正在取 " + ids.length + " 个币的行情…",
+      requests: [{ id: "coin", url: url, method: "GET", headers: { "Accept": "application/json" } }]
     };
   }
   var r = findResp(ctx, "coin");
-  if (!r) return { type: "label", text: "币价请求未发出" };
-  if (r.status !== 200) return { type: "label", text: "CoinGecko HTTP " + r.status + "（可能触发限流，稍后再试）" };
-  var cells = [];
-  try {
-    var o = JSON.parse(r.body);
-    var keys = Object.keys(o);
-    if (keys.length === 0) return { type: "label", text: "没有查到币价，检查币种 id 是否拼对。" };
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var v = o[k] || {};
-      var usd = v.usd != null ? "$" + fmtNum(v.usd) : "—";
-      var cny = v.cny != null ? "¥" + fmtNum(v.cny) : "—";
-      var chg = v.usd_24h_change != null ? v.usd_24h_change : v.cny_24h_change;
-      var chgTxt = chg == null ? "" : "  " + (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%";
-      var line = k + "  " + usd + " / " + cny + chgTxt;
-      cells.push({ text: line, commit: line });
-    }
-  } catch (e) {
-    return { type: "label", text: "币价解析失败：" + e.message };
+  if (!r) return netFail(null, "币价接口", self);
+  // 429 是 CoinGecko 最常见的失败，单独说一句，别让用户以为币种拼错了
+  if (r.status === 429) {
+    return msgPanel("CoinGecko 限流了（免费接口约每分钟 10–30 次），等半分钟再点重试。", self, "虚拟货币");
   }
+  if (r.status !== 200) return netFail(r, "币价接口", self);
+  var o;
+  try { o = JSON.parse(r.body); } catch (e) {
+    return msgPanel("币价解析失败：" + e.message, self, "虚拟货币");
+  }
+  var cells = [];
+  var shown = 0;
+  for (var k = 0; k < ids.length; k++) {
+    var id = ids[k];
+    var v = o[id];
+    var cnName = "", sym = "";
+    for (var m = 0; m < COINS.length; m++) {
+      if (COINS[m][0] === id) { sym = COINS[m][1]; cnName = COINS[m][2]; }
+    }
+    if (!v) {
+      cells.push({ text: (sym || id) + "  没有报价（id 可能拼错或已下架）", commit: "" });
+      continue;
+    }
+    shown++;
+    var usd = v.usd != null ? "$" + fmtNum(v.usd) : "—";
+    var cny = v.cny != null ? "¥" + fmtNum(v.cny) : "—";
+    var chg = v.usd_24h_change != null ? v.usd_24h_change : v.cny_24h_change;
+    var arrow = chg == null ? "" : (chg >= 0 ? " ▲" : " ▼");
+    var chgTxt = chg == null ? "" : "  " + arrow + Math.abs(chg).toFixed(2) + "%";
+    var line = (sym ? sym + " " : "") + (cnName || id) + "  " + usd + " / " + cny + chgTxt;
+    cells.push({ text: line, commit: line });
+  }
+  if (shown === 0) cells.push({ text: "一个都没查到。点下面「选币」换几个热门的试试。", commit: "" });
+  cells.push({ text: "＋ 换/加币种（热门列表）", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "crypto", ids: ids.join(","), pick: "coin" }) });
+  cells.push({ text: "↻ 刷新", commit: ACTION + JSON.stringify(self) });
   cells.push(backCell());
   return { type: "tabs", tabs: [{ label: "虚拟货币", body: { type: "grid", cols: 1, cells: cells } }] };
+}
+
+/**
+ * 金额格式化：整数不带小数尾巴，小额保精度，千位加逗号。
+ *
+ * 【为什么不能复用 fmtNum】fmtNum 是为汇率/价格这类「读数」调的，它会把 100
+ * 显示成 "100.00"、把 1 显示成 "1.0000"——用在「你输入的 100 元」上，
+ * 用户会以为面板在他打字的数字后面自作主张加了东西。金额该原样出现。
+ */
+function fmtMoney(n) {
+  if (n == null || isNaN(n) || !isFinite(n)) return "—";
+  var a = Math.abs(n);
+  var digits = a >= 1 ? 2 : (a >= 0.01 ? 4 : 6);
+  var s = n.toFixed(digits);
+  if (s.indexOf(".") >= 0) s = s.replace(/0+$/, "").replace(/\.$/, "");
+  var neg = s.charAt(0) === "-";
+  if (neg) s = s.slice(1);
+  var parts = s.split(".");
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (neg ? "-" : "") + parts.join(".");
+}
+
+/**
+ * 换算结果用的金额格式：整数位保两位小数（14.00），小额保精度但不拖零（0.14）。
+ *
+ * 与 [fmtMoney]（回显用户输入）分开，是因为两者诉求相反：
+ * 回显要「原样」——用户打 100 就该看到 100；结果显示要「像个价格」——
+ * 14 后面跟 .00 才读得出这是金额，而 0.1400 又显得啰嗦。
+ */
+function fmtCash(n) {
+  if (n == null || isNaN(n) || !isFinite(n)) return "—";
+  var a = Math.abs(n);
+  var s;
+  if (a >= 0.01) {
+    s = n.toFixed(2);
+  } else if (a > 0) {
+    s = n.toPrecision(4);
+    if (s.indexOf("e") >= 0) return s;
+  } else {
+    s = "0";
+  }
+  if (s.indexOf(".") >= 0 && a < 1) s = s.replace(/0+$/, "").replace(/\.$/, "");
+  var neg = s.charAt(0) === "-";
+  if (neg) s = s.slice(1);
+  var parts = s.split(".");
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (neg ? "-" : "") + parts.join(".");
 }
 
 /** 大数字加千分位；小于 0.01 的用更多小数位 */
@@ -135,17 +459,253 @@ function fmtNum(n) {
   return parts.join(".");
 }
 
-function stockPanel(ctx) {
-  var st = ctx.settings || {};
-  var lines = String(st.stockSymbols || "").split("\n");
-  var syms = [];
-  for (var i = 0; i < lines.length; i++) {
-    var t = trim(lines[i]);
-    if (t) syms.push(t);
+/* ---- 股价 ---- */
+
+/**
+ * 热门标的：代码 + 中文名 + 市场。
+ *
+ * 【为什么需要这张表】Yahoo 的代码规则不统一：A 股是 600519.SS / 000001.SZ，
+ * 港股是补零的四位数 0700.HK，指数要带 ^，美股才是裸代码。让用户自己记这些
+ * 后缀等于要求他先懂交易所缩写——热门表把后缀都编好了，点一下就查。
+ *
+ * 【为什么带第三列市场】表小的时候混排没问题；上百个标的平铺成一列，
+ * 用户找茅台要滑过几十行美股。分市场后默认落在一个市场里，切换是一次点按。
+ * 第三列只用于筛选，不参与查价。
+ */
+var STOCKS = [
+  // ── 美股 ──
+  ["AAPL", "苹果", "US"],
+  ["MSFT", "微软", "US"],
+  ["NVDA", "英伟达", "US"],
+  ["GOOGL", "谷歌", "US"],
+  ["AMZN", "亚马逊", "US"],
+  ["META", "Meta", "US"],
+  ["TSLA", "特斯拉", "US"],
+  ["AVGO", "博通", "US"],
+  ["BRK-B", "伯克希尔", "US"],
+  ["TSM", "台积电 ADR", "US"],
+  ["BABA", "阿里 ADR", "US"],
+  ["NFLX", "奈飞", "US"],
+  ["AMD", "超威半导体", "US"],
+  ["INTC", "英特尔", "US"],
+  ["ORCL", "甲骨文", "US"],
+  ["CRM", "赛富时", "US"],
+  ["ADBE", "奥多比", "US"],
+  ["QCOM", "高通", "US"],
+  ["TXN", "德州仪器", "US"],
+  ["MU", "美光科技", "US"],
+  ["AMAT", "应用材料", "US"],
+  ["ASML", "阿斯麦", "US"],
+  ["PLTR", "Palantir", "US"],
+  ["UBER", "优步", "US"],
+  ["SHOP", "Shopify", "US"],
+  ["KO", "可口可乐", "US"],
+  ["PEP", "百事", "US"],
+  ["MCD", "麦当劳", "US"],
+  ["SBUX", "星巴克", "US"],
+  ["NKE", "耐克", "US"],
+  ["DIS", "迪士尼", "US"],
+  ["WMT", "沃尔玛", "US"],
+  ["COST", "好市多", "US"],
+  ["PG", "宝洁", "US"],
+  ["JPM", "摩根大通", "US"],
+  ["BAC", "美国银行", "US"],
+  ["GS", "高盛", "US"],
+  ["V", "维萨", "US"],
+  ["MA", "万事达", "US"],
+  ["XOM", "埃克森美孚", "US"],
+  ["CVX", "雪佛龙", "US"],
+  ["JNJ", "强生", "US"],
+  ["PFE", "辉瑞", "US"],
+  ["LLY", "礼来", "US"],
+  ["UNH", "联合健康", "US"],
+  ["BA", "波音", "US"],
+  ["CAT", "卡特彼勒", "US"],
+  ["GE", "通用电气", "US"],
+  ["F", "福特", "US"],
+  ["T", "AT&T", "US"],
+  // ── A 股 ──
+  ["600519.SS", "贵州茅台", "CN"],
+  ["601318.SS", "中国平安", "CN"],
+  ["600036.SS", "招商银行", "CN"],
+  ["601398.SS", "工商银行", "CN"],
+  ["601288.SS", "农业银行", "CN"],
+  ["601988.SS", "中国银行", "CN"],
+  ["600030.SS", "中信证券", "CN"],
+  ["600276.SS", "恒瑞医药", "CN"],
+  ["601888.SS", "中国中免", "CN"],
+  ["600900.SS", "长江电力", "CN"],
+  ["601899.SS", "紫金矿业", "CN"],
+  ["600887.SS", "伊利股份", "CN"],
+  ["600309.SS", "万华化学", "CN"],
+  ["600028.SS", "中国石化", "CN"],
+  ["601857.SS", "中国石油", "CN"],
+  ["000001.SZ", "平安银行", "CN"],
+  ["000858.SZ", "五粮液", "CN"],
+  ["000333.SZ", "美的集团", "CN"],
+  ["000651.SZ", "格力电器", "CN"],
+  ["002594.SZ", "比亚迪", "CN"],
+  ["300750.SZ", "宁德时代", "CN"],
+  ["300059.SZ", "东方财富", "CN"],
+  ["002415.SZ", "海康威视", "CN"],
+  ["000725.SZ", "京东方A", "CN"],
+  // ── 港股 ──
+  ["0700.HK", "腾讯控股", "HK"],
+  ["9988.HK", "阿里巴巴", "HK"],
+  ["3690.HK", "美团", "HK"],
+  ["1810.HK", "小米集团", "HK"],
+  ["0941.HK", "中国移动", "HK"],
+  ["0939.HK", "建设银行", "HK"],
+  ["1398.HK", "工商银行 H", "HK"],
+  ["0005.HK", "汇丰控股", "HK"],
+  ["2318.HK", "中国平安 H", "HK"],
+  ["1211.HK", "比亚迪股份", "HK"],
+  ["9618.HK", "京东集团", "HK"],
+  ["0992.HK", "联想集团", "HK"],
+  ["2020.HK", "安踏体育", "HK"],
+  ["0388.HK", "香港交易所", "HK"],
+  ["0386.HK", "中国石化 H", "HK"],
+  ["0883.HK", "中国海洋石油", "HK"],
+  // ── 指数 / ETF ──
+  ["^GSPC", "标普 500", "IDX"],
+  ["^IXIC", "纳斯达克综合", "IDX"],
+  ["^DJI", "道琼斯工业", "IDX"],
+  ["^HSI", "恒生指数", "IDX"],
+  ["^N225", "日经 225", "IDX"],
+  ["000300.SS", "沪深 300", "IDX"],
+  ["000001.SS", "上证指数", "IDX"],
+  ["SPY", "标普 500 ETF", "IDX"],
+  ["QQQ", "纳指 100 ETF", "IDX"]
+];
+var STOCK_NAMES = {};
+for (var _si = 0; _si < STOCKS.length; _si++) STOCK_NAMES[STOCKS[_si][0]] = STOCKS[_si][1];
+
+/** 市场标签与顺序：筛选行按这个顺序出，不随 STOCKS 排序变化 */
+var MKTS = [
+  ["US", "美股"],
+  ["CN", "A 股"],
+  ["HK", "港股"],
+  ["IDX", "指数"]
+];
+function mktOf(code) {
+  for (var i = 0; i < STOCKS.length; i++) if (STOCKS[i][0] === code) return STOCKS[i][2];
+  return "";
+}
+function mktName(k) {
+  for (var i = 0; i < MKTS.length; i++) if (MKTS[i][0] === k) return MKTS[i][1];
+  return k;
+}
+
+/**
+ * 用户输入的标的 → Yahoo 可用的代码。
+ *
+ * 只做两件"显然"的事：大写化、给纯数字补 A 股后缀。别的都不猜——
+ * 猜错市场会返回一个别家公司的价格，比查不到更糟。
+ */
+function stockCode(v) {
+  var s = trim(v).toUpperCase().replace(/\s/g, "");
+  if (!s) return "";
+  // 6 位纯数字：沪市 6/9 开头（900 是 B 股），深市 0/2/3 开头
+  if (/^\d{6}$/.test(s)) return s.charAt(0) === "6" || s.charAt(0) === "9" ? s + ".SS" : s + ".SZ";
+  // 3–5 位纯数字：港股（港交所代码是 4 位数，700 要补成 0700）
+  if (/^\d{3,5}$/.test(s)) return ("0000" + s).slice(-4) + ".HK";
+  // 指数是 Yahoo 的 ^ 前缀（^GSPC / ^HSI），用户不一定知道要打这个符号，
+  // 但打到表里的指数代码时必须原样放过，不能被下面的白名单拦掉。
+  if (/^\^[A-Z0-9.\-]{1,12}$/.test(s)) return s;
+  if (!/^[A-Z0-9.\-]{1,12}$/.test(s)) return "";
+  return s;
+}
+
+/** 当前要展示的代码列表：action 覆盖设置，设置覆盖默认 */
+function stockSyms(st, act) {
+  var raw = (act && act.syms) || st.stockSymbols || "AAPL\nMSFT\nNVDA\nTSLA";
+  var parts = String(raw).split(/[\n,]/);
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var c = stockCode(parts[i]);
+    if (c && out.indexOf(c) < 0) out.push(c);
   }
-  if (syms.length === 0) syms = ["AAPL"];
+  return out.length ? out : ["AAPL"];
+}
+
+/** 输入框里的词 → 代码（支持代码、中文名、前缀模糊） */
+function stockSearch(q) {
+  var s = trim(q);
+  if (!s) return "";
+  var up = s.toUpperCase();
+  for (var i = 0; i < STOCKS.length; i++) {
+    if (STOCKS[i][0] === up || STOCKS[i][1] === s) return STOCKS[i][0];
+  }
+  // 先精确后模糊：否则「阿里」会先撞上「阿里 ADR」而漏掉港股「阿里巴巴」这种更精确的。
+  for (var j = 0; j < STOCKS.length; j++) {
+    if (STOCKS[j][1].indexOf(s) >= 0) return STOCKS[j][0];
+  }
+  return stockCode(s);
+}
+
+function stockPanel(ctx, act, query) {
+  var st = ctx.settings || {};
+  act = act || {};
+  var syms = stockSyms(st, act);
+  // 与虚拟币同理：选标的页里不自动把输入框匹配的标的加回来，
+  // 否则点「●」减掉它之后重新渲染又被加回，永远减不掉。
+  var found = stockSearch(query);
+  if (found && act.pick !== "stock" && syms.indexOf(found) < 0) syms = syms.concat([found]);
+  var self = { cmd: "fx", sub: "stock", syms: syms.join(",") };
+
+  // 选标的页（不联网）
+  if (act.pick === "stock") {
+    var pc = [{ text: "点一下加/减标的（已选 " + syms.length + " 个，最多 6 个）", commit: "" }];
+
+    if (found) {
+      var knownName = STOCK_NAMES[found] || "";
+      var inList = syms.indexOf(found) >= 0;
+      pc.push({
+        text: (inList ? "● 输入框匹配： " : "○ 输入框匹配： ") + found + (knownName ? " " + knownName : ""),
+        commit: ACTION + JSON.stringify({
+          cmd: "fx", sub: "stock", pick: "stock",
+          syms: inList
+            ? syms.filter(function (x) { return x !== found; }).join(",")
+            : syms.concat([found]).join(",")
+        })
+      });
+    } else if (trim(query)) {
+      pc.push({ text: "输入框「" + trim(query).slice(0, 20) + "」没认出来，试试代码或中文名。", commit: "" });
+    }
+
+    // 一整张表平铺，靠小节标题分区，不切页。
+    // 切页（按市场分屏）看着整齐，但用户找一只票时得先判断它在哪个市场、
+    // 点对了才有得看；滚动只需往下滑，滑过头再滑回来，代价比猜小。
+    for (var m2 = 0; m2 < MKTS.length; m2++) {
+      var mk = MKTS[m2][0];
+      var rows = 0;
+      for (var mi = 0; mi < STOCKS.length; mi++) if (STOCKS[mi][2] === mk) rows++;
+      if (!rows) continue;
+      pc.push({ text: "────── " + MKTS[m2][1] + " ──────", commit: "" });
+      for (var i = 0; i < STOCKS.length; i++) {
+        if (STOCKS[i][2] !== mk) continue;
+        var code = STOCKS[i][0];
+        var on = syms.indexOf(code) >= 0;
+        pc.push({
+          text: (on ? "● " : "○ ") + code + " " + STOCKS[i][1],
+          // 加减留在本页（带 pick）：否则加一个就跳去行情页，想加第二个还得退回来。
+          commit: ACTION + JSON.stringify({
+            cmd: "fx", sub: "stock", pick: "stock",
+            syms: on
+              ? syms.filter(function (x) { return x !== code; }).join(",")
+              : syms.concat([code]).join(",")
+          })
+        });
+      }
+    }
+
+    pc.push({ text: "‹ 看这些标的的行情（" + syms.length + " 个）", commit: ACTION + JSON.stringify(self) });
+    pc.push(backCell());
+    return { type: "tabs", tabs: [{ label: "选标的", body: { type: "grid", cols: 1, cells: pc } }] };
+  }
+
   // 一次最多取 6 个：net 单轮上限是 8，留余量给其他请求
-  syms = syms.slice(0, 6);
+  if (syms.length > 6) syms = syms.slice(0, 6);
 
   if (!ctx.netResponses) {
     var reqs = [];
@@ -162,15 +722,24 @@ function stockPanel(ctx) {
         }
       });
     }
-    return { type: "net", requests: reqs };
+    return { type: "net", waiting: "正在取 " + syms.length + " 个标的的行情…", requests: reqs };
   }
 
   var cells = [];
+  var ok = 0;
   for (var k = 0; k < syms.length; k++) {
     var r = findResp(ctx, "s" + k);
     var sym = syms[k];
-    if (!r) { cells.push({ text: sym + "  未发出", commit: "" }); continue; }
-    if (r.status !== 200) { cells.push({ text: sym + "  HTTP " + r.status, commit: "" }); continue; }
+    var nm = STOCK_NAMES[sym] || "";
+    if (!r) {
+      cells.push({ text: sym + (nm ? " " + nm : "") + "  请求未发出", commit: "" });
+      continue;
+    }
+    if (r.status !== 200) {
+      // 单个标的失败不该吞掉其他标的的结果，所以逐条显示
+      cells.push({ text: sym + (nm ? " " + nm : "") + "  " + statusWhy(r), commit: "" });
+      continue;
+    }
     try {
       var o = JSON.parse(r.body);
       var res = o.chart && o.chart.result && o.chart.result[0];
@@ -180,15 +749,31 @@ function stockPanel(ctx) {
       var pct = m.regularMarketChangePercent;
       var cur = m.currency || "";
       var arrow = pct == null ? "" : (pct >= 0 ? "▲" : "▼");
-      var line = sym + "  " + (price == null ? "—" : fmtNum(price) + " " + cur) +
+      var line = sym + (nm ? " " + nm : "") + "  " + (price == null ? "—" : fmtNum(price) + " " + cur) +
         (pct == null ? "" : "  " + arrow + Math.abs(pct).toFixed(2) + "%");
       cells.push({ text: line, commit: line });
+      ok++;
     } catch (e) {
       cells.push({ text: sym + "  解析失败", commit: "" });
     }
   }
+  if (ok === 0 && cells.length > 0) {
+    cells.unshift({ text: "一个都没取到。若全是同一类失败，多半是网络或限额问题，可点下面重试。", commit: "" });
+  }
+  cells.push({ text: "＋ 换/加标的（热门列表 " + STOCKS.length + " 个）", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "stock", syms: syms.join(","), pick: "stock" }) });
+  cells.push({ text: "↻ 刷新", commit: ACTION + JSON.stringify(self) });
   cells.push(backCell());
   return { type: "tabs", tabs: [{ label: "股价", body: { type: "grid", cols: 1, cells: cells } }] };
+}
+
+/** 单条失败的一行说明：优先用宿主给的 hint，没有就退回状态码 */
+function statusWhy(r) {
+  if (r.status === 0) {
+    return "✕ " + (r.hint ? r.hint.slice(0, 40) : (r.error ? "网络失败" : "网络层失败"));
+  }
+  if (r.status === 404) return "HTTP 404（代码可能不对，或该市场 Yahoo 不覆盖）";
+  if (r.status === 429) return "HTTP 429（限流，稍后再试）";
+  return "HTTP " + r.status;
 }
 
 function fxMenuPanel() {
@@ -478,10 +1063,20 @@ function webPanel(query, ctx, act) {
     return { type: "tabs", tabs: [{ label: "网页抓取", body: { type: "grid", cols: 1, cells: wvCells } }] };
   }
   if (r.status !== 200) {
+    // 抓取页同样不能显示「HTTP 0」：那表示请求在网络层就没走完，
+    // 用户需要知道是权限、网络还是站点在拒绝，而不是一个假状态码。
+    if (r.status === 0) {
+      return netFail(r, "网页抓取", { cmd: "web", fetch: 1 });
+    }
     return {
       type: "tabs", tabs: [{
         label: "网页抓取",
-        body: { type: "grid", cols: 1, cells: [{ text: "HTTP " + r.status, commit: "" }, backCell()] }
+        body: { type: "grid", cols: 1, cells: [
+          { text: "HTTP " + r.status + "（站点拒绝了这次请求）", commit: "" },
+          { text: String(r.body || "").slice(0, 200), commit: "" },
+          { text: "↻ 重试", commit: ACTION + JSON.stringify({ cmd: "web", fetch: 1 }) },
+          backCell()
+        ] }
       }]
     };
   }
@@ -763,12 +1358,20 @@ function weatherPanel(query, ctx, act) {
 }
 
 function weatherError(r) {
+  // status=0 不是状态码：宿主在网络层失败时用它表示「请求没走完」。
+  // 直接拼成「天气接口 HTTP 0」等于什么都没说，这里按宿主给的 hint 说清原因。
+  if (!r || r.status === 0) {
+    var why = (r && r.hint) ? r.hint : ((r && r.error) ? "错误：" + r.error : "网络层失败，请求没发出去。");
+    return msgPanel("天气查询没有成功：" + why,
+      { cmd: "weather", search: 1, source: "open-meteo" }, "天气");
+  }
   return {
     type: "tabs", tabs: [{
       label: "天气",
       body: { type: "grid", cols: 1, cells: [
         { text: "天气接口 HTTP " + r.status, commit: "" },
         { text: String(r.body || "").slice(0, 300), commit: "" },
+        { text: "↻ 重试", commit: ACTION + JSON.stringify({ cmd: "weather", search: 1, source: "open-meteo" }) },
         backCell()
       ] }
     }]
@@ -795,9 +1398,9 @@ function renderPanel(query, ctx) {
     if (cmd === "fx") {
       // 二级：汇率 / 虚拟货币 / 股价
       if (!act.sub) return fxMenuPanel();
-      if (act.sub === "rate") return fxPanel(ctx);
-      if (act.sub === "crypto") return cryptoPanel(ctx);
-      if (act.sub === "stock") return stockPanel(ctx);
+      if (act.sub === "rate") return fxPanel(ctx, act, query);
+      if (act.sub === "crypto") return cryptoPanel(ctx, act, query);
+      if (act.sub === "stock") return stockPanel(ctx, act, query);
       return fxMenuPanel();
     }
 

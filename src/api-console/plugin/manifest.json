@@ -1,7 +1,7 @@
 {
   "id": "api-console",
   "name": "API 控制台",
-  "version": "2.2",
+  "version": "2.3",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
@@ -48,10 +48,10 @@
         },
         {
           "key": "headers",
-          "label": "请求头（JSON）",
+          "label": "请求头（一行一个：名称: 值）",
           "type": "multiline",
           "defaultValue": "",
-          "hint": "形如 {\"Content-Type\": \"application/json\"} 的 JSON 对象；留空自动带 Content-Type: application/json。值里可用变量：{text} = 输入框原样、{text:url} = URL 编码（如鉴权头里带查询词）。"
+          "hint": "一行一个，冒号分隔，不用写引号也不用包花括号。例如：\nAuthorization: Bearer sk-xxx\nContent-Type: application/json\n留空自动带 Content-Type: application/json。值里可用变量：{text} = 输入框原样、{text:url} = URL 编码（如鉴权头里带查询词）。旧的花括号 JSON 写法也仍然认。"
         },
         {
           "key": "bodyTemplate",

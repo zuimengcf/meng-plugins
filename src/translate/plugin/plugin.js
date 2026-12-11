@@ -159,8 +159,11 @@ function buildBiliPrompt(text, tgtName, srcName, glossary, instruction, genre) {
 }
 /**
  * 术语表解析（复刻 call_api.py::parse_glossary_terms）。
- * 支持内联 JSON {"term":"译文"} 与分隔对 "a:b, c→d, e->f"。
- * 说完这条路径只处理字符串，文件路径那种用法在插件里没有意义（拿不到本地文件）。
+ * 支持内联 JSON {"term":"译文"} 与分隔对 "原文:译文"。
+ * 
+ * 【为什么先按行】术语本身可能带逗号（"Smith, John:约翰"），按逗号切会把一条词条
+ * 劈成两半；按行切则是用户写字时本来就在做的事——一个词条一行。
+ * 单行输入仍按逗号切，老配置里「a:b, c:d」这样挤在一行的不会被拆散。
  */
 function parseGlossary(input) {
   var out = [];
@@ -177,21 +180,42 @@ function parseGlossary(input) {
       if (out.length) return out;
     } catch (e) { /* 落到分隔对解析 */ }
   }
-  var pairs = src.replace(/，/g, ",").split(",");
-  for (var i = 0; i < pairs.length; i++) {
-    var item = trim(pairs[i]);
+  // 有换行就按行；全挤在一行才按逗号切
+  var rawLines = src.replace(/，/g, ",").split(/\r?\n/);
+  var lines = [];
+  for (var li = 0; li < rawLines.length; li++) {
+    if (trim(rawLines[li])) lines.push(rawLines[li]);
+  }
+  var perLine = lines.length > 1;
+  var chunks = [];
+  for (var ci = 0; ci < lines.length; ci++) {
+    if (perLine) {
+      chunks.push(lines[ci]);
+    } else {
+      var parts = lines[ci].split(",");
+      for (var pi = 0; pi < parts.length; pi++) chunks.push(parts[pi]);
+    }
+  }
+  var seps = ["→", "->", ":", "："];
+  for (var i = 0; i < chunks.length; i++) {
+    var item = trim(chunks[i]);
     if (!item) continue;
-    var seps = ["->", "→", ":", "："];
+    // 行首的序号与项目符号清掉，用户常从文档里整段粘过来
+    item = item.replace(/^[-*•\d]+\s*[.)、]?\s*/, "");
+    if (!item) continue;
     var done = false;
     for (var si = 0; si < seps.length; si++) {
       var pos = item.indexOf(seps[si]);
       if (pos > 0) {
-        out.push(trim(item.slice(0, pos)) + "→" + trim(item.slice(pos + seps[si].length)));
+        var from = trim(item.slice(0, pos));
+        var to = trim(item.slice(pos + seps[si].length));
+        // 只给了原文没给译文的行跳过：写进提示词只会让模型困惑
+        if (from && to) out.push(from + "→" + to);
         done = true;
         break;
       }
     }
-    if (!done) out.push(item);
+    if (!done && !perLine) out.push(item); // 单行模式下无分隔符的当纯词，老行为
   }
   return out;
 }

@@ -1,7 +1,7 @@
 {
   "id": "translate",
   "name": "翻译",
-  "version": "2.2",
+  "version": "2.3",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
@@ -133,7 +133,7 @@
       "multiline": true,
       "defaultValue": "",
       "group": "引擎",
-      "hint": "仅 bilibili 引擎使用。写成 原文:译文，多条用逗号分隔，例如\nTransformers:变形金刚, 神经网络:neural network\n也可以贴 JSON：{\"原文\":\"译文\"}。填了就作为【硬性要求】发给模型，这些词必须按你给的说法翻。"
+      "hint": "仅 bilibili 引擎使用。一行一个词条，写成 原文:译文，也可用 → 或 -> 分隔，例如\nTransformers:变形金刚\n注意力机制:attention mechanism\n填了就作为【硬性要求】发给模型，这些词必须按你给的说法翻。不给译文的行会被忽略。"
     },
     {
       "key": "instruction",

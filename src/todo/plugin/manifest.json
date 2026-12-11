@@ -1,7 +1,7 @@
 {
   "id": "todo",
   "name": "待办提醒",
-  "version": "1.2",
+  "version": "1.4",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
@@ -14,6 +14,44 @@
   },
   "settings": [
     {
+      "key": "todoList",
+      "label": "待办清单（可逐条编辑）",
+      "type": "profiles",
+      "group": "内容",
+      "hint": "在这里逐条维护所有提醒和打卡：改标题、改时间、改绑定应用、删掉不要的。面板里增删的也是同一份清单，两边随时一致。",
+      "fields": [
+        {
+          "key": "title",
+          "label": "内容（做什么）",
+          "type": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "kind",
+          "label": "类型",
+          "type": "select",
+          "options": [
+            "reminder|一次性提醒",
+            "daily|每日打卡"
+          ],
+          "defaultValue": "reminder"
+        },
+        {
+          "key": "time",
+          "label": "提醒时间（点开选日期时间）",
+          "type": "datetime",
+          "defaultValue": ""
+        },
+        {
+          "key": "app",
+          "label": "自动打卡的应用（留空 = 手动点按）",
+          "type": "text",
+          "defaultValue": "",
+          "hint": "一般不用填：在面板里创建打卡时会自动绑定当前应用。这里只有想改绑到别的应用时才需要，填它的包名。"
+        }
+      ]
+    },
+    {
       "key": "notifyStyle",
       "label": "到期提醒样式",
       "type": "select",
@@ -23,7 +61,7 @@
       ],
       "defaultValue": "toast",
       "group": "提醒",
-      "hint": "打开输入法时若临近到期，按此样式提示。轻提示用横幅，弹窗会中断当前输入。"
+      "hint": "打开输入法时若临近到期或已经到期，按此样式提示。轻提示用横幅，弹窗会中断当前输入。"
     },
     {
       "key": "remindBeforeMin",
@@ -31,8 +69,16 @@
       "type": "text",
       "defaultValue": "5",
       "group": "提醒",
-      "hint": "到期前多少分钟开始提醒。打开输入法时检查，命中即提示一次。"
+      "hint": "到期前多少分钟先提醒一次（只提醒一次）。填 0 表示不提前，只在到期后提醒。"
+    },
+    {
+      "key": "dueRepeatMin",
+      "label": "到期后重复提醒（分钟）",
+      "type": "text",
+      "defaultValue": "30",
+      "group": "提醒",
+      "hint": "过了时间还没完成的待办，每隔多少分钟再提醒一次，直到你完成或删除。填 0 表示到期只提醒一次、不再打扰。"
     }
   ],
-  "description": "到期提醒（倒计时、打开输入法前 5 分钟提醒，样式可选 toast/弹窗）+ 每日任务（手动点按打卡 / 按当前应用自动打卡，绑定可改）。待办可从输入框快速生成，也可 JSON 表单精确录入。"
+  "description": "到期提醒（倒计时、临近到期先提醒一次，到期未完成可周期性再提醒，样式可选 toast/弹窗）+ 每日任务（手动点按打卡 / 按当前应用自动打卡，绑定可改）。提醒与打卡分两个页签。待办可直接在设置里逐条维护，也可一行一条批量粘贴。"
 }

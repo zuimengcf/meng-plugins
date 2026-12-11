@@ -15,7 +15,7 @@ import io, json, os, sys, re
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src')
 SETTING_TYPES = {'switch', 'select', 'text', 'number', 'profiles', 'dynamic'}
-FIELD_TYPES = {'text', 'secret', 'select', 'multiline'}
+FIELD_TYPES = {'text', 'secret', 'select', 'multiline', 'datetime'}
 
 # st.xxx 里 x 是数组/字符串方法，不是设置键。
 JS_BUILTIN = set('''
@@ -163,8 +163,17 @@ def check_manifest(path):
                     fd = f.get('defaultValue', '')
                     if fd and fd not in [o.split('|')[0] for o in fo]:
                         err(fw, 'field default %r 不在 options' % fd)
+            # 列表里每一行得让人认得出是哪一条。宿主取「name 字段优先，否则第一个字段」
+            # 当行名，所以这里也照同一条规则判：有 name 就行，没有的话第一个字段
+            # 必须是能区分身份的文本（下拉/开关只能表达属性，几行会撞成同一个名字）。
+            first = fs[0] if fs else {}
             if not any(f.get('key') == 'name' for f in fs):
-                warn(w, 'profiles 没有 name 字段，宿主列表里每行无法区分')
+                if first.get('key') == 'title' or first.get('type', 'text') in ('text', 'secret', 'multiline'):
+                    pass  # 首字段本身就是内容，能区分
+                elif first.get('type') in ('select', 'switch'):
+                    err(w, 'profiles 首字段是 %r 属性，宿主会拿它当行名，列表里无法区分' % first.get('type'))
+                else:
+                    warn(w, 'profiles 没有 name 字段，宿主列表里每行无法区分')
         elif t == 'dynamic':
             # 动态选项：选项不写死而是点开现拉。漏了 optionsFrom 就只能退化手填，
             # url 缺 list 字段则永远解析不到列表——两种都不会报错，只会「点了没列表」。

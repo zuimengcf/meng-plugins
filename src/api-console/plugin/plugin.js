@@ -26,23 +26,53 @@ function jsonEscape(s) {
   catch (e) { return String(s); }
 }
 
-/** 解析用户填的 headers JSON；非法时回落到只带 Content-Type */
+/** 解析用户填的请求头。支持两种写法，**优先按行解析**：
+ *
+ *   Authorization: Bearer xxx        ← 一行一个，冒号分隔（推荐，不用打引号）
+ *   Content-Type: application/json
+ *
+ *   {"Content-Type": "application/json"}   ← 旧格式，仍然认（老配置不用改）
+ *
+ * 【为什么改】原先只认 JSON：用户要加一个鉴权头，得自己补双引号、逗号和花括号，
+ * 少一个引号整条请求就发不出去，而错误提示只能说「不是合法 JSON」——把存储格式
+ * 暴露给用户不是界面。按行写头本来就是 HTTP 的原生写法，谁也写不错。
+ */
 function headersOf(raw) {
   var txt = rtrim(raw);
   if (!txt) return { "Content-Type": "application/json" };
-  try {
-    var o = JSON.parse(txt);
-    if (!o || typeof o !== "object") return { "Content-Type": "application/json" };
-    var out = {};
-    for (var k in o) {
-      if (!Object.prototype.hasOwnProperty.call(o, k)) continue;
-      // 头值必须是字符串；数字/布尔统一转串，别让宿主收到非法类型
-      out[k] = typeof o[k] === "string" ? o[k] : String(o[k]);
+  // JSON 对象：以 { 开头才走 JSON 分支，避免误判「Cookie: {a=1}」这类头值
+  if (txt.charAt(0) === "{") {
+    try {
+      var o = JSON.parse(txt);
+      if (!o || typeof o !== "object") return { "Content-Type": "application/json" };
+      var out = {};
+      for (var k in o) {
+        if (!Object.prototype.hasOwnProperty.call(o, k)) continue;
+        // 头值必须是字符串；数字/布尔统一转串，别让宿主收到非法类型
+        out[k] = typeof o[k] === "string" ? o[k] : String(o[k]);
+      }
+      return out;
+    } catch (e) {
+      return null; // 交给调用方报错，而不是悄悄丢掉用户的字符
     }
-    return out;
-  } catch (e) {
-    return null; // 交给调用方报错，而不是悄悄丢掉用户的字符
   }
+  // 按行解析：Name: Value。冒号后面允许空格；# 开头的行当注释忽略。
+  var res = {};
+  var lines = txt.split(/\r?\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var line = rtrim(lines[i]);
+    if (!line || line.charAt(0) === "#") continue;
+    var at = line.indexOf(":");
+    if (at <= 0) return null;   // 没有冒号的行说明用户写错了，报错而不是猜
+    var name = rtrim(line.slice(0, at));
+    var val = rtrim(line.slice(at + 1));
+    if (!name) return null;
+    res[name] = val;
+  }
+  for (var any in res) {
+    if (Object.prototype.hasOwnProperty.call(res, any)) return res;
+  }
+  return { "Content-Type": "application/json" };
 }
 
 /** 按点号路径取字段：choices.0.message.content */
@@ -218,7 +248,10 @@ function buildRequest(api, st, editorText) {
     method = "GET";
   }
   var headers = headersOfTpl(api.headers, editorText);
-  if (headers === null) return { error: "请求头不是合法 JSON，请检查花括号与引号。" };
+  // 两套写法都会走到这里：按行写法报「某行缺冒号」比报「不是合法 JSON」有用得多
+  if (headers === null) {
+    return { error: "请求头写错了：一行一个「名称: 值」，中间要有英文冒号。\n例如 Content-Type: application/json" };
+  }
   // GET 的 ?q= 追加（老开关，保留：不想写模板变量的用户一键生效）
   if (st.queryFromEditor === "true" && method === "GET" && rtrim(editorText)) {
     var sep = url.indexOf("?") >= 0 ? "&" : "?";
