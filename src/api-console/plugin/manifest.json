@@ -1,0 +1,96 @@
+{
+  "id": "api-console",
+  "name": "API 控制台",
+  "version": "2.0",
+  "apiVersion": 3,
+  "type": "script",
+  "action": "panel",
+  "hooks": [],
+  "icon": "code",
+  "priority": 100,
+  "net": {
+    "enabled": true,
+    "timeoutMs": 30000
+  },
+  "settings": [
+    {
+      "key": "apis",
+      "label": "接口列表",
+      "type": "profiles",
+      "group": "接口",
+      "defaultValue": "",
+      "hint": "新建一个条目填一套接口；面板里会列出全部条目，点哪个就发哪个。「●」是默认接口。",
+      "fields": [
+        {
+          "key": "name",
+          "label": "名称",
+          "type": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "endpoint",
+          "label": "请求地址",
+          "type": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "method",
+          "label": "方法",
+          "type": "select",
+          "options": [
+            "GET|GET",
+            "POST|POST",
+            "PUT|PUT",
+            "DELETE|DELETE"
+          ],
+          "defaultValue": "GET"
+        },
+        {
+          "key": "headers",
+          "label": "请求头（JSON）",
+          "type": "multiline",
+          "defaultValue": ""
+        },
+        {
+          "key": "bodyTemplate",
+          "label": "请求体模板",
+          "type": "multiline",
+          "defaultValue": ""
+        }
+      ]
+    },
+    {
+      "key": "bodyFromEditor",
+      "label": "直接用输入框内容做请求体",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "请求",
+      "hint": "打开后忽略本接口的请求体模板，把输入框全文原样作为 body 发出（对所有接口生效）。"
+    },
+    {
+      "key": "queryFromEditor",
+      "label": "把输入框内容作为 ?q= 参数",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "请求",
+      "hint": "GET 时常用：打开后自动在地址尾部追加 ?q=<输入框内容>（对所有接口生效）。"
+    },
+    {
+      "key": "pickPath",
+      "label": "只显示响应里的某个字段",
+      "type": "text",
+      "defaultValue": "",
+      "group": "响应",
+      "hint": "留空显示整个响应。支持点号路径，例如 choices.0.message.content。"
+    },
+    {
+      "key": "pretty",
+      "label": "格式化 JSON",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "响应",
+      "hint": "响应是 JSON 时缩进显示，便于阅读。"
+    }
+  ],
+  "description": "通用 API 请求转发台：可配置多个接口，面板里点哪个就发哪个，不必来回切设置。每个接口自带地址、方法、请求头、请求体模板；插件只负责发请求并把结果原样显示，点按即可把响应上屏。不预置任何第三方接口。"
+}

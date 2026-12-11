@@ -190,33 +190,23 @@ function parseGradient(raw) {
     var theme = THEMES[settings.imgTheme] || THEMES.light;
     return { bg: colorOf("imgBgColor", theme.bg), color: colorOf("imgTextColor", theme.color) };
   }
-  // ─── 首行快捷颜色指令 ───
+  // ─── 颜色指令语法（全文扫描，不限于首行）───
   //
-  // 【语法】只看第一行，用空格切成词，**只看首词和末词是不是颜色**。
-  // 颜色可以是纯色，也可以是渐变（`起色/止色`）：
-  //   red 正文 blue            → 红底蓝字，正文「正文」
-  //   red/blue 正文            → 红→蓝渐变底，正文「正文」（单侧 = 底色）
-  //   #fff/#f111ff 正文 金      → 渐变底 + 金色字
-  //   red 正文 #000/#fff       → 红底 + 黑→白渐变字
-  //   red 今天下雨了            → 白底红字（只有首词是颜色）
-  //   不是颜色 就是普通文本       → 首尾都不是颜色，整段照旧
+  // 在一段文字里用**独立的空白分隔词**写颜色（色值 / 色名 / `起色/止色` 渐变），规则：
+  //   · 第一个词如果是颜色 → 整张图的**背景色**（有且只有一个，只认句首那个）
+  //   · 其它任何位置的颜色词 → 它**前面那段文字**的文字色
+  //   · 所以想要「一段红、一段黑」，就在每段后面跟一个颜色词
+  //   · 只想用一个颜色管全部，就在全文末尾写一个颜色词
   //
-  // 【单侧颜色词怎么定角色】按位置判，而不是按「纯色还是渐变」：
-  //   句首单色 `red 今天下雨了` → 文字色（用户想让字变红）
-  //   句首渐变 `red/blue 你好`  → 底色（渐变本身在描述一片面）
-  //   句尾无论纯色还是渐变     → 文字色（「正文 颜色」就是在说这段字的颜色）
-  // 【曾经的 bug】早先按「是不是渐变」一刀切，句尾渐变被塞进背景色，
-  // 用户写了 `你好 blue` 却看到底色变了、字没变。
+  // 例：
+  //   white 白色背景-红色三个字 red 。-黑色五个字 black
+  //        → 白底；「白色背景-红色三个字」红色；「。-黑色五个字」黑色
+  //   red 今天下雨了            → 红底，正文白字（首词是色 → 背景）
+  //   red/blue 你好             → 红→蓝渐变底
+  //   第一行 / 第二行 后跟 blue -> 蓝字（末尾一个色管全部）
   //
-  // 【为什么这样切就够】指令的形态本就是「颜色 + 内容 + 颜色」，首尾两个词
-  // 是不是颜色已经从结构上定死了它。不必再叠「正文不能以颜色词开头」之类判断——
-  // 那些只会在用户真写「red red 苹果」时把合法指令挡掉。
-  // 代价是「今天天气真好 red」会被当成指令、图里少个 red 词，
-  // 但面板会明确显示识别到的指令与剥出的正文，一眼能看出不对，改掉即可。
-  //
-  // 【正文怎么剥】颜色词都不进正文。
-  // 长度放到 20 是因为色值渐变 `#ffffff/#f111ff` 有 15 个字符，
-  // 卡在 12 会让这种写法在切词阶段就被拒掉。
+  // 颜色词必须是独立 token：正文里嵌着的 `abcRed` 不算；词长上限 20 是为了容纳
+  // `#ffffff/#f111ff` 这种 15 字符的渐变色值。
   var COLOR_WORD_RE = /^[#]?[0-9a-zA-Z\u4e00-\u9fff]{1,20}$/;
   /**
    * 把一个词解析成颜色 token。
@@ -235,60 +225,76 @@ function parseGradient(raw) {
    * @returns {{bg:string, fg:string, bgGrad:object, fgGrad:object, body:string, used:boolean}}
    *   used=false 时 body 就是原文。
    */
-  function parseColorDirective(t) {
-    var none = { bg: "", fg: "", bgGrad: null, fgGrad: null, body: t, used: false };
-    if (!t) return none;
-    var nl = t.indexOf("\n");
-    var first = nl >= 0 ? t.substring(0, nl) : t;
-    var rest = nl >= 0 ? t.substring(nl + 1) : "";
-    // 【带位置切词，而不是 split 后 join 回去】
-    // split(/\s+/) 把连续空格、Tab、全角空格一起吞掉了，正文里如果本来有
-    // `a  b  c` 这种对齐用的空格，拼回去全变成一个——用户没让改正文，不该动。
-    // 记下每个词的起止下标，剥颜色词时用 slice 取原串区间，中间的空格原样留着。
+  /* ─── 逐段颜色解析（全文扫描）───
+   *
+   * 规则（用户定稿）：
+   *   ① 句首颜色词**有且只有一个** = 整张图背景色（纯色或 `a/b` 渐变）。
+   *   ② 其余颜色词 = 文字色，**管辖它前面那一段文字**（从上一个颜色词之后到这里）。
+   *      所以 "hello red world blue" → hello 红、world 蓝；重复出现的尾色自然分段。
+   *   ③ 一个颜色词写在全篇末尾，就管辖它前面的全部内容（「一个尾色管理全部」）。
+   *   ④ 没有颜色词的文本用设置页/预设色。
+   *   颜色词必须是独立的空白分隔 token，正文里嵌着的 abcRed 不算。
+   *
+   * 为什么不再只看首行：旧实现只拿第一行切词，且要求首行至少两个词，
+   * 于是「颜色单占一行」或「第二行才出现颜色」全部失效（用户反馈的 bug）。
+   * 现在一次扫全文，不依赖行结构，也不要求颜色必须在首行。
+   */
+  function parseColorSegments(t) {
+    var src = String(t == null ? "" : t).replace(/\r\n/g, "\n");
+    var none = { bg: "", bgGrad: null, runs: [], body: src, used: false, count: 0 };
+    if (!src) return none;
     var toks = [];
-    var wordRe = /[^\s]+/g;
-    var m;
-    while ((m = wordRe.exec(first)) !== null) {
-      toks.push({ t: m[0], s: m.index, e: m.index + m[0].length });
-    }
-
-    // 只有一个词时，没法既当颜色又当正文
-    if (toks.length < 2) return none;
-
+    var re = /[^\s]+/g, m;
+    while ((m = re.exec(src)) !== null) toks.push({ t: m[0], s: m.index, e: m.index + m[0].length });
+    if (!toks.length) return none;
+    var cut = [];            // 被吃掉的颜色词区间（正文 = 原文删掉这些区间）
+    var bg = "", bgGrad = null, used = false;
     var head = colorTokenOf(toks[0].t);
-    var tail = colorTokenOf(toks[toks.length - 1].t);
-    if (!head && !tail) return none;
-
-    var bg = "", fg = "", bgGrad = null, fgGrad = null, bodyFirst;
-    if (head && tail) {
-      // 首尾都是颜色 → 背景 + 正文 + 文字色。
-      // 只有两个词（`red blue`）时没有正文、也分不清谁是背景谁是字色，不当指令。
-      if (toks.length < 3) return none;
+    var from = 0;
+    if (head) {                      // ① 句首 = 背景色
       if (head.grad) bgGrad = head.grad; else bg = head.hex;
-      if (tail.grad) fgGrad = tail.grad; else fg = tail.hex;
-      bodyFirst = first.slice(toks[1].s, toks[toks.length - 2].e);
-    } else if (head) {
-      // 只有首词是颜色：「颜色 正文」的形态既可指背景也可指字。
-      // 单色当文字色（用户写 `red 今天下雨了` 是想让字变红），
-      // 渐变当底色（`red/blue 你好` 本身就是一片面的描述）。
-      if (head.grad) bgGrad = head.grad; else fg = head.hex;
-      bodyFirst = first.slice(toks[1].s);
-    } else {
-      // 只有末词是颜色：「正文 颜色」——不管它是纯色还是渐变，
-      // 用户都是在说**这段正文该是什么颜色**，所以一律是文字色。
-      // 【曾经的 bug】早先这里把单侧渐变也归到背景色，结果
-      // `你好 #000/#fff` 的渐变跑到了底色上，句尾看着「不生效」。
-      if (tail.grad) fgGrad = tail.grad; else fg = tail.hex;
-      bodyFirst = first.slice(0, toks[toks.length - 2].e);
+      cut.push({ s: toks[0].s, e: toks[0].e });
+      from = 1; used = true;
     }
-    // 正文被剥空了（如「red blue」）：没内容可上，退回整段当正文
-    if (!bodyFirst.trim()) return none;
-
-    var body = rest ? bodyFirst + "\n" + rest : bodyFirst;
-    return { bg: bg, fg: fg, bgGrad: bgGrad, fgGrad: fgGrad, body: body, used: true };
+    var runs = [], textStart = from ? toks[0].e : 0;
+    for (var i = from; i < toks.length; i++) {
+      var ct = colorTokenOf(toks[i].t);
+      if (!ct) continue;             // ② 遇到颜色词就把「它前面那段」定色
+      var piece = cleanSlice(src.slice(textStart, toks[i].s));
+      if (piece) runs.push(ct.grad ? { t: piece, g: ct.grad.from + "/" + ct.grad.to } : { t: piece, c: ct.hex });
+      // 删除时连同它前面的一个空白一起吞，否则 `hello red world` 会留成 `hello  world`
+      // 双空格（颜色词占的位变成空洞）。只吞一个，不动用户本来的对齐空格。
+      var cs = toks[i].s;
+      if (cs > 0 && /[ \t\u3000]/.test(src.charAt(cs - 1))) cs = cs - 1;
+      cut.push({ s: cs, e: toks[i].e });
+      textStart = toks[i].e;
+      used = true;
+    }
+    var tail = cleanSlice(src.slice(textStart));
+    if (tail) runs.push({ t: tail }); // ④ 没有颜色词的尾巴 → 全局色
+    if (!runs.length) return none;    // 整段都是颜色词，没正文可上
+    var body = cleanSlice(removeRanges(src, cut));
+    if (!body) body = runs.map(function (r) { return r.t; }).join("\n");
+    return { bg: bg, bgGrad: bgGrad, runs: runs, body: body, used: used, count: cut.length };
+  }
+  /** 去掉行首尾横向空白，保留换行与内部空格（用户的对齐/缩进不动） */
+  function cleanSlice(s) {
+    return String(s == null ? "" : s)
+      .replace(/\r\n/g, "\n")
+      .split("\n").map(function (l) { return l.replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, ""); })
+      .join("\n")
+      .replace(/^\n+/, "").replace(/\n+$/, "");
+  }
+  /** 从原文删掉若干区间（颜色词），从后往前切，下标不会错位 */
+  function removeRanges(s, ranges) {
+    var out = s;
+    ranges.slice().sort(function (a, b) { return b.s - a.s; }).forEach(function (r) {
+      out = out.slice(0, r.s) + out.slice(r.e);
+    });
+    return out;
   }
   // 指令颜色优先于设置页自定义色，自定义色优先于预设色；渐变优先于纯色。
-  var directive = parseColorDirective(text);
+  var directive = parseColorSegments(text);
   /**
    * 定一端的最终颜色。
    *
@@ -316,7 +322,8 @@ function parseGradient(raw) {
   function colors() {
     var theme = THEMES[settings.imgTheme] || THEMES.light;
     var bg = resolveColor(directive.bg, directive.bgGrad, settings.imgBgColor, theme.bg);
-    var fg = resolveColor(directive.fg, directive.fgGrad, settings.imgTextColor, theme.color);
+    // 文字色：每段颜色都在 runs 里，全局 fg 只作「该段没给色」的兜底
+    var fg = resolveColor("", null, settings.imgTextColor, theme.color);
     return {
       // 纯色项始终给出去：宿主是旧版、不认渐变键时还能退回一个像样的颜色。
       // 渐变时用起色当兜底值，至少方向是对的。
@@ -334,7 +341,7 @@ function parseGradient(raw) {
     var p = clampedParams();
     var o = {
       format: "png",
-      // 首行颜色指令已剥掉，图里只留正文——传 text 而不是让宿主读输入框原文
+      // 颜色词已全部剥掉，图里只留正文——传 text 而不是让宿主读输入框原文
       text: directive.body,
       pngWidth: p.width,
       pngTextSize: p.textSize,
@@ -346,8 +353,15 @@ function parseGradient(raw) {
     };
     // 渐变：宿主收到 `起色/止色` 就画线性渐变，纯色键同时保留作兜底
     if (c.bgGrad) o.pngBgGradient = c.bgGrad.from + "/" + c.bgGrad.to;
-    if (c.fgGrad) o.pngTextGradient = c.fgGrad.from + "/" + c.fgGrad.to;
-    if (c.bgGrad || c.fgGrad) o.pngGradientAngle = gradientAngle();
+    if (c.bgGrad) o.pngGradientAngle = gradientAngle();
+    // 文字分段（核心）：每段自带纯色 c 或渐变 g，宿主逐段上色。
+    // 没有段色的尾巴不带 c/g，宿主用 pngColor 兜底。
+    o.pngSpans = directive.runs.map(function (r) {
+      var sp = { t: r.t };
+      if (r.c) sp.c = r.c;
+      if (r.g) sp.g = r.g;
+      return sp;
+    });
     // 背景图：传文件名，宿主从本插件目录里读（白名单见 PngStyle.fromJson）
     var bgImg = String(settings.imgBgImage || "").trim();
     if (bgImg) o.pngBgImage = bgImg;
@@ -439,7 +453,7 @@ function parseGradient(raw) {
     // 指令生效时如实报「哪段是指令、剥出来的正文是什么」——
     // 万一用户本意是写正文（「今天天气真好 red」），一眼就能看出 red 被吃掉了
     colorBrief = "背景 " + colorText(cc.bg, cc.bgGrad) +
-      " · 文字 " + colorText(cc.fg, cc.fgGrad) + "（首行指令）";
+      " · 文字分段 " + directive.runs.length + " 段（颜色指令）";
   } else if (customBg || customFg) {
     colorBrief = "背景 " + colorText(cc.bg, cc.bgGrad) +
       " · 文字 " + colorText(cc.fg, cc.fgGrad) + "（自定义）";
@@ -461,7 +475,7 @@ function parseGradient(raw) {
     colorBrief += "　· 背景图 " + bgImgName + "（等比缩放不裁切，盖住颜色）";
   }
   // 角度只在真的用了渐变时才值得占字，否则是噪音
-  if (cc.bgGrad || cc.fgGrad) {
+  if (cc.bgGrad) {
     colorBrief += "　· 角度 " + gradientAngle() + "°";
   }
   cells.push({
@@ -491,7 +505,7 @@ function parseGradient(raw) {
   if (directive.used) {
     var shown = directive.body.replace(/\n/g, " ⏎ ");
     cells.push({
-      text: "🎨 首行按颜色指令处理，正文＝「" +
+      text: "🎨 识别到 " + directive.count + " 个颜色词，正文＝「" +
         (shown.length > 20 ? shown.slice(0, 20) + "…" : shown) + "」",
       commit: ""
     });

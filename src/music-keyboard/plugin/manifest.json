@@ -1,0 +1,54 @@
+{
+  "id": "music-keyboard",
+  "name": "音乐键盘",
+  "version": "2.0",
+  "apiVersion": 4,
+  "type": "script",
+  "action": "keysound",
+  "hooks": ["KeySound"],
+  "icon": "keyboard",
+  "priority": 100,
+  "net": { "enabled": false },
+  "settings": [
+    {
+      "key": "instrument",
+      "label": "音色",
+      "type": "select",
+      "options": [
+        "piano|大钢琴",
+        "epiano|电钢琴",
+        "guitar|尼龙木吉他",
+        "musicbox|音乐盒"
+      ],
+      "defaultValue": "piano",
+      "group": "音色与音量",
+      "hint": "四种乐器均为真实采样音色（FluidR3 音源），每个音高独立采样。"
+    },
+    {
+      "key": "layout",
+      "label": "键位布局",
+      "type": "select",
+      "options": [
+        "26|26 键（三排字母键映射三个八度自然音阶）",
+        "9|9 键（数字键 1-9 映射自然音阶）"
+      ],
+      "defaultValue": "26",
+      "group": "音色与音量"
+    },
+    {
+      "key": "volume",
+      "label": "音量",
+      "type": "select",
+      "options": [
+        "0.3|30%",
+        "0.5|50%",
+        "0.7|70%（推荐）",
+        "0.85|85%",
+        "1.0|100%"
+      ],
+      "defaultValue": "0.7",
+      "group": "音色与音量"
+    }
+  ],
+  "description": "把键盘变成乐器：打开开关后，直接用当前键盘弹奏（不弹面板）。26 键把三排字母铺成三个八度自然音阶（Z–M 低音、A–L 中音、Q–P 高音），9 键用数字 1–9 对应音阶；大钢琴/电钢琴/木吉他/音乐盒四种真实采样音色，音量可调。"
+}

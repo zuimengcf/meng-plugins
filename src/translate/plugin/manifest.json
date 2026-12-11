@@ -1,0 +1,130 @@
+{
+  "id": "translate",
+  "name": "翻译",
+  "version": "2.0",
+  "apiVersion": 3,
+  "type": "script",
+  "action": "panel",
+  "hooks": [],
+  "icon": "language",
+  "priority": 100,
+  "net": {
+    "enabled": true,
+    "timeoutMs": 30000
+  },
+  "settings": [
+    {
+      "key": "provider",
+      "label": "翻译引擎",
+      "type": "select",
+      "options": [
+        "google|谷歌翻译（免钥，推荐）",
+        "edge|微软必应（免钥）",
+        "bilibili|哔哩哔哩 Index-Translate（AI 翻译）",
+        "deepl|DeepL（需 Key，质量最好）",
+        "azure|Azure 微软翻译（需 Key）"
+      ],
+      "defaultValue": "google",
+      "group": "引擎",
+      "hint": "谷歌与必应无需任何密钥。DeepL 免费注册每月 50 万字，质量最佳；Azure 免费每月 200 万字。"
+    },
+    {
+      "key": "deeplKey",
+      "label": "DeepL API Key",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "密钥",
+      "hint": "仅 DeepL 引擎使用。去 deepl.com/pro-api 免费注册获取，以 fx 结尾的是免费版。"
+    },
+    {
+      "key": "azureKey",
+      "label": "Azure Translator Key",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "密钥",
+      "hint": "仅 Azure 引擎使用。portal.azure.com 创建 Translator 资源后获取密钥。"
+    },
+    {
+      "key": "azureRegion",
+      "label": "Azure 区域",
+      "type": "text",
+      "defaultValue": "",
+      "group": "密钥",
+      "hint": "如 global、eastasia。全球资源留空或填 global，区域资源填创建时选的区域。"
+    },
+    {
+      "key": "target",
+      "label": "目标语言",
+      "type": "select",
+      "options": [
+        "zh-CN|简体中文",
+        "zh-TW|繁体中文",
+        "en|英语",
+        "ja|日语",
+        "ko|韩语"
+      ],
+      "defaultValue": "zh-CN",
+      "group": "语言",
+      "hint": "要翻成哪一种语言。面板里也能直接点选，选完立刻重译。"
+    },
+    {
+      "key": "target2",
+      "label": "第二种目标语言（三语用）",
+      "type": "select",
+      "options": [
+        "none|不要（只翻一种）",
+        "zh-CN|简体中文",
+        "zh-TW|繁体中文",
+        "en|英语",
+        "ja|日语",
+        "ko|韩语"
+      ],
+      "defaultValue": "none",
+      "group": "语言",
+      "hint": "选一种就变成「三语」：一次翻译同时给出两种语言的译文。选「不要」则只翻一种。"
+    },
+    {
+      "key": "source",
+      "label": "源语言",
+      "type": "select",
+      "options": [
+        "auto|自动识别",
+        "zh-CN|简体中文",
+        "zh-TW|繁体中文",
+        "en|英语",
+        "ja|日语",
+        "ko|韩语"
+      ],
+      "defaultValue": "auto",
+      "group": "语言"
+    },
+    {
+      "key": "mode",
+      "label": "输出方式",
+      "type": "select",
+      "options": [
+        "pure|纯翻译（只给译文）",
+        "bilingual|双语对照（原文 + 译文）",
+        "trilingual|三语对照（原文 + 两种译文）"
+      ],
+      "defaultValue": "pure",
+      "group": "输出",
+      "hint": "双语 = 原文与译文逐段并列；三语 = 原文 + 两种译文，需在下面选第二种目标语言。"
+    },
+    {
+      "key": "model",
+      "label": "Index-Translate 模型",
+      "type": "select",
+      "options": [
+        "index-mt-9b|9B（质量优先，推荐）",
+        "index-mt-2b|2B（速度优先）"
+      ],
+      "defaultValue": "index-mt-9b",
+      "group": "引擎",
+      "hint": "仅 bilibili 引擎使用。2B 更快但质量略低。"
+    }
+  ],
+  "description": "中英日韩互译（含简繁），四个免钥引擎可选：谷歌、必应、bilibili AI，另支持 DeepL / Azure（需 Key）。面板里直接选「翻成什么语言」与「怎么显示」（纯翻译 / 双语对照 / 三语对照），选完立刻重译；每段译文各自可单独上屏。"
+}

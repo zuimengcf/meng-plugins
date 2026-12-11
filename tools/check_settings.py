@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""插件设置声明契约校验（宿主 PluginSetting / PluginSettingField 的镜像）。
+
+宿主认的类型是封闭集合，插件写错一个字母不会报错，只会在设置页静默降级：
+  - type="boolean" 会被当成未知 → 落到 Preference 默认行为，用户点开关没反应；
+  - select 的 defaultValue 不在 options 里 → 摘要显示一个界面上选不到的值；
+  - number 的 default 越过 min/max → 一进设置页就是非法态；
+  - profiles 的 fields 少写一个 key → 用户编辑时少一个输入框，插件却按那个 key 取值。
+  - manifest 声明了但 plugin.js 从不读 → 设置页给用户一个假旋钮。
+  - plugin.js 读了但 manifest 没声明 → 宿主不会注入，读到 undefined，功能静默失效。
+这些都属于「界面上看不出来，用起来处处别扭」，所以在此一次性扫完。
+"""
+import io, json, os, sys, re
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src')
+SETTING_TYPES = {'switch', 'select', 'text', 'number', 'profiles'}
+FIELD_TYPES = {'text', 'secret', 'select', 'multiline'}
+
+# st.xxx 里 x 是数组/字符串方法，不是设置键。
+JS_BUILTIN = set('''
+push pop shift unshift slice splice map filter forEach concat join indexOf
+lastIndexOf includes length replace split trim trimStart trimEnd toString keys
+values entries hasOwnProperty sort reverse reduce reduceRight find findIndex some
+every substr substring match matchAll test exec charAt charCodeAt toLowerCase
+toUpperCase startsWith endsWith repeat padStart padEnd flat flatMap fill copyWithin
+localeCompare normalize replaceAll at
+'''.split())
+
+# 有意读取的旧扁平键（升级兼容：老用户存储里还有旧值，插件把它当唯一的一条读）。
+# barcode 的 logoRaw/bgImageRaw 是「存档位」内部状态：manifest 不声明，插件读到
+# undefined 时有 st.logo 兜底，属于无害读。
+LEGACY_OK = {
+    'api-console': {'endpoint', 'method', 'headers', 'bodyTemplate'},
+    'barcode': {'logoRaw', 'bgImageRaw'},
+}
+
+# 由宿主 Kotlin 直接读的设置键（插件脚本不读，但设置页上的旋钮是真生效的）。
+# 名单对应 TtsAudioCommit / PluginPanelWindow 里的 PluginHost.settingOf(...)。
+HOST_CONSUMED = {
+    'tts-voice': {'rate', 'pitch', 'oggExt', 'shareFallback'},
+    'juxueli': {'shareFallback'},
+    'stickers-tieba': {'shareFallback'},
+    'barcode': {'shareFallback'},
+    'dreamworks': {'shareFallback'},
+    'text-to-file': {'shareFallback'},
+}
+
+errors, warns, checked = [], [], 0
+
+def err(where, msg): errors.append('%s: %s' % (where, msg))
+def warn(where, msg): warns.append('%s: %s' % (where, msg))
+
+def refers(src, key):
+    """插件源码是否引用过这个键（点号、方括号、字符串字面量都算）。"""
+    if ('"%s"' % key) in src or ("'%s'" % key) in src:
+        return True
+    if re.search(r'[.\[]\s*["\']' + re.escape(key) + r'["\']', src):
+        return True
+    if re.search(r'\.' + re.escape(key) + r'\b', src):
+        return True
+    return False
+
+def concat_ref(src, key):
+    """slot1Logo 这类带序号的键常写成 "slot" + si + "Logo"，按前后缀字面量再找一次。"""
+    m = re.match(r'^(\D*)(\d+)(\D*)$', key)
+    if not m:
+        return False
+    pre, _, suf = m.groups()
+    if not pre:
+        return False
+    has_pre = ('"%s"' % pre) in src or ("'%s'" % pre) in src
+    if not has_pre:
+        return False
+    if not suf:
+        return True
+    return ('"%s"' % suf) in src or ("'%s'" % suf) in src
+
+def check_option_default(where, opts, default):
+    vals = [o.split('|')[0] for o in opts]
+    if default and default not in vals:
+        err(where, 'defaultValue=%r 不在 options %r 里' % (default, vals))
+    if not opts:
+        err(where, 'type=select 但 options 为空')
+    for o in opts:
+        if '|' in o and not o.split('|', 1)[1].strip():
+            err(where, 'option %r 的标签段为空' % o)
+
+def check_number(where, s):
+    d = s.get('defaultValue', '0')
+    try:
+        dv = float(d)
+    except (TypeError, ValueError):
+        err(where, 'number 的 defaultValue=%r 不是数字' % d)
+        return
+    mn, mx, fl = s.get('min'), s.get('max'), s.get('float', False)
+    if mn is not None and dv < mn: err(where, 'number default %s < min %s' % (dv, mn))
+    if mx is not None and dv > mx: err(where, 'number default %s > max %s' % (dv, mx))
+    if mn is not None and mx is not None and mn > mx: err(where, 'min %s > max %s' % (mn, mx))
+    if not fl and dv != int(dv): err(where, 'number float=false 但 default %s 带小数' % dv)
+
+def check_manifest(path):
+    global checked
+    rel = os.path.relpath(path, os.path.join(ROOT, '..'))
+    try:
+        m = json.load(io.open(path, encoding='utf-8'))
+    except Exception as e:
+        err(rel, 'JSON 解析失败: %s' % e); return
+    pid = m.get('id') or m.get('name') or rel
+    here = '%s[%s]' % (rel, pid)
+    api = m.get('apiVersion', 1)
+    if api not in (1, 2, 3, 4):
+        err(here, 'apiVersion=%r 宿主不认识' % api)
+    seen = set()
+    for i, s in enumerate(m.get('settings') or []):
+        if not isinstance(s, dict):
+            err(here, 'settings[%d] 不是对象' % i); continue
+        k = s.get('key')
+        if not k:
+            err(here, 'settings[%d] 缺 key' % i); continue
+        w = '%s settings[%s]' % (here, k)
+        checked += 1
+        if k in seen: err(w, 'key 重复')
+        seen.add(k)
+        if not s.get('label'): err(w, '缺 label（设置页会显示成空白行）')
+        t = s.get('type', 'switch')
+        if t not in SETTING_TYPES:
+            err(w, 'type=%r 不在宿主集合 %r' % (t, sorted(SETTING_TYPES))); continue
+        if t == 'select':
+            check_option_default(w, s.get('options') or [], s.get('defaultValue', ''))
+        elif t == 'number':
+            check_number(w, s)
+        elif t == 'switch':
+            if str(s.get('defaultValue', 'false')).lower() not in ('true', 'false'):
+                err(w, 'switch defaultValue=%r 只能是 true/false' % s.get('defaultValue'))
+        elif t == 'profiles':
+            fs = s.get('fields') or []
+            if not fs:
+                err(w, 'type=profiles 但没声明 fields（宿主无法渲染条目编辑器）')
+            fkeys = set()
+            for f in fs:
+                fk = f.get('key')
+                if not fk: err(w, 'field 缺 key'); continue
+                fw = '%s field[%s]' % (w, fk)
+                if fk in fkeys: err(fw, 'field key 重复')
+                fkeys.add(fk)
+                if not f.get('label'): err(fw, 'field 缺 label')
+                ft = f.get('type', 'text')
+                if ft not in FIELD_TYPES: err(fw, 'field type=%r 不在宿主集合' % ft)
+                if ft == 'select':
+                    fo = f.get('options') or []
+                    if not fo: err(fw, 'field select 但 options 为空')
+                    fd = f.get('defaultValue', '')
+                    if fd and fd not in [o.split('|')[0] for o in fo]:
+                        err(fw, 'field default %r 不在 options' % fd)
+            if not any(f.get('key') == 'name' for f in fs):
+                warn(w, 'profiles 没有 name 字段，宿主列表里每行无法区分')
+        if s.get('secret') and t in ('switch', 'number', 'profiles'):
+            warn(w, 'secret 对 type=%s 无意义' % t)
+        if s.get('multiline') and t in ('switch', 'number', 'profiles'):
+            warn(w, 'multiline 对 type=%s 无意义' % t)
+    js = os.path.join(os.path.dirname(path), 'plugin.js')
+    if not os.path.exists(js):
+        warn(here, '没有 plugin.js'); return
+    src = io.open(js, encoding='utf-8').read()
+    host_reads = HOST_CONSUMED.get(pid, set())
+    for k in sorted(seen):
+        if refers(src, k) or concat_ref(src, k) or k in host_reads: continue
+        warn(here, 'manifest 声明了 %r 但没人读（插件不读、宿主的 HOST_CONSUMED 也没列）' % k)
+    # 反向：读了没声明的 key → 宿主不注入，读到 undefined
+    allow = LEGACY_OK.get(pid, set())
+    for mm in re.finditer(r'\bst\.([A-Za-z_][A-Za-z0-9_]*)', src):
+        n = mm.group(1)
+        if n in JS_BUILTIN or n in seen or n in allow: continue
+        warn('%s' % here, 'plugin.js 读 st.%s 但 manifest 未声明（读到 undefined）' % n)
+
+def main():
+    if not os.path.isdir(ROOT):
+        print('找不到 src/: %s' % ROOT); return 1
+    names = sorted(os.listdir(ROOT))
+    for n in names:
+        p = os.path.join(ROOT, n, 'plugin', 'manifest.json')
+        if os.path.exists(p): check_manifest(p)
+    print('扫描 %d 个插件，%d 条设置声明' % (len(names), checked))
+    if errors:
+        print('\n=== 错误 %d ===' % len(errors))
+        for e in sorted(set(errors)): print('  x', e)
+    if warns:
+        print('\n=== 警告 %d ===' % len(warns))
+        for w in sorted(set(warns)): print('  !', w)
+    if not errors and not warns:
+        print('全部符合宿主契约')
+    return 1 if errors else 0
+
+if __name__ == '__main__':
+    sys.exit(main())

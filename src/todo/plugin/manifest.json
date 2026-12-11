@@ -1,0 +1,35 @@
+{
+  "id": "todo",
+  "name": "待办提醒",
+  "version": "1.0",
+  "apiVersion": 3,
+  "type": "script",
+  "action": "panel",
+  "hooks": [],
+  "icon": "checklist",
+  "priority": 90,
+  "net": { "enabled": false, "timeoutMs": 5000 },
+  "settings": [
+    {
+      "key": "notifyStyle",
+      "label": "到期提醒样式",
+      "type": "select",
+      "options": [
+        "toast|轻提示（不打断输入，推荐）",
+        "dialog|确认弹窗（醒目，需点掉）"
+      ],
+      "defaultValue": "toast",
+      "group": "提醒",
+      "hint": "打开输入法时若临近到期，按此样式提示。轻提示用横幅，弹窗会中断当前输入。"
+    },
+    {
+      "key": "remindBeforeMin",
+      "label": "提前提醒（分钟）",
+      "type": "text",
+      "defaultValue": "5",
+      "group": "提醒",
+      "hint": "到期前多少分钟开始提醒。打开输入法时检查，命中即提示一次。"
+    }
+  ],
+  "description": "到期提醒（倒计时、打开输入法前 5 分钟提醒，样式可选 toast/弹窗）+ 每日任务（手动点按打卡 / 按当前应用自动打卡，绑定可改）。待办可从输入框快速生成，也可 JSON 表单精确录入。"
+}

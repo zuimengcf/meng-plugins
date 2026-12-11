@@ -1,0 +1,77 @@
+{
+  "id": "dreamworks",
+  "name": "梦工厂",
+  "version": "1.0",
+  "apiVersion": 3,
+  "type": "script",
+  "action": "panel",
+  "hooks": [],
+  "icon": "auto_awesome",
+  "priority": 100,
+  "net": { "enabled": true, "timeoutMs": 20000 },
+  "settings": [
+    {
+      "key": "weatherSource",
+      "label": "天气数据源",
+      "type": "select",
+      "options": [
+        "open-meteo|Open-Meteo（免密钥，推荐）",
+        "wttr|wttr.in（纯文本，极简）",
+        "hefeng|和风天气（需填 Key，质量最好）"
+      ],
+      "defaultValue": "open-meteo",
+      "group": "天气",
+      "hint": "三种源都可用。Open-Meteo 无需注册；和风需要自己去 dev.qweather.com 申请 Key 填到下一条。"
+    },
+    {
+      "key": "hefengKey",
+      "label": "和风天气 Key",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "天气",
+      "hint": "仅在选择「和风天气」时使用。免费版每日额度足够个人使用。"
+    },
+    {
+      "key": "weatherCity",
+      "label": "默认城市",
+      "type": "text",
+      "defaultValue": "北京",
+      "group": "天气",
+      "hint": "面板里也会用输入框内容优先作为城市名，输入框为空才用这里。"
+    },
+    {
+      "key": "currencyBase",
+      "label": "汇率基准货币",
+      "type": "select",
+      "options": [
+        "CNY|人民币 CNY",
+        "USD|美元 USD",
+        "EUR|欧元 EUR",
+        "JPY|日元 JPY",
+        "GBP|英镑 GBP",
+        "HKD|港币 HKD"
+      ],
+      "defaultValue": "CNY",
+      "group": "金融"
+    },
+    {
+      "key": "stockSymbols",
+      "label": "常用股票代码",
+      "type": "text",
+      "multiline": true,
+      "defaultValue": "AAPL\nMSFT\nTSLA\nNVDA\nGOOGL",
+      "group": "金融",
+      "hint": "一行一个，美股直接写代码（AAPL），A 股写 600519.SS / 000001.SZ，港股写 0700.HK。"
+    },
+    {
+      "key": "cryptoSymbols",
+      "label": "常用虚拟货币",
+      "type": "text",
+      "defaultValue": "bitcoin,ethereum,solana,binancecoin,dogecoin",
+      "group": "金融",
+      "hint": "CoinGecko 的币种 id，逗号分隔。常见：bitcoin / ethereum / solana / binancecoin / dogecoin / ripple / cardano"
+    }
+  ],
+  "description": "非 API 工具箱第一批四个命令：金融行情（汇率/虚拟货币/常用股价）、单位换算（长度/重量/温度/体积/速度/数据/面积/时间）、网页正文抓取、全球天气（三种数据源可选）。"
+}
