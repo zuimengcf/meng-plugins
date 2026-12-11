@@ -33,6 +33,10 @@ localeCompare normalize replaceAll at
 LEGACY_OK = {
     'api-console': {'endpoint', 'method', 'headers', 'bodyTemplate'},
     'barcode': {'logoRaw', 'bgImageRaw'},
+    # music-keyboard v2.2 把 layout 单选拆成 layout26/layout9 两个开关：
+    # 老用户存储里只有 layout，读到它就按旧值把对应那块打开，否则升级后
+    # 开关全落默认值，用户会以为设置被清了。
+    'music-keyboard': {'layout'},
 }
 
 # 由宿主 Kotlin 直接读的设置键（插件脚本不读，但设置页上的旋钮是真生效的）。

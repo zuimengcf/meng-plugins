@@ -1,7 +1,7 @@
 {
   "id": "music-keyboard",
   "name": "音乐键盘",
-  "version": "2.1",
+  "version": "2.2",
   "apiVersion": 4,
   "type": "script",
   "action": "keysound",
@@ -29,15 +29,20 @@
       "hint": "四种乐器均为真实采样音色（FluidR3 音源），每个音高独立采样。"
     },
     {
-      "key": "layout",
-      "label": "键位布局",
-      "type": "select",
-      "options": [
-        "26|26 键（三排字母键映射三个八度自然音阶）",
-        "9|9 键（数字键 1-9 映射自然音阶）"
-      ],
-      "defaultValue": "26",
-      "group": "音色与音量"
+      "key": "layout26",
+      "label": "字母区发声（26 键）",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "键位布局",
+      "hint": "三排字母铺成三个八度自然音阶：Z–M 低音、A–L 中音、Q–P 高音。与下面数字区可同时开启。"
+    },
+    {
+      "key": "layout9",
+      "label": "数字区发声（9 键）",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "键位布局",
+      "hint": "数字 1–9 对应 do re mi fa sol la si do' re'。与上面字母区可同时开启；两个都关就没有声音。"
     },
     {
       "key": "volume",
@@ -54,5 +59,5 @@
       "group": "音色与音量"
     }
   ],
-  "description": "把键盘变成乐器：打开开关后，直接用当前键盘弹奏（不弹面板）。26 键把三排字母铺成三个八度自然音阶（Z–M 低音、A–L 中音、Q–P 高音），9 键用数字 1–9 对应音阶；大钢琴/电钢琴/木吉他/音乐盒四种真实采样音色，音量可调。"
+  "description": "把键盘变成乐器：打开开关后，直接用当前键盘弹奏（不弹面板）。字母区与数字区可同时开启——26 键把三排字母铺成三个八度自然音阶（Z–M 低音、A–L 中音、Q–P 高音），9 键用数字 1–9 对应音阶；大钢琴/电钢琴/木吉他/音乐盒四种真实采样音色，音量可调。"
 }

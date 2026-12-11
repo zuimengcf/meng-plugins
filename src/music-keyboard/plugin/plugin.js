@@ -109,15 +109,17 @@ function keySounds(text, ctx) {
   if (!(vol >= 0 && vol <= 1)) vol = 0.7;
 
   var map = {};
-  var layout = st.layout === "9" ? "9" : "26";
-  if (layout === "9") {
-    // 9 键布局：接管数字键。九宫格按下的就是 "1".."9"
-    for (var i = 0; i < GRID9.length; i++) {
-      var s9 = noteToSample(inst, GRID9[i].note);
-      if (!s9) continue;
-      map[GRID9[i].num] = { file: s9.file, rate: s9.rate, volume: vol };
-    }
-  } else {
+  // 两块键盘独立开关，可同时开启：字母区与数字区没有重叠键位，
+  // 合并在同一张表里不会互相覆盖，用户想「用字母弹旋律、顺手拿数字加低音」
+  // 时不必二选一。
+  //
+  // 【旧的 layout 单选已废弃】老用户存储里可能还留着 layout="9" 或 "26"，
+  // 读到它就把对应那块打开，否则升级后开关全是默认值，用户会以为设置被清了。
+  var legacy = st.layout;
+  var on26 = st.layout26 == null ? (legacy != "9") : st.layout26 == "true";
+  var on9 = st.layout9 == null ? (legacy == "9") : st.layout9 == "true";
+  // 两个都关 → 空表。不能让「都关」塌回默认的 26 键，那等于开关失灵。
+  if (on26) {
     for (var r = 0; r < ROW26.length; r++) {
       var row = ROW26[r];
       for (var j = 0; j < row.keys.length; j++) {
@@ -125,6 +127,14 @@ function keySounds(text, ctx) {
         if (!s) continue;
         map[row.keys[j].toLowerCase()] = { file: s.file, rate: s.rate, volume: vol };
       }
+    }
+  }
+  if (on9) {
+    // 数字键 "1".."9"。字母区用的是 a-z，两边键位不重叠。
+    for (var i = 0; i < GRID9.length; i++) {
+      var s9 = noteToSample(inst, GRID9[i].note);
+      if (!s9) continue;
+      map[GRID9[i].num] = { file: s9.file, rate: s9.rate, volume: vol };
     }
   }
   // 必须返回 JSON 字符串（不能返回对象）：沙箱引擎 call 契约只认字符串返回值，
