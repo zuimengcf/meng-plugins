@@ -1,7 +1,7 @@
 {
   "id": "barcode",
   "name": "二维码与条码",
-  "version": "1.10",
+  "version": "1.11",
   "apiVersion": 1,
   "type": "script",
   "action": "panel",

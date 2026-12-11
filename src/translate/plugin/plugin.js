@@ -25,7 +25,11 @@
 
 var API_GOOGLE = "https://translate.googleapis.com/translate_a/single";
 var API_EDGE = "https://edge.microsoft.com/translate/translatetext";
-var API_BILI = "https://index-translate.bilibili.com/translate_stream";
+// Index-Translate 官方 chat 端点（见 bilibili/Index-Translate 的 inference/llm/call_api.py）。
+// 【为什么不用 /translate_stream】那是站点私有的 SSE 路径，既拿不到 35B 模型，
+// 也没法传术语表与约束指令。官方脚本走的是标准 OpenAI 兼容 /v1/chat/completions，
+// 提示词由 buildBiliPrompt() 按官方 build_prompt 逐字复刻。
+var API_BILI = "https://index-translate.bilibili.com/v1/chat/completions";
 var API_DEEPL = "https://api-free.deepl.com/v2/translate";
 var API_AZURE = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0";
 
@@ -82,6 +86,140 @@ function parseSse(body) {
   return out;
 }
 
+/**
+ * Index-Translate 官方提示词构建（逐字复刻 inference/llm/call_api.py::build_prompt）。
+ *
+ * 【为什么要复刻而不是自己写】官方模型是按这套模板训练的：直接说「翻译成英语」
+ * 也能出结果，但术语表、JSON 保形这些约束只有放在【硬性要求】/【注意】段里才
+ * 生效。模板差一个字，模型就退化成「随便翻翻」。
+ *
+ * @param text     要翻的正文
+ * @param tgtName  目标语言中文名（如「英语」）
+ * @param srcName  源语言中文名；空串表示自动识别
+ * @param glossary 术语表原文（"a:b, c→d" 或 JSON）
+ * @param instruction 约束指令，换行分隔多条
+ * @param genre    文体，默认「文本」
+ */
+function buildBiliPrompt(text, tgtName, srcName, glossary, instruction, genre) {
+  genre = genre || "文本";
+  var hasSource = !!srcName;
+  var constraints = [];
+  // ① 术语表 → 【硬性要求】专名/术语对照: A→B、C→D
+  if (glossary) {
+    var terms = parseGlossary(glossary);
+    if (terms.length) constraints.push("【硬性要求】专名/术语对照: " + terms.join("、"));
+  }
+  // ② 自由指令 → 【注意】，已经带约束标签的保持原样（官方同样只剥行首序号）
+  if (instruction) {
+    var lines = String(instruction).split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var line = trim(lines[i]).replace(/^[0-9.\s]+/, "");
+      if (!line) continue;
+      if (line.indexOf("【硬性要求】") === 0 || line.indexOf("【注意】") === 0 ||
+          line.indexOf("【软性要求】") === 0) {
+        constraints.push(line);
+      } else {
+        constraints.push("【注意】" + line);
+      }
+    }
+  }
+  var stripped = trim(text);
+  if (constraints.length) {
+    var headerSrc = hasSource ? (srcName + genre) : genre;
+    var header = "请将以下" + headerSrc + "翻译成" + tgtName + "，并且严格遵循所有约束要求。";
+    var reqLines = [];
+    for (var j = 0; j < constraints.length; j++) reqLines.push((j + 1) + ". " + constraints[j]);
+    // JSON 输入 + 约束里提到 JSON → 用 JSON 专用后缀，否则原样输出
+    var isJson = false;
+    if (stripped.charAt(0) === "{" && stripped.charAt(stripped.length - 1) === "}") {
+      try {
+        var o = JSON.parse(stripped);
+        isJson = !!o && typeof o === "object" && !(o instanceof Array);
+      } catch (e) { isJson = false; }
+    }
+    var wantJson = false;
+    for (var k = 0; k < constraints.length; k++) {
+      if (constraints[k].indexOf("JSON") >= 0 || constraints[k].indexOf("json") >= 0) {
+        wantJson = true;
+        break;
+      }
+    }
+    var suffix = (isJson && wantJson)
+      ? "请以相同的 JSON 格式输出翻译结果，key 保持不变，value 为对应译文。只输出 JSON，不要有任何额外说明。"
+      : "只输出译文，不要有任何额外说明。";
+    return header + "\n\n【源文】\n" + stripped + "\n\n【约束要求】\n" +
+           reqLines.join("\n") + "\n\n" + suffix;
+  }
+  if (hasSource) {
+    return "请将以下" + srcName + "文本翻译为" + tgtName +
+           "，直接输出翻译结果，不要进行任何解释。\n\n" + stripped;
+  }
+  return "请将以下文本翻译为" + tgtName +
+         "，直接输出翻译结果，不要进行任何解释。\n\n" + stripped;
+}
+/**
+ * 术语表解析（复刻 call_api.py::parse_glossary_terms）。
+ * 支持内联 JSON {"term":"译文"} 与分隔对 "a:b, c→d, e->f"。
+ * 说完这条路径只处理字符串，文件路径那种用法在插件里没有意义（拿不到本地文件）。
+ */
+function parseGlossary(input) {
+  var out = [];
+  if (!input) return out;
+  var src = trim(input);
+  if (src.charAt(0) === "{" && src.charAt(src.length - 1) === "}") {
+    try {
+      var o = JSON.parse(src);
+      for (var k in o) {
+        if (Object.prototype.hasOwnProperty.call(o, k)) {
+          out.push(trim(k) + "→" + trim(String(o[k])));
+        }
+      }
+      if (out.length) return out;
+    } catch (e) { /* 落到分隔对解析 */ }
+  }
+  var pairs = src.replace(/，/g, ",").split(",");
+  for (var i = 0; i < pairs.length; i++) {
+    var item = trim(pairs[i]);
+    if (!item) continue;
+    var seps = ["->", "→", ":", "："];
+    var done = false;
+    for (var si = 0; si < seps.length; si++) {
+      var pos = item.indexOf(seps[si]);
+      if (pos > 0) {
+        out.push(trim(item.slice(0, pos)) + "→" + trim(item.slice(pos + seps[si].length)));
+        done = true;
+        break;
+      }
+    }
+    if (!done) out.push(item);
+  }
+  return out;
+}
+/** 去掉 CoT 思考块（官方 strip_think） */
+function stripThink(text) {
+  var t = String(text == null ? "" : text);
+  var marker = "</" + "think>";
+  var pos = t.indexOf(marker);
+  if (pos >= 0) t = t.slice(pos + marker.length);
+  t = trim(t);
+  var head = "<" + "think>";
+  if (t.indexOf(head) === 0) t = trim(t.slice(head.length));
+  return t;
+}
+/** Index-Translate chat 响应 → 纯译文：choices[0].message.content */
+function parseBiliChat(body) {
+  try {
+    var o = JSON.parse(body);
+    if (!o) return null;
+    if (o.error) return null;
+    var ch = o.choices && o.choices[0];
+    if (!ch) return null;
+    var msg = ch.message || {};
+    if (typeof msg.content !== "string") return null;
+    return stripThink(msg.content);
+  } catch (e) { return null; }
+}
+
 /** DeepL 响应 → 纯译文：{translations:[{text,detected_source_language?}]} */
 function parseDeepl(body) {
   try {
@@ -134,6 +272,29 @@ function parseEdge(body) {
     }
     return out;
   } catch (e) { return null; }
+}
+
+/**
+ * 模型值 → 官方模型标识。
+ *
+ * 设置里存的是短码（index-mt-9b），官方端点认完整名（Index-Translate-9B-A3B）。
+ * 放在一处转换：新增模型只需改这里和 manifest 的 options。
+ */
+function biliModelCode(v) {
+  var m = trim(v || "");
+  if (m === "index-mt-2b") return "Index-Translate-2B";
+  if (m === "index-mt-35b" || m === "index-mt-35b-a3b") return "Index-Translate-35B-A3B";
+  return "Index-Translate-9B";
+}
+/**
+ * 源语言码 → 官方提示词里的中文名。
+ *
+ * 官方 build_prompt 的 header 用「请将以下英语文本翻译成…」，所以这里要中文名；
+ * auto 返回空串，模板会自动省略源语言那半句。
+ */
+function srcLangName(code) {
+  if (!code || code === "auto") return "";
+  return langName(code);
 }
 
 /** 错误信息抽取：不同引擎的报错形状不同，尽量给出人话 */
@@ -314,21 +475,32 @@ function buildRequests(provider, text, st, targets) {
       });
       continue;
     }
-    // bilibili：分段并行（每段独立请求，故 id 带段号）
+    // bilibili（Index-Translate 官方 chat 端点）：分段并行，每段独立请求
+    //
+    // 【为什么按段发而不是整篇一次】chat 端点不带流式，一次请求要等整段生成完；
+    // 长文整篇发出去，用户可能干等十几秒。按 700 字切段后并行，首屏时间显著缩短。
     var segs = splitForTranslate(text, 700);
     if (segs.length > 8) segs = segs.slice(0, 8);
-    for (var i = 0; i < segs.length; i++) {
+    var glossary = trim(st.glossary || "");
+    var instruction = trim(st.instruction || "");
+    for (var bi = 0; bi < segs.length; bi++) {
+      var prompt = buildBiliPrompt(segs[bi], langName(tgt), srcLangName(src), glossary, instruction);
       reqs.push({
-        id: "t" + ti + "_" + i,
+        id: "t" + ti + "_" + bi,
         url: API_BILI,
         method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "text/event-stream" },
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Index-Translate-Client/1.0"
+        },
         body: JSON.stringify({
-          text: segs[i],
-          source_lang: src === "auto" ? "auto" : biliLang(src),
-          target_lang: biliLang(tgt),
-          model: st.model || "index-mt-9b",
-          stream: true
+          model: biliModelCode(st.model),
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0,
+          max_tokens: 4096,
+          stream: false,
+          // 关思考：模型是直接输出译文的训练方式，开了思考 CoT 会顶掉译文
+          chat_template_kwargs: { enable_thinking: false }
         })
       });
     }
@@ -362,8 +534,16 @@ function collectResults(provider, ctx, targets) {
         var rs = findResp(ctx, "t" + ti + "_" + s);
         if (!rs) break;
         any = true;
-        if (rs.status !== 200) { err = "第 " + (s + 1) + " 段 " + errorOf(provider, rs.status, rs.body); break; }
-        out += parseSse(rs.body);
+        if (rs.status !== 200) {
+          err = "第 " + (s + 1) + " 段 " + errorOf(provider, rs.status, rs.body);
+          break;
+        }
+        var piece = parseBiliChat(rs.body);
+        if (piece == null) {
+          err = "第 " + (s + 1) + " 段响应格式异常：" + String(rs.body || "").slice(0, 150);
+          break;
+        }
+        out += piece;
       }
       if (!any) err = err || "请求未发出（net 通道未启用？）";
       else if (!err) got = out;

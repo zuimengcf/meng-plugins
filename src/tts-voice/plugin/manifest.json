@@ -1,14 +1,80 @@
 {
   "id": "tts-voice",
   "name": "语音参数",
-  "version": "1.4",
+  "version": "1.6",
   "apiVersion": 1,
   "type": "script",
   "action": "settings",
   "hooks": [],
-  "icon": "tune",
+  "icon": "record_voice_over",
   "priority": 10,
   "settings": [
+    {
+      "key": "ttsEngine",
+      "label": "合成通道",
+      "type": "select",
+      "options": [
+        "system|系统 TTS（手机自带）",
+        "mtts|mtts 服务（HTTP 请求）"
+      ],
+      "defaultValue": "system",
+      "group": "合成通道",
+      "hint": "选「mtts 服务」后，输入框文字会发给下面的 mtts 地址合成，再把音频直插输入框。选系统 TTS 则用手机自带语音引擎，下面的 mtts 设置全部忽略。"
+    },
+    {
+      "key": "mttsUrl",
+      "label": "mtts 服务地址",
+      "type": "text",
+      "defaultValue": "http://127.0.0.1:8000",
+      "group": "mtts 服务",
+      "hint": "填到端口即可，如 http://192.168.1.10:8000 ；宿主会自动补 /api/v1/synthesize。也可以直接贴完整接口地址 http://host:8000/api/v1/synthesize。mtts 与手机同一台机器时用 127.0.0.1。"
+    },
+    {
+      "key": "mttsEngine",
+      "label": "引擎代码",
+      "type": "dynamic",
+      "defaultValue": "gtts",
+      "group": "mtts 服务",
+      "hint": "点开向 mtts 拉取可用引擎列表后点选，不必手背引擎代码。若拉取失败可改「手动填写」。",
+      "optionsFrom": {
+        "url": "{mttsUrl}/api/v1/engines",
+        "headers": {
+          "X-Auth-Token": "{mttsToken}"
+        },
+        "list": "engines",
+        "valueField": "code",
+        "labelField": "name",
+        "labelFallbackField": "code",
+        "timeoutMs": 10000
+      }
+    },
+    {
+      "key": "mttsVoice",
+      "label": "发音人",
+      "type": "dynamic",
+      "defaultValue": "",
+      "group": "mtts 服务",
+      "hint": "点开向 mtts 拉取当前引擎的发音人列表后点选。留空则服务端取默认。列表为空（部分引擎无音色表）时用手动填写。",
+      "optionsFrom": {
+        "url": "{mttsUrl}/api/v1/voices?engine={mttsEngine}",
+        "headers": {
+          "X-Auth-Token": "{mttsToken}"
+        },
+        "list": "voices",
+        "valueField": "ShortName",
+        "labelField": "Name",
+        "labelFallbackField": "Locale",
+        "timeoutMs": 15000
+      }
+    },
+    {
+      "key": "mttsToken",
+      "label": "访问 token",
+      "type": "text",
+      "defaultValue": "",
+      "group": "mtts 服务",
+      "hint": "服务端用 --token 或环境变量 MTTS_TOKEN 开了鉴权才需要填，会作为 X-Auth-Token 头发送。没开鉴权留空即可。"
+    },
     {
       "key": "rate",
       "label": "语速",
@@ -23,7 +89,8 @@
         "1.5|很快"
       ],
       "defaultValue": "0.7",
-      "group": "音调语速"
+      "group": "音调语速",
+      "hint": "系统 TTS 直接用作语音速率；mtts 作为 speed 参数（1.0 正常，0.7 较慢）。"
     },
     {
       "key": "pitch",
@@ -37,14 +104,16 @@
         "1.2|清亮"
       ],
       "defaultValue": "1.0",
-      "group": "音调语速"
+      "group": "音调语速",
+      "hint": "系统 TTS 直接用作音高；mtts 会把比例折算成 Hz 偏移（0.8→-10Hz，1.2→+10Hz）。"
     },
     {
       "key": "oggExt",
       "label": "输出为 .ogg 扩展名（伪装语音，内容仍为 wav）",
       "type": "switch",
       "defaultValue": "false",
-      "group": "输出"
+      "group": "输出",
+      "hint": "只影响系统 TTS 通道：合成结果是 wav，但改扩展名和 MIME 为 ogg，绕过某些应用对 wav 的拒收。mtts 通道按服务端真实格式（mp3/wav）自动判定，不受此项影响。"
     },
     {
       "key": "shareFallback",
@@ -52,8 +121,8 @@
       "type": "switch",
       "defaultValue": "true",
       "group": "发送",
-      "hint": "直插失败时，自动弹出系统分享面板把图片交出去。关掉则只提示失败，不弹面板。"
+      "hint": "直插失败时，自动弹出系统分享面板把音频交出去。关掉则只提示失败，不弹面板。"
     }
   ],
-  "description": "语音发送的合成参数设置：语速、音调、输出格式与发送兜底。参数由宿主 TtsAudioCommit 读取生效。"
+  "description": "语音合成参数与通道：可选系统 TTS 或 mtts 服务（HTTP 合成），并设置语速、音调、发音人、输出格式与发送兜底。参数由宿主 TtsAudioCommit 读取生效。"
 }

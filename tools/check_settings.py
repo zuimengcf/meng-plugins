@@ -14,7 +14,7 @@
 import io, json, os, sys, re
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src')
-SETTING_TYPES = {'switch', 'select', 'text', 'number', 'profiles'}
+SETTING_TYPES = {'switch', 'select', 'text', 'number', 'profiles', 'dynamic'}
 FIELD_TYPES = {'text', 'secret', 'select', 'multiline'}
 
 # st.xxx 里 x 是数组/字符串方法，不是设置键。
@@ -38,7 +38,10 @@ LEGACY_OK = {
 # 由宿主 Kotlin 直接读的设置键（插件脚本不读，但设置页上的旋钮是真生效的）。
 # 名单对应 TtsAudioCommit / PluginPanelWindow 里的 PluginHost.settingOf(...)。
 HOST_CONSUMED = {
-    'tts-voice': {'rate', 'pitch', 'oggExt', 'shareFallback'},
+    'tts-voice': {'rate', 'pitch', 'oggExt', 'shareFallback',
+                  # mtts 通道：宿主 TtsAudioCommit / MttsTtsClient 直接读这 5 个键，
+                  # 插件不参与（settings 型无脚本逻辑），所以只能登记在宿主侧。
+                  'ttsEngine', 'mttsUrl', 'mttsEngine', 'mttsVoice', 'mttsToken'},
     'juxueli': {'shareFallback'},
     'stickers-tieba': {'shareFallback'},
     'barcode': {'shareFallback'},
@@ -112,6 +115,9 @@ def check_manifest(path):
     if api not in (1, 2, 3, 4):
         err(here, 'apiVersion=%r 宿主不认识' % api)
     seen = set()
+    # 全部声明的键（含位置在后面的）：动态选项的占位可能引用后声明的项，
+    # 逐项校验会误报「不是本插件声明的设置」。
+    all_keys = {x.get('key') for x in (m.get('settings') or []) if isinstance(x, dict)}
     for i, s in enumerate(m.get('settings') or []):
         if not isinstance(s, dict):
             err(here, 'settings[%d] 不是对象' % i); continue
@@ -155,6 +161,32 @@ def check_manifest(path):
                         err(fw, 'field default %r 不在 options' % fd)
             if not any(f.get('key') == 'name' for f in fs):
                 warn(w, 'profiles 没有 name 字段，宿主列表里每行无法区分')
+        elif t == 'dynamic':
+            # 动态选项：选项不写死而是点开现拉。漏了 optionsFrom 就只能退化手填，
+            # url 缺 list 字段则永远解析不到列表——两种都不会报错，只会「点了没列表」。
+            of = s.get('optionsFrom')
+            if not isinstance(of, dict):
+                err(w, 'type=dynamic 但没声明 optionsFrom（宿主会退回手填）')
+            else:
+                if not of.get('url'):
+                    err(w, 'optionsFrom 缺 url')
+                if not of.get('valueField'):
+                    warn(w, 'optionsFrom 没写 valueField（项是对象时会存整段 JSON）')
+                tm = of.get('timeoutMs', 10000)
+                if not isinstance(tm, (int, float)) or tm <= 0:
+                    err(w, 'optionsFrom.timeoutMs=%r 非法' % tm)
+                # 占位必须指向本插件已声明的设置，否则拼出来是空串 → 请求打歪
+                for ph in re.findall(r'\{([A-Za-z_][A-Za-z0-9_]*)\}', of.get('url', '')):
+                    if ph not in all_keys:
+                        warn(w, 'optionsFrom.url 占位 {%s} 不是本插件声明的设置' % ph)
+                for hk, hv in (of.get('headers') or {}).items():
+                    if not isinstance(hv, str):
+                        err(w, 'optionsFrom.headers[%s] 不是字符串' % hk)
+                        continue
+                    for ph in re.findall(r'\{([A-Za-z_][A-Za-z0-9_]*)\}', hv):
+                        if ph not in all_keys:
+                            warn(w, 'optionsFrom.headers[%s] 占位 {%s} 不是本插件声明的设置'
+                                 % (hk, ph))
         if s.get('secret') and t in ('switch', 'number', 'profiles'):
             warn(w, 'secret 对 type=%s 无意义' % t)
         if s.get('multiline') and t in ('switch', 'number', 'profiles'):

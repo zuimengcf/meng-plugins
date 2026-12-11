@@ -1,10 +1,10 @@
 {
   "id": "art-symbols",
   "name": "艺术字·符号面板",
-  "version": "2.1",
+  "version": "2.2",
   "type": "script",
   "apiVersion": 1,
-  "icon": "emoji_symbols",
+  "icon": "style",
   "action": "panel",
   "ui": "frame",
   "hooks": [],

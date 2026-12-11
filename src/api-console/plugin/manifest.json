@@ -1,12 +1,12 @@
 {
   "id": "api-console",
   "name": "API 控制台",
-  "version": "2.1",
+  "version": "2.2",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
   "hooks": [],
-  "icon": "code",
+  "icon": "terminal",
   "priority": 100,
   "net": {
     "enabled": true,

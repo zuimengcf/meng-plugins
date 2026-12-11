@@ -1,12 +1,12 @@
 {
   "id": "translate",
   "name": "翻译",
-  "version": "2.0",
+  "version": "2.2",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
   "hooks": [],
-  "icon": "language",
+  "icon": "translate",
   "priority": 100,
   "net": {
     "enabled": true,
@@ -118,13 +118,32 @@
       "label": "Index-Translate 模型",
       "type": "select",
       "options": [
-        "index-mt-9b|9B（质量优先，推荐）",
-        "index-mt-2b|2B（速度优先）"
+        "index-mt-9b|9B（均衡，推荐）",
+        "index-mt-2b|2B（最快，轻量）",
+        "index-mt-35b|35B-A3B（质量最高，稍慢）"
       ],
       "defaultValue": "index-mt-9b",
       "group": "引擎",
-      "hint": "仅 bilibili 引擎使用。2B 更快但质量略低。"
+      "hint": "仅 bilibili 引擎使用。2B 最快、适合短句；9B 日常均衡；35B-A3B 是官方旗舰（MoE，质量最高），长文与专业内容优先选它。"
+    },
+    {
+      "key": "glossary",
+      "label": "术语表（专名强制对照）",
+      "type": "text",
+      "multiline": true,
+      "defaultValue": "",
+      "group": "引擎",
+      "hint": "仅 bilibili 引擎使用。写成 原文:译文，多条用逗号分隔，例如\nTransformers:变形金刚, 神经网络:neural network\n也可以贴 JSON：{\"原文\":\"译文\"}。填了就作为【硬性要求】发给模型，这些词必须按你给的说法翻。"
+    },
+    {
+      "key": "instruction",
+      "label": "附加约束指令",
+      "type": "text",
+      "multiline": true,
+      "defaultValue": "",
+      "group": "引擎",
+      "hint": "仅 bilibili 引擎使用。一行一条，例如\n严格保留合法 JSON 语法格式，仅翻译 value 文本\n保留所有 Markdown 标记不动\n以【硬性要求】开头的行会原样作为硬约束，其余自动加【注意】。"
     }
   ],
-  "description": "中英日韩互译（含简繁），四个免钥引擎可选：谷歌、必应、bilibili AI，另支持 DeepL / Azure（需 Key）。面板里直接选「翻成什么语言」与「怎么显示」（纯翻译 / 双语对照 / 三语对照），选完立刻重译；每段译文各自可单独上屏。"
+  "description": "中英日韩互译（含简繁），四个免钥引擎可选：谷歌、必应、bilibili Index-Translate（AI），另支持 DeepL / Azure（需 Key）。bilibili 引擎按官方 call_api 走 /v1/chat/completions，可选 2B/9B/35B 模型，并支持术语表与附加约束指令。面板里直接选「翻成什么语言」与「怎么显示」（纯翻译 / 双语对照 / 三语对照），选完立刻重译；每段译文各自可单独上屏。"
 }

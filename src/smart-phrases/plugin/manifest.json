@@ -1,10 +1,10 @@
 {
   "id": "smart-phrases",
   "name": "高级短语",
-  "version": "1.14",
+  "version": "1.15",
   "type": "script",
   "apiVersion": 1,
-  "icon": "format_quote",
+  "icon": "text_snippet",
   "action": "panel",
   "ui": "frame",
   "hooks": [],

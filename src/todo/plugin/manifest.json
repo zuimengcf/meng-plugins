@@ -1,14 +1,17 @@
 {
   "id": "todo",
   "name": "待办提醒",
-  "version": "1.1",
+  "version": "1.2",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
   "hooks": [],
   "icon": "checklist",
   "priority": 90,
-  "net": { "enabled": false, "timeoutMs": 5000 },
+  "net": {
+    "enabled": false,
+    "timeoutMs": 5000
+  },
   "settings": [
     {
       "key": "notifyStyle",

@@ -1,7 +1,7 @@
 {
   "id": "auto-pair",
   "name": "成对输入",
-  "version": "1.3",
+  "version": "1.4",
   "apiVersion": 3,
   "icon": "format_quote",
   "priority": 100,

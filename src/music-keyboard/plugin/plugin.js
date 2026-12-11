@@ -33,15 +33,15 @@ function noteToSample(inst, note) {
   var oct = parseInt(m[2], 10);
   var base = SEMI_BASE[name];
   if (oct >= MIN_OCT && oct <= MAX_OCT) {
-    if (base) return { file: inst + "_" + base + oct + ".mp3", rate: SEMITONE };
-    return { file: inst + "_" + name + oct + ".mp3", rate: 1.0 };
+    if (base) return { file: inst + "_" + base + oct + ".wav", rate: SEMITONE };
+    return { file: inst + "_" + name + oct + ".wav", rate: 1.0 };
   }
   var srcOct = oct;
   var rate = 1.0;
   while (srcOct > MAX_OCT) { srcOct -= 1; rate *= 2.0; }
   while (srcOct < MIN_OCT) { srcOct += 1; rate *= 0.5; }
   var eff = base ? rate * SEMITONE : rate;
-  return { file: inst + "_" + (base || name) + srcOct + ".mp3", rate: eff };
+  return { file: inst + "_" + (base || name) + srcOct + ".wav", rate: eff };
 }
 
 /**
@@ -92,7 +92,7 @@ var INST_NAMES = {
  * 宿主调用：产出「按键 → 音频」映射。
  *
  * @param ctx 宿主注入的上下文；ctx.settings 是本插件的设置值
- * @return {"map": {"q": {"file":"piano_C3.mp3","rate":1.0,"volume":0.7}, ...}}
+ * @return {"map": {"q": {"file":"piano_C3.wav","rate":1.0,"volume":0.7}, ...}}
  *
  * 键一律小写：宿主在查表前会把按下的字符转小写，
  * 这样大写的 Q 与 q 都能响（用户不会关心大小写状态）。

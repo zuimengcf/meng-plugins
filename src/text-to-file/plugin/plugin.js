@@ -260,7 +260,11 @@ function parseGradient(raw) {
     for (var i = from; i < toks.length; i++) {
       var ct = colorTokenOf(toks[i].t);
       if (!ct) continue;             // ② 遇到颜色词就把「它前面那段」定色
-      var piece = cleanSlice(src.slice(textStart, toks[i].s));
+      // 【piece = 上一个色词末尾 → 本色词开头】
+      //   · 开头换行必须留：它可能就是上一行之后的空行（用户想要的排版）；
+      //   · 结尾换行必须清：那是「色词与正文之间的分隔空白」，不是内容。
+      //     留着会在图上多出一行空白，且拼回全文时与下一段开头重复。
+      var piece = cleanSlice(src.slice(textStart, toks[i].s)).replace(/\n+$/, "");
       if (piece) runs.push(ct.grad ? { t: piece, g: ct.grad.from + "/" + ct.grad.to } : { t: piece, c: ct.hex });
       // 删除时连同它前面的一个空白一起吞，否则 `hello red world` 会留成 `hello  world`
       // 双空格（颜色词占的位变成空洞）。只吞一个，不动用户本来的对齐空格。
@@ -271,9 +275,13 @@ function parseGradient(raw) {
       used = true;
     }
     var tail = cleanSlice(src.slice(textStart));
+    // 尾巴是「最后一段正文」，它的开头换行可能属于内容（上一行是空行），必须留；
+    // 只有**结尾**那几行空行是用户收手时的顺手回车，才清掉。
+    tail = String(tail).replace(/\n+$/, "");
     if (tail) runs.push({ t: tail }); // ④ 没有颜色词的尾巴 → 全局色
     if (!runs.length) return none;    // 整段都是颜色词，没正文可上
-    var body = cleanSlice(removeRanges(src, cut));
+    // 整段正文：只清最外层首尾空行（内部分段边界上的换行是内容，一律保留）
+    var body = trimEdgeNewlines(cleanSlice(removeRanges(src, cut)));
     if (!body) body = runs.map(function (r) { return r.t; }).join("\n");
     return { bg: bg, bgGrad: bgGrad, runs: runs, body: body, used: used, count: cut.length };
   }
@@ -282,8 +290,30 @@ function parseGradient(raw) {
     return String(s == null ? "" : s)
       .replace(/\r\n/g, "\n")
       .split("\n").map(function (l) { return l.replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, ""); })
-      .join("\n")
-      .replace(/^\n+/, "").replace(/\n+$/, "");
+      .join("\n");
+  }
+  /**
+   * 【换行归属：为什么不能每段都 trim 换行】
+   *
+   * 颜色分段是把全文按「颜色词」切成若干段，段与段**首尾相接**拼回整段正文。
+   * 用户写：
+   *     你好 blue
+   *
+   *     消息 red
+   * 切成两段后是 `"你好\n\n"` 与 `"消息"`——那两个连续换行属于**第一段的尾部**。
+   * 旧实现每段都 `.replace(/^\n+/,"").replace(/\n+$/,"")`，于是：
+   *     ┌ 段1 "你好\n\n" → "你好"     （尾部换行被删）
+   *     └ 段2 "消息"     → "消息"
+   * 拼起来变成「你好消息」，换行凭空消失，图片里两句话挤在同一行。
+   * 用户反馈的「分段上色成功但不支持换行」就是这个。
+   *
+   * 正确语义：**换行是内容，不是格式噪音**。
+   *   - 段内、段首、段尾的换行全部保留；
+   *   - 只有「整段正文的开头与结尾」这两处多余空行才清掉（那是用户输入时的
+   *     顺手回车，不该在图上留两行白）。
+   */
+  function trimEdgeNewlines(s) {
+    return String(s == null ? "" : s).replace(/^\n+/, "").replace(/\n+$/, "");
   }
   /** 从原文删掉若干区间（颜色词），从后往前切，下标不会错位 */
   function removeRanges(s, ranges) {

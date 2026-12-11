@@ -1,14 +1,18 @@
 {
   "id": "music-keyboard",
   "name": "音乐键盘",
-  "version": "2.0",
+  "version": "2.1",
   "apiVersion": 4,
   "type": "script",
   "action": "keysound",
-  "hooks": ["KeySound"],
-  "icon": "keyboard",
+  "hooks": [
+    "KeySound"
+  ],
+  "icon": "piano",
   "priority": 100,
-  "net": { "enabled": false },
+  "net": {
+    "enabled": false
+  },
   "settings": [
     {
       "key": "instrument",

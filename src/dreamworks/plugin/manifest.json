@@ -1,14 +1,17 @@
 {
   "id": "dreamworks",
   "name": "梦工厂",
-  "version": "1.0",
+  "version": "1.1",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
   "hooks": [],
-  "icon": "auto_awesome",
+  "icon": "auto_fix_high",
   "priority": 100,
-  "net": { "enabled": true, "timeoutMs": 20000 },
+  "net": {
+    "enabled": true,
+    "timeoutMs": 20000
+  },
   "settings": [
     {
       "key": "weatherSource",

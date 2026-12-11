@@ -1,13 +1,13 @@
 {
   "id": "wanxiang-assistant",
   "name": "万象助手",
-  "version": "1.14",
+  "version": "1.15",
   "apiVersion": 1,
   "type": "script",
   "action": "panel",
   "ui": "frame",
   "hooks": [],
-  "icon": "auto_awesome",
+  "icon": "widgets",
   "statusAreaHide": [
     "fcitx-rime-*-*"
   ],
