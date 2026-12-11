@@ -184,22 +184,46 @@ function readApis(st) {
  * @param editorText 输入框全文
  * @return {url, method, headers, body} 或 {error}
  */
+/**
+ * 模板变量替换：输入框文本直接变成请求里的变量。
+ *
+ * 【可用变量】（三处模板通用：地址、请求头、请求体）
+ *   {text}       输入框全文原样替换（适合 URL 参数、JSON 字符串值外的位置）
+ *   {text:json}  输入框全文转义成合法 JSON 字符串字面量（含引号与转义）——
+ *                模板里写 "q":"{text:json}" 就能把任意文本安全塞进 JSON body
+ *   {text:url}   URL 编码（适合把文本拼进 URL 路径/查询参数，中文会转 %E4…）
+ *
+ * 【为什么地址和请求头也要支持】只让 body 认变量时，「按输入框查词」这类接口
+ * 只能靠 queryFromEditor 的固定 ?q= 追加，路径带参数的接口（如 /word/{text:url}）
+ * 完全没法用。变量替换做在三处，模板能写在哪、文本就能流到哪。
+ */
+function applyVars(tpl, editorText) {
+  var t = String(tpl == null ? "" : tpl);
+  if (t.indexOf("{") < 0) return t;
+  return t
+    .split("{text:json}").join(jsonEscape(editorText))
+    .split("{text:url}").join(encodeURIComponent(editorText))
+    .split("{text}").join(editorText);
+}
+/** 请求头模板：变量替换后再解析 JSON（值里也能用 {text} / {text:url}） */
+function headersOfTpl(raw, editorText) {
+  return headersOf(applyVars(raw, editorText));
+}
 function buildRequest(api, st, editorText) {
-  var url = rtrim(api.endpoint);
+  var url = rtrim(applyVars(api.endpoint, editorText));
   if (!url) return { error: "这个接口还没填地址。点插件设置 → 接口列表 → 编辑它。" };
   if (!/^https?:\/\//i.test(url)) return { error: "地址必须以 http:// 或 https:// 开头。" };
   var method = rtrim(api.method || "GET").toUpperCase();
   if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "DELETE") {
     method = "GET";
   }
-  var headers = headersOf(api.headers);
+  var headers = headersOfTpl(api.headers, editorText);
   if (headers === null) return { error: "请求头不是合法 JSON，请检查花括号与引号。" };
-  // GET 的 ?q= 追加
+  // GET 的 ?q= 追加（老开关，保留：不想写模板变量的用户一键生效）
   if (st.queryFromEditor === "true" && method === "GET" && rtrim(editorText)) {
     var sep = url.indexOf("?") >= 0 ? "&" : "?";
     url += sep + "q=" + encodeURIComponent(editorText);
   }
-
   var body;
   if (method === "GET" || method === "DELETE") {
     body = undefined;
@@ -211,16 +235,11 @@ function buildRequest(api, st, editorText) {
       // 没模板也没勾「用输入框」：发空体比发一段猜的要诚实
       body = "";
     } else {
-      body = tpl
-        .split("{text:json}").join(jsonEscape(editorText))
-        .split("{text}").join(editorText);
+      body = applyVars(tpl, editorText);
     }
   }
   return { url: url, method: method, headers: headers, body: body };
-}
-
-
-/** 请求摘要（一条 label，让用户发之前看清要打哪儿） */
+}/** 请求摘要（一条 label，让用户发之前看清要打哪儿） */
 function summaryLabel(req) {
   var line = req.method + " " + req.url;
   if (line.length > 120) line = line.slice(0, 117) + "…";

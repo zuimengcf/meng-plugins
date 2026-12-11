@@ -97,7 +97,10 @@ var INST_NAMES = {
  * 键一律小写：宿主在查表前会把按下的字符转小写，
  * 这样大写的 Q 与 q 都能响（用户不会关心大小写状态）。
  */
-function keySounds(ctx) {
+function keySounds(text, ctx) {
+  // 签名必须是 (text, ctx)：宿主 qjs.call 按位置传两个实参，args[0] 恒为文本、
+  // args[1] 才是 ctx。只写一个形参会把空文本错当成 ctx——settings 全丢、
+  // 音色/音量/键位全部回落默认值。
   var st = (ctx && ctx.settings) || {};
   var inst = st.instrument || "piano";
   // 非法值（旧配置残留 / 手改）回落到钢琴：宁可音色不对，也不能整个乐器哑掉
@@ -124,5 +127,7 @@ function keySounds(ctx) {
       }
     }
   }
-  return { map: map };
+  // 必须返回 JSON 字符串（不能返回对象）：沙箱引擎 call 契约只认字符串返回值，
+  // 返回对象直接抛 result is not a string，宿主收到 null → 一个音都不响。
+  return JSON.stringify({ map: map });
 }

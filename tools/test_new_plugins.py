@@ -149,8 +149,11 @@ try {
 if (!mod.rp) {
     if (!mod.ks) { console.log(JSON.stringify({ok:false, err:'无 renderPanel 也无 keySounds'})); process.exit(0); }
     try {
-        const out = mod.ks(ctx);
-        if (!out || !out.map) { console.log(JSON.stringify({ok:false, err:'keySounds 未返回 map'})); process.exit(0); }
+        let out = mod.ks(ctx);
+        // 宿主契约：keySounds 返回 JSON 字符串（沙箱 call 只认字符串返回值）。
+        // node 里直接拿对象也能测，这里两种形态都归一。
+        if (typeof out === "string") { try { out = JSON.parse(out); } catch (e) { out = null; } }
+        if (!out || !out.map) { console.log(JSON.stringify({ok:false, err:'keySounds 未返回 map（或返回的不是 JSON 字符串）'})); process.exit(0); }
         const keys = Object.keys(out.map);
         if (keys.length === 0) { console.log(JSON.stringify({ok:false, err:'map 为空'})); process.exit(0); }
         const path = require('path');

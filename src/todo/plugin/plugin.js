@@ -102,7 +102,7 @@ function renderPanel(query, ctx) {
     if (cmd === "remind") return remindPanel(q, ctx, act);
     if (cmd === "daily") return dailyPanel(q, ctx, act);
     if (cmd === "import") return importPanel(q, ctx);
-    return menuPanel(ctx, act);
+    return menuPanel(q ? { query: q, pkg: ctx.pkg, store: ctx.store, settings: ctx.settings } : ctx, act);
   } catch (e) {
     return { type: "label", text: "待办面板异常: " + e.message };
   }
@@ -113,6 +113,7 @@ function menuPanel(ctx, act) {
   var list = items(ctx);
   var pkg = trim(ctx.pkg);
   var now = Date.now();
+  var q = trim(ctx.query);
   // ① 自动打卡：auto 且绑定包名 == 当前应用 且当天未完成（静默置完成，不占一格）
   var changed = false;
   for (var i = 0; i < list.length; i++) {
@@ -125,18 +126,81 @@ function menuPanel(ctx, act) {
     // 有自动完成：写回后本条不渲染，等 STORE 通道重渲染自然看到 ✅
     return { type: "label", text: "⚡ 检测到在绑定的应用中，已自动完成对应任务", commit: save(list) };
   }
-  var rem = list.filter(function (x) { return x.type === "reminder" && !x.done; });
-  var due = rem.filter(function (x) { return x.at - now <= 0; }).length;
+  var rem = list.filter(function (x) { return x.type === "reminder" && !x.done; })
+    .sort(function (a, b) { return a.at - b.at; });
+  var due = rem.filter(function (x) { return x.at - now <= 0; });
+  var soon = rem.filter(function (x) { return x.at - now > 0 && x.at - now <= 3600000; });
   var dailies = list.filter(function (x) { return x.type === "daily"; });
-  var doneToday = dailies.filter(function (x) { return x.doneDate === today(); }).length;
-  var cells = [
-    { text: "⏰ 到期提醒  " + rem.length + " 条" + (due ? "（" + due + " 条已到期）" : ""), commit: ACTION + JSON.stringify({ cmd: "remind" }) },
-    { text: "✅ 每日任务  今日 " + doneToday + "/" + dailies.length, commit: ACTION + JSON.stringify({ cmd: "daily" }) }
-  ];
-  cells.push({ text: "⤓ JSON 导入（输入框粘贴 JSON 后点此）", commit: ACTION + JSON.stringify({ cmd: "import" }) });
+  var doneToday = dailies.filter(function (x) { return x.doneDate === today(); });
+
+  var cells = [];
+
+  // ── ① 快速添加：输入框有内容 = 现在就能存，别让用户找入口 ──
+  if (q) {
+    var when = parseWhen(q);
+    var title = stripWhen(q) || q;
+    if (when) {
+      cells.push({ text: "＋ 存为提醒「" + title + "」\n" + fmtAt(when) + "（剩 " + fmtDur(when - now) + "）", commit: saveReminder(list, title, when) });
+    } else {
+      cells.push({ text: "＋ 存为每日任务「" + q + "」" + (pkg ? "\n⚡ 在当前应用自动打卡" : ""), commit: saveDaily(list, q, pkg) });
+      cells.push({ text: "（想存提醒？内容里带时间，如「" + q + " 30分钟」或「" + q + " 21:30」）", commit: "" });
+    }
+    cells.push({ text: "──────", commit: "" });
+  } else if (list.length === 0) {
+    // 空列表 + 空输入：三行上手说明，用户第一眼就知道「怎么开始」
+    cells.push({ text: "开始很简单：\n1. 在输入框打字，如「开会 30分钟」「背单词」\n2. 再打开这个面板，点最上面那行就存好了", commit: "" });
+    cells.push({ text: "提醒和每日任务的差别：\n· 提醒 = 到点响一次（带时间，如「开会 21:30」）\n· 每日任务 = 每天都要打卡（不带时间，如「背单词」）", commit: "" });
+    cells.push({ text: "──────", commit: "" });
+  }
+
+  // ── ② 今日概览：一屏看清全局 ──
+  var overview = "";
+  if (!rem.length && !dailies.length) {
+    overview = "还没有任何待办";
+  } else {
+    if (rem.length) {
+      overview = "提醒 " + rem.length + " 条" + (due.length ? "，⚠ " + due.length + " 条已到期" : (soon.length ? "，最近 " + fmtDur(soon[0].at - now) + " 后有一条" : ""));
+    }
+    if (dailies.length) {
+      overview += (overview ? "；" : "") + "今日任务 " + doneToday.length + "/" + dailies.length;
+    }
+  }
+  cells.push({ text: "📋 " + overview, commit: "" });
+
+  // ── ③ 提醒直出（最近 3 条）：点条目直接展开操作，省一层跳转 ──
+  if (rem.length) {
+    cells.push({ text: "⏰ 提醒（点条目操作）", commit: "" });
+    rem.slice(0, 3).forEach(function (r) {
+      var left = r.at - now;
+      cells.push({
+        text: (left <= 0 ? "🔔 " : "⏳ ") + r.title + "\n" + fmtAt(r.at) + "（剩 " + fmtDur(left) + "）",
+        commit: ACTION + JSON.stringify({ cmd: "remind", op: "ops", id: r.id })
+      });
+    });
+    if (rem.length > 3) {
+      cells.push({ text: "…还有 " + (rem.length - 3) + " 条 ‹ 全部提醒", commit: ACTION + JSON.stringify({ cmd: "remind" }) });
+    }
+  }
+
+  // ── ④ 今天的每日任务直出：点 = 打卡/取消，最常用路径一步直达 ──
+  if (dailies.length) {
+    cells.push({ text: "✅ 今日任务（点一下打卡）", commit: "" });
+    dailies.forEach(function (d) {
+      var done = d.doneDate === today();
+      cells.push({
+        text: (done ? "✅ " : "⬜ ") + d.title,
+        commit: done || d.auto ? ACTION + JSON.stringify({ cmd: "daily", op: "ops", id: d.id }) : toggleDaily(list, d.id)
+      });
+    });
+  }
+
+  cells.push({ text: "──────", commit: "" });
+  // ── ⑤ 次要入口收底 ──
+  cells.push({ text: "⚙ 管理全部（改时间/删改/绑定应用）", commit: ACTION + JSON.stringify({ cmd: "remind" }) });
+  cells.push({ text: "⤓ JSON 导入（高级）", commit: ACTION + JSON.stringify({ cmd: "import" }) });
+
   return { type: "tabs", tabs: [{ label: "待办", body: { type: "grid", cols: 1, cells: cells } }] };
 }
-
 /* ========= 功能一：到期提醒 ========= */
 function remindPanel(q, ctx, act, stash) {
   var list = items(ctx);
