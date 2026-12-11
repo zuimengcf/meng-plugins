@@ -417,19 +417,27 @@ function parseGradient(raw) {
   }
 
   var chosen = defaultFormat === "auto" ? autoFormat(directive.body) : defaultFormat;
-  // 摘要与文件名都基于**剥掉指令后的正文**：图里没有颜色词，预览就不该有
+  // 面板上的所有说明都基于**剥掉指令后的正文**：图里没有颜色词，预览就不该有
   var briefText = directive.body;
-  // 【空白正文原样处理，绝不画成 ␠ 之类的占位符】用户输入的是空格，
-  // 出图就该是空白占位——把空格换成可见符号等于改了他的内容。
-  // 面板摘要同样保持原样：看起来是一片空，那正是它的真实样子。
-  var brief = briefText.length > 14 ? briefText.slice(0, 14) + "…" : briefText;
+  // 【不再生成正文摘要】首屏曾经把正文抄一段出来（「输入框：今天天气真好 →」），
+  // 但正文本来就在用户眼前的输入框里，面板再抄一遍就像是又画了一个输入框。
+  // 现在只报「导哪一段、多少字」，正文本身交给下面的「文件名」一行展示——
+  // 那一行是必须的，因为它告诉用户落盘后会叫什么名字。
   var title = previewName(briefText);
 
   var cells = [];
   // 第一格：点它 = 按当前自动判定的格式导出（含图片参数）
-  var src = fromClipboard ? "剪贴板：" : (typedHas ? "输入框：" : "无内容：");
+  //
+  // 【这一格不再复述正文】它原先写着「输入框：今天天气真好 → txt」——
+  // 但正文本来就在用户眼前的输入框里，面板又把它抄一遍，看起来就像是
+  // 「面板上又画了个输入框」。用户要看的其实是「点了会发生什么」：
+  // 什么格式、导出的是哪一段（输入框还是剪贴板）、大概多长。
+  // 正文预览已经由下面的「文件名」一行负责，那里才是必须展示的地方。
+  var srcLabel = fromClipboard ? "剪贴板" : (typedHas ? "输入框" : "");
   cells.push({
-    text: src + (brief || "请先在输入框打字，或复制一段文本") + "  →  " + chosen,
+    text: srcLabel
+      ? "导出为 " + chosen + "（" + srcLabel + "内容 " + briefText.length + " 字）"
+      : "先在输入框打字，或复制一段文本再点这里",
     commit: commitFor(chosen)
   });
   // 三个文本格式按钮

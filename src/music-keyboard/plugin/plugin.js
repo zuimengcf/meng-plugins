@@ -1,7 +1,7 @@
 // 音乐键盘：把键盘变成乐器。
 //
 // 【宿主怎么用这个插件】
-// 宿主在三种时机调 keySounds(ctx) 拿「按键 → 音频」映射表并缓存：
+// 宿主在三种时机调 keySounds(ctx) 拿走整份表并缓存：
 // 插件启用、设置变更、键盘弹起。之后每次敲键只查内存表 + SoundPool 播放，
 // 全程不跨沙箱，所以敲多快都不会发涩。
 //
@@ -10,6 +10,19 @@
 // 但用户真正想要的是——用正在用的那个键盘弹。映射表的形式正好实现这一点：
 // 宿主把用户敲下的每个字符交过来查表，插件只回答「这个字符播哪个音」。
 // 因此本插件没有面板、没有面板入口，只有一个开关（插件列表里的启用开关）。
+//
+// 【两块键盘的分工】
+//   字母区（26 键）：固定音高，三排铺成 C3..G6 连续自然音阶，能弹简单曲子。
+//   其余所有键（数字、符号、空格、退格 …）：随机音效，每次按下一个新音。
+//
+//   用户原始需求就是这两句话：「26 个固定，可以演奏简单的音乐」+
+//   「劫持所有点击随机播放，但不破坏 26 区域」。
+//
+// 【为什么随机不在插件里抽】
+// 插件只在「预热/设置变更」时被调用一次，抽出来的是写死的表——那不是随机，
+// 那只是给每个键永久分了一个随机音。真随机必须每次按键都重抽，而按键路径
+// 不能跨沙箱调用（会卡输入）。所以插件只交出「随机池」（候选音列表），
+// 由宿主在按键时从池里抽一个。见 KeySoundConfig.randomPool。
 //
 // 【音色与半音】包内是 FluidR3 真实采样的自然音（C3..B5 共 21 个 × 四种乐器）。
 // FluidR3 的 mp3 目录不提供升号音文件，故半音用「下方自然音 × 2^(1/12)」变速播放
@@ -24,7 +37,11 @@ var MIN_OCT = 3, MAX_OCT = 5;
  *
  * 超出 C3–B5 的音用「降/升八度采样 × 倍速」回放：
  * 八度 = 频率 ×2，12 平均律下精确，所以 C6 用 C5 以 rate=2.0 播放即为准确音高。
- * 这样 26 键铺三个八度不必打包三倍采样。
+ * 这样 26 键铺三个多八度不必打包三倍采样。
+ *
+ * 【rate 上限】宿主 KeySoundConfig.parse 会把 rate 夹到 0.5~2.0。
+ * 超出这个区间的音即使「理论上」能算，实际也会被夹掉变成错音，
+ * 所以随机池里不放那些需要 4 倍速的音。
  */
 function noteToSample(inst, note) {
   var m = /^([A-G]#?)([0-9])$/.exec(note);
@@ -71,28 +88,52 @@ var ROW26 = [
     notes: ["E5", "F5", "G5", "A5", "B5", "C6", "D6", "E6", "F6", "G6"] }
 ];
 
+/** 12 平均律的音名后缀（自然音 7 + 升号 5） */
+var PITCH_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
 /**
- * 9 键：接管数字键盘。
+ * 随机池：C3–B5 的全部 36 个半音（含 15 个升号）。
  *
- * 【映射规则】数字 1–9 从左上到右下严格对应自然音阶上行：
- *   1=do 2=re 3=mi / 4=fa 5=sol 6=la / 7=si 8=do' 9=re'
- * 数字顺序 = 音阶顺序，看着数字就能哼出音高。
+ * 【为什么是 36 而不是 21】包内只有 21 个自然音采样，但升号能用下方自然音
+ * × 1.05946 变速精确得到（12 平均律下这就是半音的定义）。36 个半音听感上
+ * 是完整的一段键盘，随机时不会总落在「do re mi」上显得单调。
+ *
+ * 【为什么不做 88】真实钢琴 88 键跨 A0–C8，要覆盖它得靠 4~8 倍变速，
+ * 而宿主把 rate 夹在 0.5~2.0；硬塞进去只会得到失真且音高错误的音。
+ * 随机音效不是旋律，不需要跨越 7 个八度——36 个半音（正好 3 个八度）够用，
+ * 也不额外增加包体积。
+ *
+ * 【为什么不用 84 个采样全放】那会把四种音色混在一起，随机出来一半是钢琴
+ * 一半是音乐盒，听感是坏掉而不是随机。音色由设置决定，随机只在音高上随机。
  */
-var GRID9 = [
-  { num: "1", note: "C4" }, { num: "2", note: "D4" }, { num: "3", note: "E4" },
-  { num: "4", note: "F4" }, { num: "5", note: "G4" }, { num: "6", note: "A4" },
-  { num: "7", note: "B4" }, { num: "8", note: "C5" }, { num: "9", note: "D5" }
-];
+function buildRandomPool(inst, vol) {
+  var pool = [];
+  for (var oct = MIN_OCT; oct <= MAX_OCT; oct++) {
+    for (var i = 0; i < PITCH_NAMES.length; i++) {
+      var note = PITCH_NAMES[i] + oct;
+      var s = noteToSample(inst, note);
+      if (!s) continue;
+      // 只收 rate 在宿主可播放区间内的音：超出的会被夹成错音，不如不放
+      if (s.rate < 0.5 || s.rate > 2.0) continue;
+      pool.push({ file: s.file, rate: s.rate, volume: vol });
+    }
+  }
+  return pool;
+}
 
 var INST_NAMES = {
   piano: "大钢琴", epiano: "电钢琴", guitar: "尼龙木吉他", musicbox: "音乐盒"
 };
 
 /**
- * 宿主调用：产出「按键 → 音频」映射。
+ * 宿主调用：产出「按键 → 音频」映射 + 随机音池。
  *
  * @param ctx 宿主注入的上下文；ctx.settings 是本插件的设置值
- * @return {"map": {"q": {"file":"piano_C3.wav","rate":1.0,"volume":0.7}, ...}}
+ * @return JSON 字符串：
+ *   {
+ *     "map": {"q": {"file":"piano_C3.wav","rate":1.0,"volume":0.7}, ...},
+ *     "random": {"enabled": true, "pool": [{"file":...,"rate":...}, ...]}
+ *   }
  *
  * 键一律小写：宿主在查表前会把按下的字符转小写，
  * 这样大写的 Q 与 q 都能响（用户不会关心大小写状态）。
@@ -109,16 +150,24 @@ function keySounds(text, ctx) {
   if (!(vol >= 0 && vol <= 1)) vol = 0.7;
 
   var map = {};
-  // 两块键盘独立开关，可同时开启：字母区与数字区没有重叠键位，
-  // 合并在同一张表里不会互相覆盖，用户想「用字母弹旋律、顺手拿数字加低音」
-  // 时不必二选一。
+  // 【v2.3：9 键映射已取消，数字区并入随机区】
+  // 原先数字 1–9 映射到 C4..D5，与中排 A–L 的音高完全重复——打开数字区
+  // 一个新高音都拿不到。现在数字键和所有非字母键一样，每次按下抽一个新音。
   //
-  // 【旧的 layout 单选已废弃】老用户存储里可能还留着 layout="9" 或 "26"，
-  // 读到它就把对应那块打开，否则升级后开关全是默认值，用户会以为设置被清了。
-  var legacy = st.layout;
-  var on26 = st.layout26 == null ? (legacy != "9") : st.layout26 == "true";
-  var on9 = st.layout9 == null ? (legacy == "9") : st.layout9 == "true";
-  // 两个都关 → 空表。不能让「都关」塌回默认的 26 键，那等于开关失灵。
+  // 【旧 layout 单选的兜底】v2.2 之前是 "26"/"9" 二选一。老用户存储里可能
+  // 还留着 layout="9"：他当时是把字母区关掉的，这里尊重历史推成 on26=false，
+  // 同时随机区保持开启——于是他按数字仍响，只是字母安静，与升级前最接近。
+  var legacy9 = st.layout === "9";
+  var on26 = st.layout26 == null ? !legacy9 : st.layout26 === "true";
+  // 其他按键的随机音效：默认开。用户要的是「除了 26 键都纳入随机」，
+  // 所以关掉它是显式选择（纯打字不出声），不是默认状态。
+  var randomEnabled = st.randomKeys == null ? true : st.randomKeys === "true";
+  // 延音：每个音各走一条独立的 SoundPool 流，新按下不掐断正在响的上一个音。
+  // 这是演奏的前提——旋律里前一个音必须还在衰减，否则听起来就是断奏。
+  // 关掉它则「一次只响一个音」，快速连打不会糊成一片，适合只当打字音效时用。
+  var sustain = st.sustain == null ? true : st.sustain === "true";
+
+  // 字母区：固定音高，是「能弹曲子」的那一块
   if (on26) {
     for (var r = 0; r < ROW26.length; r++) {
       var row = ROW26[r];
@@ -129,15 +178,17 @@ function keySounds(text, ctx) {
       }
     }
   }
-  if (on9) {
-    // 数字键 "1".."9"。字母区用的是 a-z，两边键位不重叠。
-    for (var i = 0; i < GRID9.length; i++) {
-      var s9 = noteToSample(inst, GRID9[i].note);
-      if (!s9) continue;
-      map[GRID9[i].num] = { file: s9.file, rate: s9.rate, volume: vol };
-    }
-  }
+
+  // 随机区：数字、标点、空格、退格、回车……凡不在 map 里的按键都落到这里。
+  // 池子在插件侧只算「有哪些候选音」，真正的抽取由宿主每次按键现做
+  // （插件只在预热时被调一次，这里抽出来的是写死的表，那不叫随机）。
+  var pool = randomEnabled ? buildRandomPool(inst, vol) : [];
+
   // 必须返回 JSON 字符串（不能返回对象）：沙箱引擎 call 契约只认字符串返回值，
   // 返回对象直接抛 result is not a string，宿主收到 null → 一个音都不响。
-  return JSON.stringify({ map: map });
+  return JSON.stringify({
+    map: map,
+    random: { enabled: randomEnabled, pool: pool },
+    sustain: sustain
+  });
 }
