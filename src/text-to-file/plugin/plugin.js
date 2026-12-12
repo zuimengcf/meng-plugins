@@ -239,17 +239,44 @@ function parseGradient(raw) {
    * 于是「颜色单占一行」或「第二行才出现颜色」全部失效（用户反馈的 bug）。
    * 现在一次扫全文，不依赖行结构，也不要求颜色必须在首行。
    */
+  /**
+   * 全文里所有 md 标记占据的区间（含标记本身）。
+   *
+   * 【为什么需要】颜色词是按空白切 token 的，但 md 标记区间内部可能也有空白：
+   *   `**bold red text**`
+   * 里面的 `red` 会被当成颜色词吃掉，收窄结果成了 `**bold  text**`——
+   * 星号对不上了，图上就会露出两个星号。
+   * 所以颜色 token 只要落在某个 md 区间**内部**，就不得当颜色词处理。
+   */
+  function mdRanges(src) {
+    var out = [], pos = 0;
+    while (pos < src.length) {
+      var m = findMd(src, pos);
+      if (!m) break;
+      out.push({ s: m.s, e: m.e });
+      pos = m.e;
+    }
+    return out;
+  }
+  function insideRanges(ranges, s, e) {
+    for (var i = 0; i < ranges.length; i++) {
+      if (s > ranges[i].s && e <= ranges[i].e) return true;
+    }
+    return false;
+  }
+
   function parseColorSegments(t) {
     var src = String(t == null ? "" : t).replace(/\r\n/g, "\n");
     var none = { bg: "", bgGrad: null, runs: [], body: src, used: false, count: 0 };
     if (!src) return none;
+    var mdSpans = mdRanges(src);
     var toks = [];
     var re = /[^\s]+/g, m;
     while ((m = re.exec(src)) !== null) toks.push({ t: m[0], s: m.index, e: m.index + m[0].length });
     if (!toks.length) return none;
     var cut = [];            // 被吃掉的颜色词区间（正文 = 原文删掉这些区间）
     var bg = "", bgGrad = null, used = false;
-    var head = colorTokenOf(toks[0].t);
+    var head = insideRanges(mdSpans, toks[0].s, toks[0].e) ? null : colorTokenOf(toks[0].t);
     var from = 0;
     if (head) {                      // ① 句首 = 背景色
       if (head.grad) bgGrad = head.grad; else bg = head.hex;
@@ -258,7 +285,8 @@ function parseGradient(raw) {
     }
     var runs = [], textStart = from ? toks[0].e : 0;
     for (var i = from; i < toks.length; i++) {
-      var ct = colorTokenOf(toks[i].t);
+      // 落在 md 标记内部的不算颜色词（见 mdRanges）
+      var ct = insideRanges(mdSpans, toks[i].s, toks[i].e) ? null : colorTokenOf(toks[i].t);
       if (!ct) continue;             // ② 遇到颜色词就把「它前面那段」定色
       // 【piece = 上一个色词末尾 → 本色词开头】
       //   · 开头换行必须留：它可能就是上一行之后的空行（用户想要的排版）；
@@ -323,6 +351,120 @@ function parseGradient(raw) {
     });
     return out;
   }
+  // ─── 行内 Markdown ───
+  //
+  // 【只做不改字符度量的五项】粗、斜、粗斜、删除线、行内代码。
+  //
+  // 为什么不做标题/列表/引用/代码块：那几项改的是**字号与缩进**，而宿主
+  // renderSpansToPng 的宽高计算建立在一个前提上——span 只改颜色，不改度量。
+  // 字号一变，先按纯文本量出来的宽度就和真实排版对不上，autoFit 会把图收窄到
+  // 装不下，右端被裁掉一截。要支持得连宿主量宽那段一起改，那是另一轮的事。
+  //
+  // 为什么不做链接：图是死的，点不了。把 `[文字](url)` 染成蓝字加下划线，
+  // 只会让人以为能点。静态图上要的是「看起来对」，不是「语义上对」。
+  // 所以链接一律降级成纯文字、url 直接丢。
+  //
+  // 【未闭合的标记原样保留】`**粗体` 少右半边，md 里本就不成立。原样显示
+  // 用户一眼能看出自己少打了；替他补一个右标记，他永远不会发现。
+  var MD_PATTERNS = [
+    { re: /`([^`\n]+)`/g,           st: { code: true },      prio: 9 },
+    { re: /\*\*\*([^*\n]+)\*\*\*/g, st: { b: true, i: true }, prio: 8 },
+    { re: /___([^_\n]+)___/g,       st: { b: true, i: true }, prio: 8, ub: true },
+    { re: /\*\*((?:[^*\n]|\*(?!\*))+?)\*\*/g, st: { b: true }, prio: 7 },
+    { re: /__([^_\n]+)__/g,         st: { b: true },          prio: 7, ub: true },
+    { re: /~~([^~\n]+)~~/g,         st: { s: true },          prio: 6 },
+    { re: /\*([^*\n]+)\*/g,         st: { i: true },          prio: 5 },
+    { re: /_([^_\n]+)_/g,           st: { i: true },          prio: 4, ub: true }
+  ];
+  // 下划线系（`_` / `__` / `___`）必须落在词边界上，否则 snake_case_name
+  // 会被当成斜体吃掉中间那段。星号系不查：`2*3*4` 被当斜体是用户的锅，
+  // 而 md 标准里星号本就宽松。
+  function mdBoundaryOk(src, s, e) {
+    function word(ch) { return /[0-9A-Za-z_\u4e00-\u9fff]/.test(ch); }
+    if (s > 0 && word(src.charAt(s - 1))) return false;
+    if (e < src.length && word(src.charAt(e))) return false;
+    return true;
+  }
+  /** 找出 from 之后最靠前的一处合法标记；同位置的取优先级高的（更长的先试）。 */
+  function findMd(src, from) {
+    var best = null;
+    for (var k = 0; k < MD_PATTERNS.length; k++) {
+      var p = MD_PATTERNS[k];
+      p.re.lastIndex = from;
+      var m;
+      while ((m = p.re.exec(src)) !== null) {
+        var s = m.index, e = m.index + m[0].length;
+        if (p.ub && !mdBoundaryOk(src, s, e)) { p.re.lastIndex = s + 1; continue; }
+        if (!best || s < best.s || (s === best.s && p.prio > best.prio)) {
+          best = { s: s, e: e, inner: m[1], st: p.st };
+        }
+        break;   // 正则向右扫，第一个合法匹配就是最靠前的
+      }
+    }
+    return best;
+  }
+  /**
+   * 把一段（已剥颜色的）正文拆成带样式的 run。
+   *
+   * @param base 这一段继承的样式（颜色 c / 渐变 g / 粗 b / 斜 i / 删 s / 代码 code）
+   * @returns [{t, c?, g?, b?, i?, s?, code?}]，相邻同样式已合并
+   */
+  function parseInlineMd(text, base) {
+    var src = String(text == null ? "" : text);
+    var out = [];
+    function style(t, extra) {
+      if (!t) return;
+      var sp = { t: t };
+      if (base.c) sp.c = base.c;
+      if (base.g) sp.g = base.g;
+      if (base.b || (extra && extra.b)) sp.b = true;
+      if (base.i || (extra && extra.i)) sp.i = true;
+      if (base.s || (extra && extra.s)) sp.s = true;
+      if (base.code || (extra && extra.code)) sp.code = true;
+      var last = out[out.length - 1];
+      // 合并：不合并的话 `**a***b*` 会碎成一堆单字段 run，宿主逐段挂 span 白费
+      if (last && last.c === sp.c && last.g === sp.g &&
+          !!last.b === !!sp.b && !!last.i === !!sp.i &&
+          !!last.s === !!sp.s && !!last.code === !!sp.code) {
+        last.t += sp.t;
+      } else {
+        out.push(sp);
+      }
+    }
+    var pos = 0;
+    while (pos < src.length) {
+      var m = findMd(src, pos);
+      if (!m) break;
+      if (m.s > pos) style(src.slice(pos, m.s), null);
+      if (m.st.code) {
+        // 行内代码内部不再解析：`**x**` 就是字面的两个星号
+        style(m.inner, { code: true });
+      } else {
+        var sub = parseInlineMd(m.inner, {
+          c: base.c, g: base.g,
+          b: base.b || !!m.st.b, i: base.i || !!m.st.i,
+          s: base.s || !!m.st.s, code: base.code
+        });
+        for (var q = 0; q < sub.length; q++) style(sub[q].t, sub[q]);
+      }
+      pos = m.e;
+    }
+    if (pos < src.length) style(src.slice(pos), null);
+    return out;
+  }
+  /** 只留文字、剥掉所有行内标记。给文件名预览用——名字里不该出现星号反引号。 */
+  function stripInlineMd(s) {
+    return String(s == null ? "" : s)
+      .replace(/\*\*\*([^*\n]+)\*\*\*/g, "$1")
+      .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+      .replace(/___([^_\n]+)___/g, "$1")
+      .replace(/__([^_\n]+)__/g, "$1")
+      .replace(/~~([^~\n]+)~~/g, "$1")
+      .replace(/\*([^*\n]+)\*/g, "$1")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .replace(/_([^_\n]+)_/g, "$1");
+  }
+
   // 指令颜色优先于设置页自定义色，自定义色优先于预设色；渐变优先于纯色。
   var directive = parseColorSegments(text);
   /**
@@ -386,12 +528,36 @@ function parseGradient(raw) {
     if (c.bgGrad) o.pngGradientAngle = gradientAngle();
     // 文字分段（核心）：每段自带纯色 c 或渐变 g，宿主逐段上色。
     // 没有段色的尾巴不带 c/g，宿主用 pngColor 兜底。
-    o.pngSpans = directive.runs.map(function (r) {
-      var sp = { t: r.t };
-      if (r.c) sp.c = r.c;
-      if (r.g) sp.g = r.g;
-      return sp;
+    // 颜色段是外层，md 是内层：先按颜色切段（上面已做），再把每段里的行内标记
+    // 拆成 style run。两者叠在一起，`**红字**` 这种既变色又加粗才能同时成立。
+    //
+    // 【为什么 md 必须融进 pngSpans 而不是另开一个键】宿主的绘制只有一条路：
+    // 把 spans 首尾相接拼成一个整体、一次 StaticLayout、再按区间挂 span。
+    // 另开一个 mdSpans 键就得在宿主再套一层区间拆分，两套区间一旦错位，
+    // 颜色和粗体就会挂在相邻的字上。
+    var outSpans = [];
+    directive.runs.forEach(function (r) {
+      var sub = parseInlineMd(r.t, { c: r.c, g: r.g });
+      for (var i = 0; i < sub.length; i++) {
+        var src = sub[i], sp = { t: src.t };
+        if (src.c) sp.c = src.c;
+        if (src.g) sp.g = src.g;
+        if (src.b) sp.b = true;
+        if (src.i) sp.i = true;
+        if (src.s) sp.s = true;
+        if (src.code) sp.code = true;
+        // 跨颜色段边界的相邻 run 也能合并：颜色不同就不会被合，放心
+        var last = outSpans[outSpans.length - 1];
+        if (last && last.c === sp.c && last.g === sp.g &&
+            !!last.b === !!sp.b && !!last.i === !!sp.i &&
+            !!last.s === !!sp.s && !!last.code === !!sp.code) {
+          last.t += sp.t;
+        } else {
+          outSpans.push(sp);
+        }
+      }
     });
+    o.pngSpans = outSpans;
     // 背景图：传文件名，宿主从本插件目录里读（白名单见 PngStyle.fromJson）
     var bgImg = String(settings.imgBgImage || "").trim();
     if (bgImg) o.pngBgImage = bgImg;
@@ -423,7 +589,9 @@ function parseGradient(raw) {
   // 但正文本来就在用户眼前的输入框里，面板再抄一遍就像是又画了一个输入框。
   // 现在只报「导哪一段、多少字」，正文本身交给下面的「文件名」一行展示——
   // 那一行是必须的，因为它告诉用户落盘后会叫什么名字。
-  var title = previewName(briefText);
+  // 文件名取的是**剥掉行内标记之后**的正文：`**你好**` 不该长出名字「**你好**」，
+  // 星号和反引号在文件名里既难看又会被部分文件管理器吞掉。
+  var title = previewName(stripInlineMd(briefText));
 
   var cells = [];
   // 第一格：点它 = 按当前自动判定的格式导出（含图片参数）
@@ -541,7 +709,10 @@ function parseGradient(raw) {
   // 这是唯一能自查误判的地方——把正文误当指令时，图里会少几个字，
   // 不把剥剩下的正文摊出来，用户根本发现不了。
   if (directive.used) {
-    var shown = directive.body.replace(/\n/g, " ⏎ ");
+    // 展示前先剥掉行内 md 标记：这里给用户看的是「图里会出现的字」，
+    // 而星号反引号在图上已经变成样式、不再以字符形式出现。
+    // 带着标记显示，反而让人以为图上会印出星号。
+    var shown = stripInlineMd(directive.body).replace(/\n/g, " ⏎ ");
     cells.push({
       text: "🎨 识别到 " + directive.count + " 个颜色词，正文＝「" +
         (shown.length > 20 ? shown.slice(0, 20) + "…" : shown) + "」",
