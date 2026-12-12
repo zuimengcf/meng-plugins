@@ -1,7 +1,7 @@
 {
   "id": "api-console",
   "name": "API 控制台",
-  "version": "2.3",
+  "version": "3.1",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
@@ -19,7 +19,7 @@
       "type": "profiles",
       "group": "接口",
       "defaultValue": "",
-      "hint": "新建一个条目填一套接口；面板里会列出全部条目，点哪个就发哪个。「●」是默认接口。",
+      "hint": "每个接口一条规则。新建条目填地址、方法、请求头；面板里点哪条就发哪条。",
       "fields": [
         {
           "key": "name",
@@ -32,7 +32,7 @@
           "label": "请求地址",
           "type": "text",
           "defaultValue": "",
-          "hint": "完整 URL。可用变量：{text} = 输入框全文原样替换；{text:url} = URL 编码后替换（适合拼进路径或参数，如 https://api.x.com/word/{text:url}）。发送前会在确认页预览替换结果。"
+          "hint": "完整 URL。想带上输入框内容，就在地址里写占位符：{text:url} = URL 编码后替换（推荐，如 https://api.x.com/word/{text:url}）；{text} = 原样替换。**不写占位符就一个字符都不带**。发送前会在确认页预览替换结果。"
         },
         {
           "key": "method",
@@ -59,41 +59,34 @@
           "type": "multiline",
           "defaultValue": "",
           "hint": "POST/PUT 时发送的内容。变量：{text} = 输入框原样；{text:json} = JSON 字符串转义（模板写 {\"q\": \"{text:json}\"}，任意引号换行都安全）；{text:url} = URL 编码。GET/DELETE 忽略此项。"
+        },
+        {
+          "key": "pickPath",
+          "label": "取哪个字段（每条接口独立）",
+          "type": "text",
+          "defaultValue": "",
+          "hint": "留空 = 显示整个响应。填点号路径只取嵌套字段，数组用数字下标。\n一言这个接口填：hitokoto\nOpenAI 格式的 AI 接口填：choices.0.message.content\n取到的若是对象/数组，会格式化后显示。\n每条接口各记一份，互不影响。"
+        },
+        {
+          "key": "pretty",
+          "label": "格式化 JSON（这一条）",
+          "type": "select",
+          "options": [
+            "true|是，缩进显示",
+            "false|否，显示原始响应"
+          ],
+          "defaultValue": "true",
+          "hint": "响应是 JSON 时缩进显示。填了「取哪个字段」时此项不生效。"
+        },
+        {
+          "key": "commitTemplate",
+          "label": "上屏模板（可选）",
+          "type": "text",
+          "defaultValue": "",
+          "hint": "留空 = 取到什么就上屏什么。填了就用它拼，可引用响应里的任意字段：\n{text} = 上面「取哪个字段」取到的值\n{from} / {from_who} / {choices.0.message.content} = 直接按路径取别的字段\n{from_who|佚名} = 取不到（或为空）时用「佚名」\n\n想连出处一起上屏，就填：{text} ——{from}（{from_who|佚名}）"
         }
       ]
-    },
-    {
-      "key": "bodyFromEditor",
-      "label": "直接用输入框内容做请求体",
-      "type": "switch",
-      "defaultValue": "false",
-      "group": "请求",
-      "hint": "打开后忽略请求体模板，把输入框全文原样作为 body 发出（对所有接口生效）。适合「自己已经在输入框拼好了完整 JSON」的场景。"
-    },
-    {
-      "key": "queryFromEditor",
-      "label": "把输入框内容作为 ?q= 参数",
-      "type": "switch",
-      "defaultValue": "false",
-      "group": "请求",
-      "hint": "打开后 GET 请求自动在地址尾部追加 ?q=<输入框内容>（对所有接口生效）。地址模板里已经写了 {text:url} 变量的话就不用开这个。"
-    },
-    {
-      "key": "pickPath",
-      "label": "只显示响应里的某个字段",
-      "type": "text",
-      "defaultValue": "",
-      "group": "响应",
-      "hint": "留空显示整个响应。填点号路径可以只取嵌套字段，例如 choices.0.message.content（AI 接口常用），页面上就只显示这个字段的值。"
-    },
-    {
-      "key": "pretty",
-      "label": "格式化 JSON",
-      "type": "switch",
-      "defaultValue": "true",
-      "group": "响应",
-      "hint": "响应是 JSON 时缩进显示，便于阅读。"
     }
   ],
-  "description": "通用 API 请求转发台：可配置多个接口，面板里点哪个就发哪个，不必来回切设置。每个接口自带地址、方法、请求头、请求体模板；输入框文本通过 {text} / {text:json} / {text:url} 变量直接流进请求的任何位置。插件只负责发请求并把结果原样显示，点按即可把响应上屏。不预置任何第三方接口。"
+  "description": "通用 API 请求转发台：可配置多个接口，面板里点哪个就发哪个，不必来回切设置。每个接口自成一条，请求侧（地址、方法、请求头、请求体模板）与响应侧（取哪个字段、是否格式化、上屏模板）全部逐条独立、互不影响；输入框文本通过 {text} / {text:json} / {text:url} 变量显式流进请求，不写变量就一个字符都不带。插件只负责发请求并展示结果，点按即可把取到的内容上屏。不预置任何第三方接口。"
 }

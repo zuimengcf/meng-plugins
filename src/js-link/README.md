@@ -2,19 +2,22 @@
 
 URL 净化 + 链接提取二合一（粘贴变换型）。
 
-> 当前版本 **1.6**（正式版，指纹已登记进宿主官方表）。目录名 `js-link` 是历史名，**装进设备的包 id 是 `link-tools`**。
+> 当前版本 **1.8**（正式版，指纹已登记进宿主官方表）。目录名 `js-link` 是历史名，**装进设备的包 id 是 `link-tools`**。
 
 ## 文件
 - `plugin/plugin.js` — 双模式逻辑（transform 入口）
 - `plugin/rules.json` — 规则数据：paramBlacklist/paramPatterns/domainRules/mirrorRules
-- `plugin/manifest.json` — 设置（mode/mirrorMode/preserveFragment/repair）+ 自定义镜像菜单
+- `plugin/manifest.json` — 设置（autoDecode/autoClean/extractOnly/mirrorMode/preserveFragment/repair）+ 自定义镜像菜单
 
-## 工作模式（settings.mode）
+## 工作模式（三个独立开关，可叠加）
 
-| 值 | 行为 |
-|----|------|
-| clean | 净化 URL 追踪参数（默认）+ 可选镜像转发 |
-| extract | 从混杂文本（emoji/汉字/零宽字符）提取纯链接 |
+| 开关 | 行为 | 默认 |
+|----|------|------|
+| `autoDecode` | 还原 `%XX` 转码（链接之外的文字全部还原；链接内部只还原「换了写法但语义不变」的字符） | true |
+| `autoClean` | 剥除追踪参数（utm_source/fbclid/spm 等），链接照旧能打开 | true |
+| `extractOnly` | 只保留链接，丢掉链接以外全部文字 | false |
+
+`mirrorMode`（链接镜像：关闭 / 替换 / 附加）、`preserveFragment`（保留 # 片段）、`repair`（防爬混淆还原，仅 extractOnly 开时生效）详见下方。
 
 ## 怎么改
 

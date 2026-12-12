@@ -2,7 +2,7 @@
 
 粘贴变换工具集：拼音标注/繁简互转/摩斯电码/数字转中文/公历农历/年号换算，独立开关可叠加。
 
-> 当前版本 **1.2**（正式版，指纹已登记进宿主官方表）。
+> 当前版本 **1.3**（正式版，指纹已登记进宿主官方表）。
 
 ## 文件
 - `plugin/plugin.js` — 变换逻辑（transform 入口）
@@ -17,6 +17,23 @@
 **改数据表**：data.json 对应键（如 morse 表加字符）；繁简映射改动需全量重测。
 
 **开关叠加顺序**：transform 里函数调用顺序决定处理顺序（annotate → s2t → morse → num2cn → calendar → era）。
+
+## 设置项（12 项）
+
+| key | 类型 | 作用 | 默认 |
+|---|---|---|---|
+| `enableAnnotate` | switch | 拼音标注 | true |
+| `enableS2t` | switch | 简体转繁体 | false |
+| `enableT2s` | switch | 繁体转简体 | false |
+| `enableMorse` | switch | 摩斯电码 | false |
+| `enableMorseDecode` | switch | 摩斯解码 | false |
+| `enableNum2cn` | switch | 数字转中文 | false |
+| `enableCalendar` | switch | 公历转农历 | false |
+| `enableEra` | switch | 年号换算 | false |
+| `tone` | switch | 拼音带声调 | true |
+| `onlyRare` | switch | 只注生僻字 | false |
+| `cnCase` | select | 数字中文大小写（小写一二三 / 大写壹贰叁） | lower |
+| `morseSep` | select | 摩斯分隔符（空格 / 斜杠） | space |
 
 ## 机制
 - PasteTransform 管线：粘贴时宿主调 `transform(text, ctx)`，ctx.settings 读开关（"true"/"false"）

@@ -7,7 +7,8 @@
 // 全走「确认页 → ▶发送 → net 真发 → 检测 → 面板」完整链路。
 var fs = require('fs');
 var https = require('https');
-var SRC = '/data/data/com.ai.assistance.operit/files/workspace/输入法/plugin-packages/src/api-console/plugin/plugin.js';
+var path = require('path');
+var SRC = path.join(__dirname, '..', '..', 'src', 'api-console', 'plugin', 'plugin.js');
 var js = fs.readFileSync(SRC, 'utf8');
 var renderPanel = new Function(js + '\nreturn renderPanel;')();
 var PASS = 0, FAIL = 0, results = [];

@@ -105,6 +105,61 @@ function msgPanel(text, retryAction, tabLabel) {
 }
 
 /**
+ * 结果格子的 commit：什么时候「替换输入框」，什么时候「插到光标处」。
+ *
+ * 【为什么要替换】用户输入 100 查汇率，若结果只是插入，上屏后就成了
+ * `100100 CNY = 14 USD`——原来那个 100 还赖在前面，得自己删四个字符。
+ * 这跟「点结果就是拿走结果」的直觉相反。
+ *
+ * 【为什么不能无条件替换】REPLACE 通道是**整段替换输入框全文**。用户在写正文、
+ * 顺手查一下换算，结果把整篇文章抹掉，代价远大于多删几个字符。
+ * 所以只在「输入框里那个东西本来就是这次计算的输入」时才替换：
+ *   · 汇率/单位：把数字、金额符号、千分位、常见单位词剥掉之后什么都不剩；
+ *   · 币价/股价：输入框那串是搜索词（短、无换行），点结果就是要那个价。
+ * 空输入框不走 REPLACE——宿主会替换失败并降级成插入，没必要先试一遍。
+ *
+ * @param asSearch true = 输入框是搜索词（币名/代码），不是算式
+ * @param unitWords 单位换算时额外要剥掉的词（本类所有单位名与其符号）
+ */
+function commitResult(text, query, asSearch, unitWords) {
+  var REPLACE = "\uE000REPLACE\uE000";
+  var s = trim(query);
+  if (!s) return text;
+  if (asSearch) {
+    // 搜索词一定短且单行；写正文时顺手点个价格，不该把正文抹掉
+    return (s.length <= 24 && s.indexOf("\n") < 0) ? REPLACE + text : text;
+  }
+  var rest = s.replace(/[0-9\s.,+\-*/()%$¥€£]|元|人民币|美元|块|角|分|万|千/g, "");
+  // 单位换算的输入常带着旧单位（「100米」「100 kg」），不剥掉就会把「米」
+  // 当正文，于是不该替换的替换了、该替换的没替换。这里只剥本类单位词。
+  if (unitWords) {
+    for (var i = 0; i < unitWords.length; i++) {
+      var w = unitWords[i];
+      if (w) rest = rest.split(w).join("");
+    }
+  }
+  return rest ? text : REPLACE + text;
+}
+/**
+ * 单位表里的名字拆成「要剥掉的词」。
+ *
+ * 名字是「毫米 mm」这种，中文名和符号都得算进去——用户可能从输入框残留
+ * 「100 mm」，也可能写「100毫米」。按长度从长到短剥，否则「毫米」会先被
+ * 「米」咬掉一半，剩下「毫」又成了正文。
+ */
+function unitWords(names) {
+  var out = [];
+  for (var i = 0; i < names.length; i++) {
+    var parts = String(names[i]).split(/\s+/);
+    for (var j = 0; j < parts.length; j++) {
+      if (parts[j]) out.push(parts[j]);
+    }
+  }
+  out.sort(function (a, b) { return b.length - a.length; });
+  return out;
+}
+
+/**
  * 汇率换算。
  *
  * 【三件事必须同时成立，缺一件用户就会觉得"不能用"】
@@ -119,32 +174,50 @@ function msgPanel(text, retryAction, tabLabel) {
 function fxPanel(ctx, act, query) {
   var st = ctx.settings || {};
   act = act || {};
-  var from = ccyCode(act.from) || ccyCode(st.currencyBase) || "CNY";
+  var from = ccyCode(act.from);
   var to = ccyCode(act.to);
   if (to && to === from) to = "";
   var amount = numberIn(query);
   var base = amount == null ? 1 : amount;
+  // 设置里的默认币种只当建议，不替用户开局——理由写在下面的第一步里
+  var dft = ccyCode(st.currencyBase);
 
-  // ---- 选「从」页：纯本地列表，点了才回到汇率页重新取 ----
-  if (act.pick === "from") {
-    var pcells = [{ text: "「从」哪个币种？（换基准要重新取一次汇率）", commit: "" }];
+  // ---- 第一步：选「从」哪个币种（纯本地列表，一个请求都不发） ----
+  //
+  // 【为什么不自动拿设置里的默认币种开局】换基准等于换整张汇率表，
+  // 一进面板就按某个币种发请求，用户拿到的是一份他没选过的牌价；
+  // 而且那次请求已经占掉了联网通道，等他换成真正想查的币种又得再跑一趟。
+  // 默认币种只用 ★ 标出来当建议，点哪一个是用户的事。
+  //
+  // 【为什么「换从」也回到这一页】换基准必须重新取，跟第一步是同一件事，
+  // 维护两套选币列表只会让两边的币种表慢慢不一致。
+  if (!from || act.pick === "from") {
+    var pcells = [{
+      text: from
+        ? "「从」换成哪个币种？（换基准要重新取一次汇率，当前 " + from + "）"
+        : "先选「从」哪个币种" + (dft ? "（设置里的默认是 " + dft + "）" : "") + "：",
+      commit: ""
+    }];
     for (var i = 0; i < CCY.length; i++) {
       var c = CCY[i][0];
       pcells.push({
-        text: (c === from ? "● " : "○ ") + c + " " + CCY[i][1],
+        text: (c === from ? "● " : (c === dft && !from ? "★ " : "○ ")) + c + " " + CCY[i][1],
         commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: c, to: to })
       });
     }
-    pcells.push({
-      text: "‹ 返回汇率",
-      commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: from, to: to })
-    });
+    // 已经在汇率页时给一条退路，第一次进来（还没选过）就没有可返回的地方
+    if (from) {
+      pcells.push({
+        text: "‹ 返回汇率",
+        commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate", from: from, to: to })
+      });
+    }
+    pcells.push(backCell());
     return { type: "tabs", tabs: [{ label: "汇率 · 选「从」", body: { type: "grid", cols: 2, cells: pcells } }] };
   }
 
   var self = { cmd: "fx", sub: "rate", from: from, to: to };
-
-  // ---- 汇率页：首屏发一次请求（换「从」后由新 action 再发一次）----
+  // ---- 汇率页：到这一步用户已经选过「从」，才真正发请求 ----
   if (!ctx.netResponses) {
     return {
       type: "net",
@@ -175,7 +248,8 @@ function fxPanel(ctx, act, query) {
       cells.push({ text: "接口里没有 " + to + " 的报价，换个目标币种。", commit: "" });
     } else {
       var line = fmtMoney(base) + " " + from + " = " + fmtCash(base * rates[to]) + " " + to;
-      cells.push({ text: "═ " + line + " ═", commit: line });
+      // 输入框里的 100 就是这次换算的金额，上屏时要把它换掉，否则成了 100100 CNY = ...
+      cells.push({ text: "═ " + line + " ═", commit: commitResult(line, query, false) });
     }
   }
   // 金额来源说明：让用户知道那个数字是从输入框取的，而不是写死 1
@@ -304,18 +378,31 @@ function coinSearch(q) {
 function cryptoPanel(ctx, act, query) {
   var st = ctx.settings || {};
   act = act || {};
+  // 进面板先停在选币页，点「看这些币的行情」才发请求。
+  // 【为什么不在进面板时就取】用户还没说要查哪些币，面板先替他用默认清单跑一趟，
+  // 拿到的是一份他没选过的价格；而且这次请求占掉联网通道后，他改成自己想要的
+  // 币种还得再跑一趟。网页抓取、全球天气都是「先选再查」，这里没有理由不一样。
+  var browsing = !act.go || act.pick === "coin";
   var ids = coinIds(st, act);
   // 输入框是"加一个币"的入口：打了字就把它当搜索词。
   // 【只在看行情页自动加，选币页不加】否则选币页里用户点「●」想减掉这个币，
   // 面板一重渲染又从输入框把它加回来——看起来就是「点了没反应」，永远减不掉。
   var found = coinSearch(query);
-  var picking = act.pick === "coin";
-  if (found && !picking && ids.indexOf(found) < 0) ids = ids.concat([found]);
-  var self = { cmd: "fx", sub: "crypto", ids: ids.join(",") };
+  if (found && !browsing && ids.indexOf(found) < 0) ids = ids.concat([found]);
+  // 这里不急着截到 6 个：选币页要能如实显示「已选 7 个」，
+  // 否则用户刚点的第 7 个会无声无息地不见。真正发请求前才截断。
+  var MAXPICK = 6;
+  var picked = ids.length > MAXPICK ? ids.slice(0, MAXPICK) : ids;
+  var self = { cmd: "fx", sub: "crypto", ids: picked.join(","), go: 1 };
 
-  // 选币页（不联网）：热门列表 + 当前选择
-  if (act.pick === "coin") {
-    var pc = [{ text: "点一下加/减币种（已选 " + ids.length + " 个，最多 6 个）", commit: "" }];
+  // 选币页（不联网）
+  if (browsing) {
+    var pc = [{
+      text: "点一下加/减币种（已选 " + ids.length + " 个" +
+        (ids.length > MAXPICK ? "，只会取前 " + MAXPICK + " 个" : "，最多 " + MAXPICK + " 个") +
+        "），选好再点最下面一行取行情",
+      commit: ""
+    }];
     if (found) {
       var known = null;
       for (var ci = 0; ci < COINS.length; ci++) if (COINS[ci][0] === found) known = COINS[ci];
@@ -346,12 +433,14 @@ function cryptoPanel(ctx, act, query) {
         })
       });
     }
-    pc.push({ text: "‹ 看这些币的行情（" + ids.length + " 个）", commit: ACTION + JSON.stringify(self) });
+    pc.push({
+      text: ids.length ? "⤓ 看这 " + Math.min(ids.length, MAXPICK) + " 个币的行情" : "先至少选一个币",
+      commit: ids.length ? ACTION + JSON.stringify(self) : ""
+    });
     pc.push(backCell());
     return { type: "tabs", tabs: [{ label: "选币", body: { type: "grid", cols: 2, cells: pc } }] };
   }
 
-  if (ids.length > 6) ids = ids.slice(0, 6);
   var url = "https://api.coingecko.com/api/v3/simple/price?ids=" +
     encodeURIComponent(ids.join(",")) + "&vs_currencies=usd,cny&include_24hr_change=true";
 
@@ -393,7 +482,8 @@ function cryptoPanel(ctx, act, query) {
     var arrow = chg == null ? "" : (chg >= 0 ? " ▲" : " ▼");
     var chgTxt = chg == null ? "" : "  " + arrow + Math.abs(chg).toFixed(2) + "%";
     var line = (sym ? sym + " " : "") + (cnName || id) + "  " + usd + " / " + cny + chgTxt;
-    cells.push({ text: line, commit: line });
+    // 输入框是币名/代码搜索词：点价格就是想上屏这个价，替换掉搜索词
+    cells.push({ text: line, commit: commitResult(line, query, true) });
   }
   if (shown === 0) cells.push({ text: "一个都没查到。点下面「选币」换几个热门的试试。", commit: "" });
   cells.push({ text: "＋ 换/加币种（热门列表）", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "crypto", ids: ids.join(","), pick: "coin" }) });
@@ -646,16 +736,20 @@ function stockSearch(q) {
 function stockPanel(ctx, act, query) {
   var st = ctx.settings || {};
   act = act || {};
+  // 与虚拟币同理：进面板先停在选标的页，点「看这些标的的行情」才发请求。
+  var browsing = !act.go || act.pick === "stock";
   var syms = stockSyms(st, act);
-  // 与虚拟币同理：选标的页里不自动把输入框匹配的标的加回来，
+  // 选标的页里不自动把输入框匹配的标的加回来，
   // 否则点「●」减掉它之后重新渲染又被加回，永远减不掉。
   var found = stockSearch(query);
-  if (found && act.pick !== "stock" && syms.indexOf(found) < 0) syms = syms.concat([found]);
-  var self = { cmd: "fx", sub: "stock", syms: syms.join(",") };
+  if (found && !browsing && syms.indexOf(found) < 0) syms = syms.concat([found]);
+  // 一次最多取 6 个：net 单轮上限是 8，留余量给其他请求
+  if (syms.length > 6) syms = syms.slice(0, 6);
+  var self = { cmd: "fx", sub: "stock", syms: syms.join(","), go: 1 };
 
   // 选标的页（不联网）
-  if (act.pick === "stock") {
-    var pc = [{ text: "点一下加/减标的（已选 " + syms.length + " 个，最多 6 个）", commit: "" }];
+  if (browsing) {
+    var pc = [{ text: "点一下加/减标的（已选 " + syms.length + " 个，最多 6 个），选好再点最下面一行取行情", commit: "" }];
 
     if (found) {
       var knownName = STOCK_NAMES[found] || "";
@@ -699,13 +793,13 @@ function stockPanel(ctx, act, query) {
       }
     }
 
-    pc.push({ text: "‹ 看这些标的的行情（" + syms.length + " 个）", commit: ACTION + JSON.stringify(self) });
+    pc.push({
+      text: syms.length ? "⤓ 看这 " + syms.length + " 个标的的行情" : "先至少选一个标的",
+      commit: syms.length ? ACTION + JSON.stringify(self) : ""
+    });
     pc.push(backCell());
     return { type: "tabs", tabs: [{ label: "选标的", body: { type: "grid", cols: 1, cells: pc } }] };
   }
-
-  // 一次最多取 6 个：net 单轮上限是 8，留余量给其他请求
-  if (syms.length > 6) syms = syms.slice(0, 6);
 
   if (!ctx.netResponses) {
     var reqs = [];
@@ -751,7 +845,8 @@ function stockPanel(ctx, act, query) {
       var arrow = pct == null ? "" : (pct >= 0 ? "▲" : "▼");
       var line = sym + (nm ? " " + nm : "") + "  " + (price == null ? "—" : fmtNum(price) + " " + cur) +
         (pct == null ? "" : "  " + arrow + Math.abs(pct).toFixed(2) + "%");
-      cells.push({ text: line, commit: line });
+      // 输入框是代码/名称搜索词，点价格即上屏，替换掉搜索词
+      cells.push({ text: line, commit: commitResult(line, query, true) });
       ok++;
     } catch (e) {
       cells.push({ text: sym + "  解析失败", commit: "" });
@@ -940,7 +1035,9 @@ function unitPanel(cat, ctx, act, query) {
       out = num * data.map[from] / data.map[to];
     }
     var line = fmtNum(num) + " " + from + " = " + fmtNum(out) + " " + to;
-    cells.push({ text: "═ " + line + " ═", commit: line });
+    // 输入框里的那个数字就是这次换算的数值，上屏时替换掉它（q 与取数同源）。
+    // 顺带把本类单位名与符号交给它剥掉，这样「100米」也算算式而不是正文。
+    cells.push({ text: "═ " + line + " ═", commit: commitResult(line, q, false, unitWords(names)) });
   }
 
   // 单位列表：每个单位一行，点按即「设为源」或「设为目标」

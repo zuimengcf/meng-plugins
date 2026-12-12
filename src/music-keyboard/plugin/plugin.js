@@ -166,6 +166,16 @@ function keySounds(text, ctx) {
   // 这是演奏的前提——旋律里前一个音必须还在衰减，否则听起来就是断奏。
   // 关掉它则「一次只响一个音」，快速连打不会糊成一片，适合只当打字音效时用。
   var sustain = st.sustain == null ? true : st.sustain === "true";
+  // 不延音时的冷却（毫秒）：一个音发出后多久内不再发新音，好让它响完。
+  //
+  // 【为什么要交给用户】「响完整」和「跟手」是一对矛盾：采样有 1400ms，
+  // 想每个音都听完整就得等 1.4 秒，打字会变成一秒一下；等太短则每个音
+  // 刚起头就被下一个掐断，听感发糊。哪个更合适只有用户自己的手速知道，
+  // 所以不给写死的常数，让他在设置页调。
+  //
+  // 存储值可能是 "" 或旧配置残留的非数字，parseFloat 会给 NaN，兜回 500。
+  var warm = parseFloat(st.cooldown);
+  if (!(warm >= 0)) warm = 500;
 
   // 字母区：固定音高，是「能弹曲子」的那一块
   if (on26) {
@@ -189,6 +199,7 @@ function keySounds(text, ctx) {
   return JSON.stringify({
     map: map,
     random: { enabled: randomEnabled, pool: pool },
-    sustain: sustain
+    sustain: sustain,
+    cooldownMs: warm
   });
 }

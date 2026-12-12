@@ -6,7 +6,7 @@ var fs = require('fs');
 var path = require('path');
 var https = require('https');
 
-var SRC = '/data/data/com.ai.assistance.operit/files/workspace/输入法/plugin-packages/src/dreamworks/plugin/plugin.js';
+var SRC = path.join(__dirname, '..', '..', 'src', 'dreamworks', 'plugin', 'plugin.js');
 var js = fs.readFileSync(SRC, 'utf8');
 var renderPanel = new Function(js + '\nreturn renderPanel;')();
 

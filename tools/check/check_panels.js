@@ -13,7 +13,7 @@
 var fs = require('fs');
 var path = require('path');
 
-var ROOT = path.join(__dirname, '..', 'src');
+var ROOT = path.join(__dirname, '..', '..', 'src');
 var SETTINGS = '\uE003SETTING\uE003';
 var ACTION = '\uE002ACTION\uE002';
 // 宿主认的 commit 前缀全集（PluginPanelWindow.Companion + PluginPanelRenderer）。

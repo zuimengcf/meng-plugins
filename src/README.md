@@ -86,7 +86,7 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 | `action` | string | `"clean"` | 脚本插件只有 `"panel"` 有特殊含义 |
 | `ui` | string | `"frame"` | 只有 `"frame"` 可用，`"free"` 需授权，宿主拒绝渲染 |
 | `hooks` | string[] | `["PasteTransform"]` | 见下 |
-| `apiVersion` | int | `1` | 宿主支持到 3，超版本拒载 |
+| `apiVersion` | int | `1` | 宿主支持到 4，超版本拒载 |
 | `icon` | string | `extension` | 内置图标名，见下 |
 | `priority` | int | `100` | 越大越先执行 |
 | `settings` | object[] | `[]` | 见 4 节 |
@@ -121,6 +121,7 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 |---|---|---|
 | `PasteTransform` | 1 | 粘贴时调 `transform(text, ctx)` |
 | `KeyCommit` | 3 | 上屏前调 `pairRules(ctx)` |
+| `KeySound` | 4 | 敲键时调 `keySound(ctx)`，返回音效（音乐键盘等） |
 | `CaptureTransform` / `PanelRender` / `CommitObserve` | 1 / 2 / 2 | 预留，未实现 |
 
 未识别的名字被静默忽略。`hooks` 的作用是路由：声明了什么，宿主才会在对应时机调用。
@@ -156,14 +157,17 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 |---|---|
 | `key` | 插件内唯一。运行时经 `ctx.settings.<key>` 读 |
 | `label` | 设置页显示名 |
-| `type` | `switch` / `select` / `text` / `profiles` |
+| `type` | `switch` / `select` / `text` / `number` / `profiles` / `dynamic` / `action` / `datetime` |
 | `defaultValue` | 一律字符串 |
+| `min` / `max` / `step` / `float` | `number` 用：数值范围、步进、是否浮点 |
 | `options` | `select` 用。每个元素是一行「存储值 + 竖线 + 显示标签」，宿主按竖线切开，竖线左侧才是存进配置的值 |
 | `group` | 分组名，留空归入「基础设置」 |
 | `hint` | 显示在设置项下方 |
 | `secret` | 摘要显示「已填（…末 4 位）」，值 ≤4 字符时显示末 2 位，编辑框遮罩 |
-| `multiline` | 多行编辑 |
+| `multiline` | 多行编辑（独立布尔字段，不是 `type` 取值） |
 | `quick` | 仅 `switch` 有效，进入状态区「更多」的快速切换 |
+
+`number` 支持 `min`/`max`/`step`/`float`；`dynamic` 点开向插件拉取列表（宿主发 GET、读 JSON，失败降级手填）；`action` 触发任意插件动作（当前宿主白名单仅 `ttsPreview`）；`datetime` 点开选日期时间。
 
 ### type=profiles
 
@@ -762,9 +766,9 @@ var rules = (typeof __RULES__ !== "undefined" && __RULES__) || [];
 
 ### 12.3 apiVersion
 
-`apiVersion` 声明所需的宿主 API 版本，宿主支持到 3。
+`apiVersion` 声明所需的宿主 API 版本，宿主支持到 4。
 
-- 装包时 `apiVersion > 3` → 拒绝安装
+- 装包时 `apiVersion > 4` → 拒绝安装
 - 已装插件在宿主降级后 → 显示 Incompatible，不参与管线
 
 hook 的可用性由 `apiVersion` 决定，见 3 节。
@@ -800,7 +804,7 @@ function renderPanel(query, ctx) {
 
 ## 14. 参考插件
 
-14 个官方插件各有侧重。
+19 个官方插件各有侧重。
 
 | 目录 | 包 id | 侧重 |
 |---|---|---|
@@ -818,5 +822,10 @@ function renderPanel(query, ctx) {
 | `barcode` | `barcode` | 设置项最多的一例 + CODE 通道 encode/decode 全参数 + ASSET 素材导入 + RAW 回填 |
 | `ai-assistant` | `ai-assistant` | net 多轮渲染 + `profiles` 多提供商 + SETTINGS / ACTION / STORE 三通道 + 历史留存 |
 | `wanxiang-assistant` | `wanxiang-assistant` | KEY 按键注入 + ACT 状态条 + rimeLua 数据搬运 |
+| `api-console` | `api-console` | 通用 API 转发台：`profiles` 存接口列表，面板点哪个发哪个 + `{text}` 变量显式流入请求 + 口令 `#api` 快速配置 |
+| `dreamworks` | `dreamworks` | 非 API 工具箱：金融 / 单位换算 / 网页正文 / 天气，先选再查 |
+| `music-keyboard` | `music-keyboard` | KeySound 敲键发声：26 键固定音阶 + 其余随机，四种采样音色（apiVersion 4） |
+| `todo` | `todo` | 提醒 + 打卡：`profiles` 待办清单 + toast/弹窗样式 |
+| `translate` | `translate` | 多引擎翻译：谷歌/必应/bilibili/DeepL/Azure + 多态循环 + 术语表 |
 
-上表中声明非空 `hooks` 的有三个：`auto-pair` 为 `["KeyCommit"]`，`link-tools` 与 `text-tools` 为 `["PasteTransform"]`。其余 11 个写 `"hooks": []`，只在被点开时执行。
+上表中声明非空 `hooks` 的有四个：`auto-pair` 为 `["KeyCommit"]`，`link-tools` 与 `text-tools` 为 `["PasteTransform"]`，`music-keyboard` 为 `["KeySound"]`。其余 15 个写 `"hooks": []`，只在被点开时执行。

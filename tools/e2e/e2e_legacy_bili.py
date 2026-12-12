@@ -17,7 +17,7 @@ import sys
 import urllib.request
 
 API = "https://index-translate.bilibili.com/v1/chat/completions"
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PLUGIN = os.path.join(ROOT, "src/translate/plugin/plugin.js")
 
 LANG_NAMES = {

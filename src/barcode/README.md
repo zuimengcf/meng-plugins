@@ -2,7 +2,7 @@
 
 生成二维码 / 条码，以及识别图片里的码。真正的编解码全在宿主（ZXing），插件只做界面与点按。
 
-> 当前版本 **1.10**（正式版，指纹已登记进宿主官方表）。
+> 当前版本 **1.11**（正式版，指纹已登记进宿主官方表）。
 
 ## 生成
 
@@ -73,15 +73,24 @@
 | `size` | 生成图片尺寸 | 1024 |
 | `margin` | 码外白边（静区） | 2 |
 | `fg` / `bg` | 前景 / 背景色 | 黑 / 白 |
+| `fg2` / `bg2` | 前景 / 背景渐变第二色 | 空（不渐变） |
 | `gradient` / `angle` | 渐变方式 / 角度 | 无 / 0 |
 | `shape` | 模块形状 | square |
 | `eyeFrame` / `eyeBall` | 定位角外框 / 内点形状 | square |
+| `eyeColor` | 定位角颜色 | 空（同前景色） |
 | `eyeRingAlpha` | 定位角白环透明度 | 100 |
+| `logo` | 中心 logo 文件名 | 空（不加 logo） |
 | `logoScale` / `logoMargin` | logo 尺寸 / 留白 | 22 / 8 |
+| `bgImage` | 背景图文件名（照片铺满） | 空 |
 | `bgStrength` | 照片强度 | 100 |
 | `caption` | 图上印出码的内容 | 关 |
+| `captionSize` | 图上文字字号 | 中 |
+| `slot` | 当前存档位 | 1 |
+| `slot1Logo` / `slot1Bg` | 存档 1 · logo / 背景图 | 空 |
+| `slot2Logo` / `slot2Bg` | 存档 2 · logo / 背景图 | 空 |
+| `slot3Logo` / `slot3Bg` | 存档 3 · logo / 背景图 | 空 |
 
-完整清单见 `plugin/manifest.json`（含三组存档位的 `slotNLogo` / `slotNBg`）。
+完整清单见 `plugin/manifest.json`。logo 与背景图分三个存档位存放，切换即换一整套；`slot=0` 不用存档位（直接改 logo / bgImage 设置）。
 
 ## 文件
 
@@ -94,7 +103,7 @@
 python3 tools/meng_pack.py barcode
 ```
 
-产物 `dist/barcode-v1.10.meng`。
+产物 `dist/barcode-v1.11.meng`。
 
 ## 验证
 

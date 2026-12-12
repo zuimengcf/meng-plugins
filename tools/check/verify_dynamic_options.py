@@ -14,7 +14,7 @@ import sys
 import urllib.request
 import urllib.error
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MANIFEST = os.path.join(ROOT, "src/tts-voice/plugin/manifest.json")
 
 TOKEN = "55721e3e60ec00e540d3b5dc733ce177eb6c624bcfb01835bd623c1303ffed34"

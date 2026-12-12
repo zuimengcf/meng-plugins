@@ -2,7 +2,8 @@
 // 网页抓取专项真实 e2e：走新的「点选门」交互（query=URL + action.fetch=1）
 var fs = require('fs');
 var https = require('https');
-var SRC = '/data/data/com.ai.assistance.operit/files/workspace/输入法/plugin-packages/src/dreamworks/plugin/plugin.js';
+var path = require('path');
+var SRC = path.join(__dirname, '..', '..', 'src', 'dreamworks', 'plugin', 'plugin.js');
 var renderPanel = new Function(fs.readFileSync(SRC, 'utf8') + '\nreturn renderPanel;')();
 var PASS = 0, FAIL = 0;
 

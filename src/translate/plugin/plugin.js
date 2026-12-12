@@ -33,6 +33,20 @@ var API_BILI = "https://index-translate.bilibili.com/v1/chat/completions";
 var API_DEEPL = "https://api-free.deepl.com/v2/translate";
 var API_AZURE = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0";
 
+/**
+ * 原样替换输入框全文的通道前缀，必须与宿主 PluginPanelWindow.REPLACE_RAW_PREFIX 逐字符一致。
+ *
+ * 【为什么译文一定要走替换而不是普通上屏】翻译的语义是「这段话换成那段话」。
+ * 普通点按是插入，落到输入框里就成了「原文 + 译文」拼在一起——用户还得自己
+ * 把原文删一遍。替换是「换掉输入框全文」，一步到位。
+ *
+ * 【为什么用 REPLACERAW 而不是 REPLACE】REPLACE 通道会先做占位符求值
+ * （{editor}/{count}/{time}/{rand}），对模板类内容是对的。但译文是模型写出来的正文：
+ * 一段被翻译的 JSON 里完全可能就带着 `{"count": 3}` 或 `见 {editor} 字段`，
+ * 求值后上屏的就不是模型那句译文了，而且不报错——用户只会以为翻错，白换引擎重试。
+ */
+var REPLACE = "\uE012REPLACERAW\uE012";
+
 function trim(s) { return String(s == null ? "" : s).replace(/^\s+|\s+$/g, ""); }
 
 /** 按句子边界切段，每段不超过 max 字符 */
@@ -371,6 +385,202 @@ var ENGINE_NAMES = {
 function engineName(p) { return ENGINE_NAMES[p] || p; }
 
 /**
+ * 语言组：多态循环的作用域。
+ *
+ * 【为什么需要「组」这个概念】用户要的是「中英日之间互转」：在输入框里打中文
+ * 就产出英文和日文，打英文就产出中文和日文。这意味着「翻成什么」不是一组固定的
+ * 目标，而是**除了源语言之外组内所有的语言**。所以真正要配的是「这个组里有哪些
+ * 语言」，而不是「目标语言 A 和 B」。
+ *
+ * 目前只给一个组（cjk），但结构上按「组 id → 语言列表」写：
+ * 以后要加「中英日韩」或「西欧五语」，只需要在 LANGS 里补语言、在下面加一行组，
+ * 面板与请求组装都不用动。
+ */
+var LANG_GROUPS = {
+  // 中英日三语循环：输入任一种，产出另外两种
+  cjk: ["zh-CN", "en", "ja"],
+  // 加韩语的四语循环
+  cjkk: ["zh-CN", "en", "ja", "ko"],
+  // 简繁英日：给需要区分简繁的场景
+  zhtw: ["zh-CN", "zh-TW", "en", "ja"]
+};
+
+/**
+ * 多态循环：从语言组里算出「要产出哪些语言」。
+ *
+ * 【核心规则】组内语言 - 源语言 = 目标集合。源语言由识别或手选决定。
+ * 这样「打中文出英日、打英文出中日、打日文出中英」是同一段代码的三种结果，
+ * 不需要为每种输入方向各配一套目标。
+ *
+ * 【全部语言都在组里时，必须富余至少两个】如果组里只有两种语言（比如
+ * cjk 里识别出的是韩语，而韩语其实不在组里），那除源语言外只剩一个可产出的，
+ * 也允许——比什么都不做好。但如果源语言不属于这个组（用户打了俄语），
+ * 组内语言一个都不该被排除：全部都要产出。
+ *
+ * @param group   组 id
+ * @param srcCode 源语言码（已识别或手选）
+ * @return [{code,name}]，不含源语言
+ */
+function cycleTargets(group, srcCode) {
+  var list = LANG_GROUPS[group] || LANG_GROUPS.cjk;
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var c = list[i];
+    // 源语言在组内 → 跳过它；不在组内 → 全部产出
+    if (c === srcCode) continue;
+    out.push({ code: c, name: langName(c) });
+  }
+  return out;
+}
+
+/**
+ * 从文本本身判断源语言：本地字符表判定，零请求。
+ *
+ * 【为什么不用「先发一个探测请求」】之前实现过：源语言未知时先发一次最小请求，
+ * 读 detectedLanguage，再重新渲染去发正式请求。问题是宿主 net 通道是
+ * 「发一次、回喂一次」的模型，一个面板里来回两轮，用户看到的就是
+ * 「点开面板 → 转圈 → 再转圈 → 才出结果」，中途任何一步失败就卡在那儿。
+ * 而判定输入是哪国话这件事，看字符就能定，不需要问服务器。
+ *
+ * 【判据按「谁的特征字符更多」而不是「先匹配到谁」】混排文本很常见
+ * （中文句子里带英文单词、日语里带汉字）。逐字符统计四类特征字符的数量，
+ * 取最多的一类：日语假名、韩文谚文是强特征，有就直接定；汉字与拉丁字母
+ * 按数量比。这样「这是 API 的文档」判成中文，「This is 中文」判成中文，
+ * 都不会因为先看到拉丁字母就误判成英语。
+ *
+ * 【判不出来时返回 null】纯数字、纯符号、emoji 这类没有语言特征的输入，
+ * 猜任何一种都是错的。返回 null 让调用方退回手选的源语言设置。
+ */
+function detectSourceText(text) {
+  var s = String(text == null ? "" : text);
+  if (!s) return null;
+  var kana = 0, han = 0, hangul = 0, latin = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c >= 0x3040 && c <= 0x30FF) kana++;              // 平假名 + 片假名
+    else if (c >= 0x4E00 && c <= 0x9FFF) han++;           // CJK 统一汉字
+    else if (c >= 0xAC00 && c <= 0xD7AF) hangul++;        // 谚文
+    else if ((c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)) latin++;
+  }
+  // 假名 / 谚文是独占性强特征：出现就一定不是中文或英语
+  if (kana > 0 && kana * 2 >= han) return "ja";
+  if (hangul > 0) return "ko";
+  if (han > 0 && han >= latin) return "zh-CN";
+  if (latin > 0) return "en";
+  return null;
+}
+
+/**
+ * 引擎返回的语言码 → 本项目使用的语言码。
+ *
+ * 各家写法的差异比想象中大：DeepL 给 "EN-US"/"ZH"（大写），
+ * 谷歌给 "zh-CN"/"en"，微软有时只给 "zh-Hans"。统一收口到这里，
+ * 别处的代码就只认一份语言码。
+ */
+function normLangCode(c) {
+  var s = String(c).replace(/_/g, "-");
+  var low = s.toLowerCase();
+  // 只到主语言的部分，用来判「是不是中文/英语/日语」这类大判断
+  var primary = low.split("-")[0];
+  if (primary === "zh") {
+    // 繁体：TW/HK/MO 或明确写了 hant
+    if (/-(tw|hk|mo)\b/.test(low) || low.indexOf("hant") >= 0) return "zh-TW";
+    return "zh-CN";
+  }
+  if (primary === "en") return "en";
+  if (primary === "ja") return "ja";
+  if (primary === "ko") return "ko";
+  // 不在我们的语言表里（俄语、法语…）：原样返回，让 cycleTargets 判定「不在组内」
+  return primary;
+}
+
+/**
+ * 各语言的 Hello World 样例：排版预览专用。
+ *
+ * 【为什么必须有真文本】预览的目的是让人判断「这个标签/分隔好不好看」，
+ * 而排版观感全在标签与正文的相对位置上。早先用「(这是英语译文)」这种占位符，
+ * 长出来的行长度是假的——真实译文可能很长，也可能短到和标签挤在一行，
+ * 用假文字预览等于没预览。
+ *
+ * 【为什么是 Hello World】它是最短的可辨识整句：中文「你好，世界」7 字、
+ * 英文 12 字符、日文 9 字、韩文 10 字，长度接近，几种语言并排时能看出
+ * 对齐效果，又不占满屏幕。
+ */
+var SAMPLE_HELLO = {
+  "zh-CN": "你好，世界",
+  "zh-TW": "你好，世界",
+  "en": "Hello, world",
+  "ja": "こんにちは、世界",
+  "ko": "안녕하세요, 세계"
+};
+
+/** 取某语言的样例句；语言不在表里就用英文，至少能看出结构 */
+function sampleOf(code) {
+  return SAMPLE_HELLO[code] || SAMPLE_HELLO["en"];
+}
+
+/**
+ * 用当前样式排一段预览。
+ *
+ * 【段数按 targets 来，不是写死两段】用户看预览是要判断「我这次的配置上屏后长什么样」。
+ * 循环中英日会产出两段译文，指定目标只设一种就只有一段——预览必须跟着变，
+ * 否则会出现「预览三行、实际两行」的错位。
+ *
+ * 【源语言那一项标成 sameAsSource】循环模式下如果某个目标正好等于源语言，
+ * 真实上屏里那一段会被标成「原文」而不是语言名。预览要复现这个行为，
+ * 不然用户会疑惑「为什么实际出来的是【原文】，预览里是【简体中文】」。
+ */
+function layoutPreview(targets, mode, style, srcLang) {
+  // 源语言未知（auto 且没识别）时用中文当样例源：中文是默认语境，
+  // 且「你好，世界」能让中英日韩四种样例都显出差异。
+  var src = (srcLang && srcLang !== "auto" && LANG_NAMES[srcLang]) ? srcLang : "zh-CN";
+  var q = sampleOf(src);
+  var res = [];
+  for (var i = 0; i < targets.length; i++) {
+    var c = targets[i].code;
+    var same = (c === src);
+    res.push({
+      code: c,
+      name: targets[i].name,
+      // 与源语言相同时用原文，正好演示「那一段会标成原文、不重复翻」
+      text: same ? q : sampleOf(c),
+      sameAsSource: same
+    });
+  }
+  // 模式归一：trilingual 与 bilingual 排版完全一致（见 effectiveMode），
+  // 不归一的话老配置里存的 trilingual 会走进不存在的分支。
+  var m = (String(mode) === "pure") ? "pure" : "bilingual";
+  return layoutUp(q, res, m, style);
+}
+function groupName(g) {
+  var list = LANG_GROUPS[g];
+  if (!list) return g;
+  var names = [];
+  for (var i = 0; i < list.length; i++) names.push(langShort(list[i]));
+  return names.join("");
+}
+
+/**
+ * 源语言手动纠正格：识别错了时直接改。
+ *
+ * 【为什么需要】自动识别对短句、专有名词、混排文本的判断经常出错
+ * （「OK」被当成英语但其实是要翻成英语的中文语境、一句日语里的英文单词）。
+ * 识别错一次，产出的整组语言就全错——而用户没法从结果上看出是识别错了，
+ * 只会觉得「翻译怎么怪怪的」。给一排可点的语言，点一下就能纠正。
+ */
+function sourcePickCells(currentSrc) {
+  var cells = [];
+  for (var i = 0; i < LANGS.length; i++) {
+    var c = LANGS[i];
+    cells.push({
+      text: (c.code === currentSrc ? "● " : "○ ") + "输入是" + c.name,
+      commit: ACTION + JSON.stringify({ __src: c.code })
+    });
+  }
+  return cells;
+}
+
+/**
  * 解析「要翻成哪几种语言」。
  *
  * 【为什么用 target + target2 两个单选，而不是一个多选】
@@ -378,25 +588,55 @@ function engineName(p) { return ENGINE_NAMES[p] || p; }
  * 「一种目标」与「两种目标（三语）」，两个单选已能完整表达，
  * 再做一套多选 UI 反而要改宿主。
  *
- * @return [{code,name}]，最多两项，且不含与源语言重复的目标
+ * 【源语言与目标语言相同时怎么办 → 用原文顶替，不删掉】
+ * 早先这里把「等于源语言」的目标直接过滤掉，理由是「翻出来就是原文，浪费」。
+ * 但三语模式下那不是浪费，那是丢语言：源=中文、目标=中文+日语时，
+ * 中文被过滤 → 面板只剩「原文 + 日语」两种语言，用户看到的就是
+ * 「我明明开了三语，中文怎么没了」。
+ * 现在这类目标的 code 保留，标 needTranslate=false：不发请求（本来也省了），
+ * 结果里直接填入原文。三语始终是三种语言，且不多花一次调用。
+ *
+ * 【多态循环模式覆盖上面两者】cycle=true 时完全由语言组决定目标集合，
+ * 忽略 target/target2 —— 那两个键退化成「循环关闭时的老行为」。
+ *
+ * @return [{code,name,needTranslate}]，最多两项；顺序与设置里的选择一致
  */
-function resolveTargets(st) {
-  var src = st.source || "auto";
+function resolveTargets(st, detectedSrc) {
+  // 源语言：优先用引擎识别出的，其次用设置里手选的
+  var declared = st.source || "auto";
+  var src = (declared === "auto" && detectedSrc) ? detectedSrc : declared;
+
+  // ── 多态循环 ──
+  if (st.cycle === "true") {
+    // 源语言未知（auto 且引擎没报）：无法排除任何一种，也无法确定该产出几段。
+    // 这时不做猜测——猜错会让用户看到「明明打的是中文，却翻出中文来」。
+    // 调用方会先发一次探测请求拿识别结果（见 renderPanel 的两段式）。
+    if (!src || src === "auto") return { needsDetect: true, targets: [] };
+    var t = cycleTargets(st.group || "cjk", src);
+    if (!t.length) return { needsDetect: false, targets: [] };
+    return { needsDetect: false, source: src, targets: t };
+  }
+
+  // ── 老路径：target / target2 两个手选目标 ──
   var out = [];
   var t1 = st.target || "zh-CN";
-  if (LANG_NAMES[t1]) out.push({ code: t1, name: langName(t1) });
+  if (LANG_NAMES[t1]) out.push({ code: t1, name: langName(t1), needTranslate: t1 !== src });
   var t2 = st.target2 || "none";
-  // 「不要第二语言」与「与第一语言相同」都跳过：重复请求同一目标是纯浪费
   if (t2 !== "none" && t2 !== t1 && LANG_NAMES[t2]) {
-    out.push({ code: t2, name: langName(t2) });
+    out.push({ code: t2, name: langName(t2), needTranslate: t2 !== src });
   }
-  // 源语言与目标相同时翻出来就是原文，直接挡住并给出可读原因
-  if (src !== "auto") {
-    var kept = [];
-    for (var i = 0; i < out.length; i++) {
-      if (out[i].code !== src) kept.push(out[i]);
-    }
-    out = kept;
+  var any = false;
+  for (var i = 0; i < out.length; i++) {
+    if (out[i].needTranslate) { any = true; break; }
+  }
+  return { needsDetect: false, source: src, targets: any ? out : [] };
+}
+
+/** 目标是否需要真的发请求（源语言相同的那一项用原文顶替） */
+function targetsToFetch(targets) {
+  var out = [];
+  for (var i = 0; i < targets.length; i++) {
+    if (targets[i].needTranslate) out.push(targets[i]);
   }
   return out;
 }
@@ -438,6 +678,9 @@ function buildRequests(provider, text, st, targets) {
   var src = st.source || "auto";
   var reqs = [];
   for (var ti = 0; ti < targets.length; ti++) {
+    // 与源语言相同的目标不发请求：结果由 collectResults 用原文填。
+    // id 仍按 ti 编号，两边下标一致，不必做偏移换算。
+    if (targets[ti].needTranslate === false) continue;
     var tgt = targets[ti].code;
     if (provider === "deepl") {
       // DeepL：body {text:[], target_lang, source_lang}，Authorization: DeepL-Auth-Key
@@ -543,11 +786,18 @@ function buildRequests(provider, text, st, targets) {
  *   部分失败时返回 errors 数组，由展示层标在对应目标上——
  *   三语显示里一种语言失败不该把另外两种也拖黑。
  */
-function collectResults(provider, ctx, targets) {
+function collectResults(provider, ctx, targets, sourceText) {
   var results = [];
   var errors = [];
   for (var ti = 0; ti < targets.length; ti++) {
     var tgt = targets[ti].code;
+    // 源语言与目标相同时不发请求（见 resolveTargets 的说明）：直接用原文填。
+    // 这一步必须在「找响应」之前，否则会去找一个根本没发出去的 id，
+    // 然后报「请求未发出」——明明一切正常。
+    if (targets[ti].needTranslate === false) {
+      results.push({ code: tgt, name: langName(tgt), text: String(sourceText == null ? "" : sourceText), sameAsSource: true });
+      continue;
+    }
     var got = null;
     var err = null;
     if (provider === "bilibili") {
@@ -618,23 +868,225 @@ function clip(text, max) {
 }
 
 /**
+ * 上屏排版：点按之后输入框里应该长什么样。
+ *
+ * 【为什么排版要跟「输出方式」走，而不是固定一种】
+ * 用户点译文这一下，想要的结果分两种场景：
+ *  - 纯翻译：原文是我不需要的东西，输入框里只该留译文，下一步直接发出去。
+ *  - 对照：我要对着原文校读，或者把两种语言一起发出去，原文必须留在里面。
+ * 两者没有对错，所以让设置里的「输出方式」同时决定上屏形状——面板上写什么，
+ * 点下去就是什么，不需要用户再记住第二套规则。
+ *
+ * 【为什么段落之间用空行】译文与原文都是自然语言，单换行在多数聊天框里
+ * 会被压成一行（Markdown 语义里单换行等于空格），对照就散架了。空行是
+ * 唯一定义明确的分段方式。
+ *
+ * 【语言标签怎么放】多语言时每段前面加「【英语】」这类短标签：
+ * 光靠「原文 / 译文 / 译文」的先后顺序，读者要自己数第几段是什么语言，
+ * 而中日文之间不加标签时甚至分不出哪段是原文。标签只在多语言时加，
+ * 单语言加标签是噪音。部分译文失败时标签仍有意义——那一段会明确写失败原因，
+ * 不会让读者以为少了一段是排版错。
+ *
+ * @param query   原文（输入框全文）
+ * @param results 译文数组 [{code,name,text,sameAsSource}]
+ * @param mode    pure | bilingual | trilingual
+ */
+/**
+ * 内置排版样式。
+ *
+ * 【为什么做成「样式」而不是几个零散开关】排版是整体观感：标签换一种括号、
+ * 分隔换一条线、原文放上还是放下，单独换一项常常比原来更难看。
+ * 把成套的组合命名存起来，用户挑一个就整体变样，不用逐项调。
+ *
+ * 【每项字段】
+ *   id      写进设置的值
+ *   label   设置页显示名
+ *   tag     标签渲染：{name} 会被替换成语言名或「原文」
+ *   sep     段与段之间的分隔串
+ *   srcFirst 原文放在最前(true)还是最后(false)
+ *   srcTag  原文那一段的标签文字（空串 = 不加标签）
+ *   sameSrcTag 与源语言相同的那段用什么标签
+ *
+ * 【为什么原文位置可选】对照阅读有两种习惯：想先看原话的人要原文在上，
+ * 想先看译文的人（尤其对照着改文案时）要原文在下。这是同一条需求的两种用法，
+ * 不是偏好——所以做成样式的一部分，而不是再开一个开关。
+ */
+var LAYOUTS = {
+  // 默认：方括号标签 + 空行分隔，原文在上。最朴素，放到任何聊天框都不刺眼。
+  bracket: {
+    label: "方括号标签（【原文】【英语】）",
+    tag: "【{name}】",
+    sep: "\n\n",
+    srcFirst: true,
+    srcTag: "【原文】",
+    sameSrcTag: "【原文】"
+  },
+  // 破折号：用「—— 英语 ——」当分隔，像小标题。视觉分隔更强，适合长段落。
+  dash: {
+    label: "破折号小标题（—— 英语 ——）",
+    tag: "—— {name} ——",
+    sep: "\n\n",
+    srcFirst: true,
+    srcTag: "—— 原文 ——",
+    sameSrcTag: "—— 原文 ——"
+  },
+  // 方头括号：日式排版常用的「■ 英语」，紧凑，不占空行。
+  square: {
+    label: "紧凑方标（■ 英语）",
+    tag: "■ {name}",
+    sep: "\n",
+    srcFirst: true,
+    srcTag: "■ 原文",
+    sameSrcTag: "■ 原文"
+  },
+  // 冒号式：语言名后直接跟冒号，正文接在同一行，最省纵向空间。
+  inline: {
+    label: "单行紧凑（英语：正文）",
+    tag: "{name}：",
+    sep: "\n",
+    srcFirst: true,
+    srcTag: "原文：",
+    sameSrcTag: "原文：",
+    inlineBody: true
+  },
+  // 原文在后：只改顺序，标签仍用方括号。给「先看译文」的用法。
+  quoteLast: {
+    label: "译文在前（原文放最后）",
+    tag: "【{name}】",
+    sep: "\n\n",
+    srcFirst: false,
+    srcTag: "【原文】",
+    sameSrcTag: "【原文】"
+  },
+  // 无标签：只有空行分隔。多语言时必须靠顺序辨认，适合只翻两种语言的场景。
+  plain: {
+    label: "无标签（仅空行分隔）",
+    tag: "",
+    sep: "\n\n",
+    srcFirst: true,
+    srcTag: "",
+    sameSrcTag: ""
+  },
+  // Markdown 引用：给支持 Markdown 的聊天框用，语言名作二级标题。
+  markdown: {
+    label: "Markdown（## 英语）",
+    tag: "## {name}",
+    sep: "\n\n",
+    srcFirst: true,
+    srcTag: "## 原文",
+    sameSrcTag: "## 原文"
+  }
+};
+
+/** 取样式定义；设置值不认识时退回 bracket，不让「填错一个词就排版崩掉」发生 */
+function layoutDef(id) {
+  return LAYOUTS[id] || LAYOUTS.bracket;
+}
+
+/**
+ * 上屏排版。
+ *
+ * @param query   输入框原文
+ * @param results [{code,name,text,sameAsSource}]
+ * @param mode    effectiveMode() 的结果（pure / bilingual）
+ * @param style   排版样式 id（LAYOUTS 的键）
+ */
+function layoutUp(query, results, mode, style) {
+  var def = layoutDef(style);
+  var multi = results.length > 1;
+  var q = trim(String(query == null ? "" : query));
+
+  // 组装译文块。多语言时才加标签——单语言加「【英语】」是纯噪音：
+  // 用户已经知道自己在翻成英语，标签只是占地方。
+  var blocks = [];
+  for (var i = 0; i < results.length; i++) {
+    var body = trim(results[i].text);
+    if (!body) body = "（" + results[i].name + " 译文为空）";
+    // 与源语言相同的那段（needTranslate=false）用 sameSrcTag：
+    // 标成【简体中文】会让读者以为这是翻译结果，实际一个字都没翻。
+    var label = results[i].sameAsSource ? def.sameSrcTag : def.tag.split("{name}").join(results[i].name);
+    if (!multi || !def.tag) {
+      // 单语言 / 无标签样式：不套标签
+      blocks.push(body);
+    } else if (def.inlineBody) {
+      blocks.push(label + body);
+    } else {
+      blocks.push(label + "\n" + body);
+    }
+  }
+
+  // 纯翻译：原文不参与，只有译文
+  if (mode === "pure") return blocks.join(def.sep);
+
+  // 原文段落：不加标签时就是纯正文；加了标签则标签独占一行（inline 样式同行）
+  var head = def.srcTag
+    ? (def.inlineBody ? def.srcTag + q : def.srcTag + "\n" + q)
+    : q;
+
+  // 原文与第一个译文完全相同（源语言就在目标里且排第一）时不重复贴：
+  // 那等于同一个段落写两遍。
+  var firstSame = results.length > 0 && results[0].sameAsSource &&
+                  trim(results[0].text) === q;
+  if (firstSame) blocks = blocks.slice(1);
+
+  if (def.srcFirst) {
+    return [head].concat(blocks).join(def.sep);
+  }
+  return blocks.concat([head]).join(def.sep);
+}
+
+/**
+ * 实际生效的排版模式：以**拿到的语言数量**为准，而不是设置里的手选值。
+ *
+ * 【为什么必须这样】「输出方式」是用户先选的，而「拿到几种语言」由目标和引擎共同决定：
+ * 选了双语但只设了一种目标 → 只有一种译文；选了三语但第二种目标没填 → 同上；
+ * 三语里某一种目标正好等于源语言 → 那一段用原文顶替（见 resolveTargets）。
+ * 早先排版直接读设置值，于是这三种情况都会出现「结果被排版吃掉」：
+ * 明明拿到了中文+日语，却因为 mode=trilingual 而进了只按双语处理的分支。
+ *
+ * 现在的规则是：模式只表达**意图**（要不要带原文），语言数量永远按实际结果来。
+ *   pure                    → 只给译文，几段就几段
+ *   其它（要带原文）           → 原文 + 所有译文，几段就几段
+ * 这样单语、双语、三语都不会因为设置不同步而少东西。
+ */
+function effectiveMode(st, results) {
+  var want = String(st.mode || "pure");
+  // 纯翻译就是纯翻译：用户明确不要原文
+  if (want === "pure") return "pure";
+  // 要原文的模式（bilingual / trilingual）在排版上完全一致：
+  // 都是「原文 + 全部译文」。区别只在于有几段译文——而那由目标决定，不由模式决定。
+  // 所以这里统一成 bilingual，让下游只判断「带不带原文」这一件事。
+  return "bilingual";
+}
+
+/**
  * 结果面板。
  *
- * 【三种显示模式】
- *  - pure       ：只给译文，一格一语言
- *  - bilingual  ：原文 + 译文 两栏对照
- *  - trilingual ：原文 + 译文1 + 译文2，三种语言逐行并列
+ * 【三种设置值，两种排版】
+ * 设置里的 pure / bilingual / trilingual 是给用户表达的意图，但真正决定
+ * 界面上有几个页签、每页几段的，是**实际拿到的语言数量**：
+ *  - 1 种译文 → 只有「译文」页，没有「对照」页（对照页里原文旁边只有一段译文，
+ *    那不是对照，是把同一句话读两遍）
+ *  - 2 种及以上 → 多出「对照」页；并且给一个「一行一语言」的并排页
+ *
+ * 【为什么不再依赖 mode 开关页签】见 effectiveMode 的说明。
+ * 现在的行为是：设什么模式都不会让结果少一段，最坏情况只是多出一个没用的页签。
  *
  * 【每一格都可单独上屏】译文按语言分成独立格子（而不是拼成一段），
  * 因为用户的下一步动作常常是「只把日语那一份发出去」。拼成一段就做不到。
+ *
+ * 【上屏 = 覆盖输入框，不是追加】见 layoutUp 与 REPLACE 的注释：
+ * 翻译的语义是「换成」，插入会把原文和译文拼在一起，用户得自己删原文。
  */
 function resultPanel(res, query, st) {
   var results = res.results || [];
   var errors = res.errors || [];
-  var mode = st.mode || "pure";
+  var mode = effectiveMode(st, results);
+  var langs = results.length;
   var srcName = st.source === "auto" ? "自动" : langName(st.source);
   var header = srcName + " → " + results.map(function (r) { return r.name; }).join(" + ");
   var MAX = 4000;
+  var upHint = mode === "pure" ? "只留译文" : "原文 + 译文";
 
   // 译文页：一格一语言，全部可上屏
   var tCells = [];
@@ -643,47 +1095,80 @@ function resultPanel(res, query, st) {
       tCells.push({ text: "⚠ " + errors[e].name + " 失败：" + errors[e].err, commit: "" });
     }
   }
-  for (var i = 0; i < results.length; i++) {
+  // 全部译文一次性上屏：多语言时用户最常做的动作是「几种都要」，
+  // 逐格点两次会把第一次的结果覆盖掉，所以给一个整包格子。
+  if (langs > 1) {
+    tCells.push({
+      text: "⤓ 全部一起上屏（" + upHint + "）",
+      commit: REPLACE + layoutUp(query, results, mode, st.layout)
+    });
+  }
+  for (var i = 0; i < langs; i++) {
     var c = clip(results[i].text, MAX);
-    // 多语言时给每段加语言名，单语言时只在底部标目标语言，省一行高度
-    if (results.length > 1) {
-      tCells.push({ text: "【" + results[i].name + "】", commit: "" });
+    // 与源语言相同的那一段标「原文」，标语言名会让读者以为这是翻译结果
+    var tag = results[i].sameAsSource ? "原文" : results[i].name;
+    if (langs > 1) {
+      tCells.push({ text: "【" + tag + "】" + (results[i].sameAsSource ? "（与源语言相同，未翻译）" : ""), commit: "" });
     }
-    tCells.push({ text: c.shown, commit: results[i].text, span: 1 });
+    // 单格上屏也按当前排版：点「日语」这一格得到「原文 + 日语」，
+    // 与整包上屏形状一致，只差语言数量。
+    tCells.push({
+      text: c.shown,
+      commit: REPLACE + layoutUp(query, [results[i]], mode, st.layout),
+      span: 1
+    });
   }
   tCells.push({
-    text: results.length > 1 ? "↑ 点任一段上屏对应译文" : "↑ 点按上屏（" + header + "）",
+    text: langs > 1
+      ? "↑ 点任一段：按当前输出方式覆盖输入框（" + header + "）"
+      : "↑ 点按覆盖输入框（" + header + "）",
     commit: ""
   });
   var tabs = [{ label: "译文", body: { type: "grid", cols: 1, cells: tCells } }];
 
-  // 对照页：原文与译文逐段并列，方便校读
-  if (mode === "bilingual" || mode === "trilingual") {
+  // 对照页：只在真的要「对照」时出现——即拿到 2 种以上译文。
+  // 只有 1 种时原文与译文上下排，读者看到的是两段同一内容的两种写法，
+  // 那是「译文页」已经给过的东西，不需要第二个页签。
+  if (mode !== "pure" && langs >= 1) {
     var qc = clip(query, MAX);
     var pCells = [];
     pCells.push({ text: "【原文】", commit: "" });
-    pCells.push({ text: qc.shown, commit: query, span: 1 });
-    for (var k = 0; k < results.length; k++) {
+    pCells.push({ text: qc.shown, commit: REPLACE + String(query) });
+    for (var k = 0; k < langs; k++) {
       var cc = clip(results[k].text, MAX);
-      pCells.push({ text: "──── " + results[k].name + " ────", commit: "" });
-      pCells.push({ text: cc.shown, commit: results[k].text, span: 1 });
+      var ktag = results[k].sameAsSource ? "原文" : results[k].name;
+      pCells.push({ text: "──── " + ktag + " ────", commit: "" });
+      pCells.push({ text: cc.shown, commit: REPLACE + layoutUp(query, [results[k]], mode, st.layout) });
     }
     tabs.push({ label: "对照", body: { type: "grid", cols: 1, cells: pCells } });
   }
 
-  // 三语：额外给一页「一行三语」，适合逐句对照阅读
-  if (mode === "trilingual" && results.length >= 2) {
+  // 「并排」页：一行一语言，适合逐句对照阅读。
+  // 触发条件改成「拿到 2 种以上」而不是「设了三语」——两者原本绑在一起，
+  // 于是设了三语但只拿到一种时，这一页永远不出现；反之设了双语却拿到两种时，
+  // 这一页又该出现却没出现。按实际结果判断，页签才跟内容对得上。
+  if (langs >= 2) {
     var lineCells = [];
-    // 源语言「自动」时标「原文」，不要把内部代号 auto 印到界面上。
     var srcTag = (st.source && st.source !== "auto") ? langShort(st.source) : "原文";
-    lineCells.push({ text: srcTag + "｜" + clip(query, 300).shown, commit: query });
-    for (var m = 0; m < results.length; m++) {
+    lineCells.push({ text: srcTag + "｜" + clip(query, 300).shown, commit: REPLACE + String(query) });
+    for (var m = 0; m < langs; m++) {
+      var mtag = langShort(results[m].code);
       lineCells.push({
-        text: langShort(results[m].code) + "｜" + clip(results[m].text, 300).shown,
-        commit: results[m].text
+        text: (results[m].sameAsSource ? "原文" : mtag) + "｜" + clip(results[m].text, 300).shown,
+        commit: REPLACE + layoutUp(query, [results[m]], mode, st.layout)
       });
     }
-    tabs.push({ label: "三语", body: { type: "grid", cols: 1, cells: lineCells } });
+    tabs.push({ label: "并排", body: { type: "grid", cols: 1, cells: lineCells } });
+  }
+
+  // 结果里只有原文一段（全目标都与源语言相同时会走到这里）：
+  // 给一句说明，让用户知道「没翻」是配置的结果，不是插件坏了。
+  if (langs === 1 && results[0].sameAsSource) {
+    tabs[0].body.cells.unshift({
+      text: "⚠ 这次没有发生翻译：唯一的目标语言与源语言相同（都是「" + langName(results[0].code) +
+            "」）。\n换个目标语言，或把源语言改成「自动识别」。",
+      commit: ""
+    });
   }
 
   return { type: "tabs", activeTab: "译文", tabs: tabs };
@@ -729,10 +1214,32 @@ function renderPanel(query, ctx) {
     // 一进面板就被悄悄改回谷歌——deeplKey/azureKey 的前置校验永远走不到。
     if (!ENGINE_NAMES[provider]) provider = "google";
     var text = trim(query);
-    var targets = resolveTargets(st);
     var mode = st.mode || "pure";
 
-    var ctrl = controlTab(provider, st, targets, mode);
+    // ── 源语言：本地字符判定，不发探测请求 ──
+    //
+    // 【为什么不再探测】net 通道是「发一次、回喂一次」。探测意味着面板要跑两轮：
+    // 第一轮发探测、第二轮发正式翻译。用户看到的是转两次圈才出结果，
+    // 而且任一轮失败就停在那儿——「卡住」的观感就是这么来的。
+    // 判定语言只需要看字符，进程内算完就发正式请求，一轮到底。
+    var declared = st.source || "auto";
+    var detected = (declared === "auto") ? detectSourceText(text) : null;
+    var resolved = resolveTargets(st, detected);
+
+    // 循环模式但判不出语言（纯数字、纯符号）：退回组内全部语言。
+    // 不猜——猜错会把中文翻成中文。宁可多给一段，也要让用户看到东西。
+    if (st.cycle === "true" && !resolved.targets.length && text) {
+      var allCodes = LANG_GROUPS[st.group || "cjk"] || LANG_GROUPS.cjk;
+      var fb = [];
+      for (var fi = 0; fi < allCodes.length; fi++) {
+        fb.push({ code: allCodes[fi], name: langName(allCodes[fi]) });
+      }
+      resolved = { needsDetect: false, source: declared === "auto" ? "auto" : declared, targets: fb };
+    }
+
+    var targets = resolved.targets;
+    var srcLang = resolved.source || declared;
+    var ctrl = controlTab(provider, st, targets, mode, srcLang);
 
     // 输入框为空：只给控制页 + 说明，不发请求
     if (!text) {
@@ -747,14 +1254,22 @@ function renderPanel(query, ctx) {
       };
     }
 
-    // 源语言 = 目标语言：翻出来就是原文，当场说清楚而不是发一次请求再显示一样的内容
+    // 没有任何可产出的目标
+    //
+    // 两种成因，提示要分开写，否则用户不知道往哪改：
+    //  循环模式：语言组里只有源语言一种（例如单语组，或组配错了）
+    //  指定模式：选的目标语言全等于源语言
     if (targets.length === 0) {
+      var why = (st.cycle === "true")
+        ? "循环范围「" + groupName(st.group || "cjk") + "」里只有「" + langName(srcLang) +
+          "」一种语言，没有别的可产出。\n换一个更大的循环范围，或把源语言改成「自动识别」。"
+        : "源语言与目标语言相同（都是「" + langName(srcLang) + "」），翻了也是原文。\n" +
+          "把源语言改成「自动识别」，或换一个目标语言。";
       return {
         type: "tabs", activeTab: "设置",
         tabs: [
           { label: "设置", body: { type: "grid", cols: 1, cells: [
-            { text: "源语言与目标语言相同（都是「" + langName(st.source) + "」），翻了也是原文。\n" +
-                    "把源语言改成「自动识别」，或换一个目标语言。", commit: "" }
+            { text: why, commit: "" }
           ].concat(ctrl.cells) } }
         ]
       };
@@ -792,7 +1307,7 @@ function renderPanel(query, ctx) {
     }
 
     // 第二轮：拼结果
-    var res = collectResults(provider, ctx, targets);
+    var res = collectResults(provider, ctx, targets, text);
     if (res.err && !res.results) {
       return {
         type: "tabs", activeTab: "设置",
@@ -817,7 +1332,7 @@ function renderPanel(query, ctx) {
  * 每项一行标题 + 若干选项格（cols=1，include 的选项一字排开太长，
  * 所以每个选项独占一格）。选项少而语义清楚，比双层弹窗好点。
  */
-function controlTab(provider, st, targets, mode) {
+function controlTab(provider, st, targets, mode, srcLang) {
   var cells = [];
 
   // 引擎
@@ -827,38 +1342,73 @@ function controlTab(provider, st, targets, mode) {
     cells.push(optCell(engineName(engines[i]), provider, engines[i], "provider"));
   }
 
-  // 第一目标语言
-  cells.push({ text: "翻成（第一语言）", commit: "" });
-  var t1 = st.target || "zh-CN";
-  for (var a = 0; a < LANGS.length; a++) {
-    cells.push(optCell(LANGS[a].name, t1, LANGS[a].code, "target"));
+  // 循环模式开关 + 语言组
+  //
+  // 【放在最上面】它是「翻译策略」层面的选择，优先级高于「翻成什么语言」：
+  // 开了循环，下面那两组目标语言就不起作用了；关掉才需要选。
+  var cycling = st.cycle === "true";
+  cells.push({ text: "翻译方式", commit: "" });
+  cells.push(optCell("多态循环（输入哪国话，就出其余各国）", cycling ? "true" : "false", "true", "cycle"));
+  cells.push(optCell("指定目标语言（自己选翻成什么）", cycling ? "true" : "false", "false", "cycle"));
+
+  if (cycling) {
+    var g = st.group || "cjk";
+    cells.push({ text: "循环范围（点选就换组）", commit: "" });
+    var groups = ["cjk", "cjkk", "zhtw"];
+    var gLabels = { cjk: "中英日", cjkk: "中英日韩", zhtw: "简繁英日" };
+    for (var gi = 0; gi < groups.length; gi++) {
+      cells.push(optCell(gLabels[groups[gi]] + " 互转", g, groups[gi], "group"));
+    }
+    // 当前这次实际会产出什么，直接写出来——比让用户自己推「组内减源语言」清楚
+    if (targets && targets.length) {
+      var outs = [];
+      for (var ti2 = 0; ti2 < targets.length; ti2++) outs.push(targets[ti2].name);
+      cells.push({
+        text: "本次输入「" + langName(srcLang) + "」→ 产出：" + outs.join(" + "),
+        commit: ""
+      });
+    }
+  } else {
+    // 第一目标语言
+    cells.push({ text: "翻成（第一语言）", commit: "" });
+    var t1 = st.target || "zh-CN";
+    for (var a = 0; a < LANGS.length; a++) {
+      cells.push(optCell(LANGS[a].name, t1, LANGS[a].code, "target"));
+    }
+
+    // 第二目标语言
+    cells.push({ text: "再翻成（第二语言，可不要）", commit: "" });
+    var t2 = st.target2 || "none";
+    cells.push(optCell("不要（只翻一种）", t2, "none", "target2"));
+    for (var b = 0; b < LANGS.length; b++) {
+      cells.push(optCell(LANGS[b].name, t2, LANGS[b].code, "target2"));
+    }
   }
 
-  // 第二目标语言（选了就变三语）
-  cells.push({ text: "再翻成（第二语言，可不要）", commit: "" });
-  var t2 = st.target2 || "none";
-  cells.push(optCell("不要（双语）", t2, "none", "target2"));
-  for (var b = 0; b < LANGS.length; b++) {
-    cells.push(optCell(LANGS[b].name, t2, LANGS[b].code, "target2"));
+  // 上屏样式：只表达「要不要带原文」，语言数量由实际结果决定
+  //
+  // 【为什么选项文案改了】原来写「三语对照（原文 + 两种译文）」，而它其实并不
+  // 决定产出几种语言——那由目标决定。用户选了「三语」但只配一种目标，
+  // 就会疑惑「为什么没有三语页」。现在选项说的是它真正管的事。
+  cells.push({ text: "上屏样式", commit: "" });
+  cells.push(optCell("只要译文", mode, "pure", "mode"));
+  cells.push(optCell("原文 + 全部译文", mode, "bilingual", "mode"));
+
+  // 排版样式：只在「带原文」或「多种语言」时才看得出效果，
+  // 但仍然一直显示——藏起来的话用户会以为这个功能不存在。
+  cells.push({ text: "排版样式（点选即时生效）", commit: "" });
+  var curLayout = st.layout || "bracket";
+  var order = ["bracket", "dash", "square", "inline", "quoteLast", "plain", "markdown"];
+  for (var li = 0; li < order.length; li++) {
+    cells.push(optCell(LAYOUTS[order[li]].label, curLayout, order[li], "layout"));
   }
-
-  // 显示样式
-  cells.push({ text: "显示样式", commit: "" });
-  cells.push(optCell("纯翻译（只给译文）", mode, "pure", "mode"));
-  cells.push(optCell("双语对照（原文 + 译文）", mode, "bilingual", "mode"));
-  cells.push(optCell("三语对照（原文 + 两种译文）", mode, "trilingual", "mode"));
-
-  // 样式与目标数不匹配时提醒（不阻止，用户可能正要去选第二语言）
-  if (mode === "trilingual" && targets.length < 2) {
+  // 给一眼预览：用真实的 Hello World 样例按当前样式排一遍。
+  // 比读选项名直观得多——标签好不好看、空行够不够，只有看到真排版才知道。
+  // 纯译文模式也给预览：多语言时标签仍然在，只是没有原文那一段。
+  if (targets && targets.length) {
     cells.push({
-      text: "⚠ 选了三语显示，但只设了一种目标语言。\n在上面「再翻成」里选一种，才会多出「三语」页。",
-      commit: ""
-    });
-  }
-  if (mode === "bilingual" && targets.length > 1) {
-    cells.push({
-      text: "提示：设了两种目标语言但选了双语显示。\n想要两种译文请选「三语对照」。",
-      commit: ""
+      text: (mode === "pure" ? "预览（只给译文）：" : "预览（按当前配置上屏后的样子）：") +
+            "\n" + layoutPreview(targets, mode, curLayout, srcLang)
     });
   }
 

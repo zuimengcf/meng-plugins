@@ -1,7 +1,7 @@
 {
   "id": "dreamworks",
   "name": "梦工厂",
-  "version": "1.2",
+  "version": "1.3",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
@@ -44,10 +44,10 @@
       "hint": "面板里也会用输入框内容优先作为城市名，输入框为空才用这里。"
     },
     {
-    "key": "currencyBase",
-    "label": "汇率默认「从」",
-    "type": "select",
-    "options": [
+      "key": "currencyBase",
+      "label": "汇率默认「从」",
+      "type": "select",
+      "options": [
         "CNY|人民币 CNY",
         "USD|美元 USD",
         "EUR|欧元 EUR",
@@ -55,27 +55,27 @@
         "GBP|英镑 GBP",
         "HKD|港币 HKD"
       ],
-    "defaultValue": "CNY",
-    "group": "金融",
-    "hint": "进面板后还可以临时改「从」和「到」，这里只是每次打开时的起点。金额从输入框取：打 100 就换 100。"
-  },
-  {
-    "key": "stockSymbols",
-    "label": "股价默认标的",
-    "type": "text",
-    "multiline": true,
-    "defaultValue": "AAPL\nMSFT\nNVDA\nTSLA",
-    "group": "金融",
-    "hint": "一行一个，也可以留空——面板里有热门列表可点选。写代码即可，6 位数字自动补 A 股后缀（600519 → 600519.SS），4 位数字自动当港股（700 → 0700.HK）。"
-  },
-  {
-    "key": "cryptoSymbols",
-    "label": "虚拟货币默认币种",
-    "type": "text",
-    "defaultValue": "bitcoin,ethereum,binancecoin,solana",
-    "group": "金融",
-    "hint": "CoinGecko 的币种 id，逗号分隔，最多 6 个。面板里有热门币列表，点一下就能加减，不用在这里手打 id。"
-  }
+      "defaultValue": "CNY",
+      "group": "金融",
+      "hint": "这里只是推荐值。打开汇率面板会先让你选「从」哪个币种（这一栏的币种会用 ★ 标出来），选完才真正取汇率。金额从输入框取：打 100 就换 100。"
+    },
+    {
+      "key": "stockSymbols",
+      "label": "股价默认标的",
+      "type": "text",
+      "multiline": true,
+      "defaultValue": "AAPL\nMSFT\nNVDA\nTSLA",
+      "group": "金融",
+      "hint": "这里只是预设清单。打开股价面板会先停在选标的页，点选完再点最下面一行才会取行情。写代码即可，6 位数字自动补 A 股后缀（600519 → 600519.SS），4 位数字自动当港股（700 → 0700.HK）。"
+    },
+    {
+      "key": "cryptoSymbols",
+      "label": "虚拟货币默认币种",
+      "type": "text",
+      "defaultValue": "bitcoin,ethereum,binancecoin,solana",
+      "group": "金融",
+      "hint": "这里只是预设清单（最多取前 6 个）。打开虚拟货币面板会先停在选币页，点选完再点最下面一行才会取行情，不用在这里手打 id。"
+    }
   ],
-  "description": "非 API 工具箱第一批四个命令：金融行情（汇率换算/虚拟货币/常用股价）、单位换算（长度/重量/温度/体积/速度/数据/面积/时间）、网页正文抓取、全球天气（三种数据源可选）。汇率读输入框金额并可指定 A→B；股价与虚拟币都带热门列表，不用背代码。"
+  "description": "非 API 工具箱第一批四个命令：金融行情（汇率换算/虚拟货币/常用股价）、单位换算（长度/重量/温度/体积/速度/数据/面积/时间）、网页正文抓取、全球天气（三种数据源可选）。联网的三个金融面板都是先选再查：进面板先让你选币种/币/标的，不替你先跑一趟。汇率读输入框金额并可指定 A→B，结果上屏时把输入框里那串计算输入换成结果，不会拼成 100100。"
 }

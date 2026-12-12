@@ -1,7 +1,7 @@
 {
   "id": "translate",
   "name": "翻译",
-  "version": "2.3",
+  "version": "2.7",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
@@ -55,8 +55,33 @@
       "hint": "如 global、eastasia。全球资源留空或填 global，区域资源填创建时选的区域。"
     },
     {
+      "key": "cycle",
+      "label": "多态循环（互转）",
+      "type": "select",
+      "options": [
+        "true|开：输入哪国话，就产出组内其他所有语言",
+        "false|关：自己指定要翻成哪几种"
+      ],
+      "defaultValue": "true",
+      "group": "语言",
+      "hint": "开启后不需要再设目标语言：源语言由引擎识别（或你手选），产出集合 = 循环范围内的语言 - 源语言。\n打中文出英文+日文，打英文出中文+日文，打日文出中文+英文，全是同一套规则。"
+    },
+    {
+      "key": "group",
+      "label": "循环范围",
+      "type": "select",
+      "options": [
+        "cjk|中英日（三种互转）",
+        "cjkk|中英日韩（四种互转）",
+        "zhtw|简繁英日（四种互转）"
+      ],
+      "defaultValue": "cjk",
+      "group": "语言",
+      "hint": "只在上面的「多态循环」开启时生效。组里有几种语言，除去源语言就该产出几种。"
+    },
+    {
       "key": "target",
-      "label": "目标语言",
+      "label": "目标语言（循环关闭时用）",
       "type": "select",
       "options": [
         "zh-CN|简体中文",
@@ -105,13 +130,29 @@
       "label": "输出方式",
       "type": "select",
       "options": [
-        "pure|纯翻译（只给译文）",
-        "bilingual|双语对照（原文 + 译文）",
-        "trilingual|三语对照（原文 + 两种译文）"
+        "pure|只要译文（不带上原文）",
+        "bilingual|原文 + 全部译文（几种语言就排几段）"
       ],
       "defaultValue": "pure",
       "group": "输出",
-      "hint": "双语 = 原文与译文逐段并列；三语 = 原文 + 两种译文，需在下面选第二种目标语言。"
+      "hint": "只表达「上屏要不要带原文」。产出几种语言由「循环范围」和实际目标决定，不受这里影响——所以不会出现「选了三语却少一段」的情况。\n点按译文会覆盖输入框全文，不是追加。"
+    },
+    {
+      "key": "layout",
+      "label": "排版样式",
+      "type": "select",
+      "options": [
+        "bracket|方括号标签（【原文】【英语】）",
+        "dash|破折号小标题（—— 英语 ——）",
+        "square|紧凑方标（■ 英语）",
+        "inline|单行紧凑（英语：正文）",
+        "quoteLast|译文在前（原文放最后）",
+        "plain|无标签（仅空行分隔）",
+        "markdown|Markdown（## 英语）"
+      ],
+      "defaultValue": "bracket",
+      "group": "输出",
+      "hint": "上屏时几段译文怎么排。只在拿到 2 种以上语言时才看得出差别（单语言不加标签，标签是噪音）。\n面板里也能直接点选，点完立刻按新样式重排。"
     },
     {
       "key": "model",

@@ -13,6 +13,10 @@
 // 区分「刚打开」与「要发请求」，避免一开面板就自动发请求（用户可能只想改设置）。
 
 var ACTION_SEND = "\uE002ACTION\uE002";
+/** 写设置通道：面板里改配置走它，宿主只校验 key 属于本插件 */
+var SETTINGS_PREFIX = "\uE003SETTING\uE003";
+/** 原样覆盖输入框（导出复制用）：不按模板求值，JSON 里的 { } 必须原样出去 */
+
 var OPEN_URL = "\uE00FOPENURL\uE00F";
 
 // 宿主通道前缀（与 PluginPanelRenderer / PluginPanelWindow 对齐）
@@ -96,6 +100,67 @@ function pickByPath(obj, path) {
   return cur;
 }
 
+/**
+ * 上屏模板求值：模板里可以引用响应 JSON 的**任意字段路径**。
+ *
+ * 【为什么单独做一套，不复用 applyVars】applyVars 服务的是请求侧：
+ * {text} / {text:url} / {text:json} 指的是「输入框内容」，含义固定。
+ * 而上屏模板要引用的是**响应体里的字段**——一言的 {from}、AI 的
+ * {choices.0.message.content}。两套占位符语义完全不同，混在一处迟早打架。
+ *
+ * 【支持写法】
+ *   {text}           pickPath 取到的那个值（没填 pickPath 时为整个响应）
+ *   {字段路径}        直接按点号路径从响应 JSON 里取，如 {from}、{choices.0.message.content}
+ *   {字段路径|默认}   取不到（或为 null）时用默认值，如 {from_who|佚名}
+ *
+ * 【取不到时怎么办】保持原样不动（跟宿主 PluginPanelEvaluator 的策略一致）：
+ * 猜一个空串会让用户看到「——」却不知道为什么，而原样留着 {from} 一眼就能
+ * 看出是字段名写错了。唯一例外是写了 | 默认值的，那是用户明确表达了兜底意图。
+ *
+ * @param tpl  模板原文
+ * @param value pickPath 取到的值（作 {text}）
+ * @param root  整个响应体解析出的对象（供字段路径取值）
+ */
+function fillCommit(tpl, value, root) {
+  var t = String(tpl == null ? "" : tpl);
+  if (t.indexOf("{") < 0) return t;
+  var out = "";
+  var i = 0;
+  while (i < t.length) {
+    var c = t.charAt(i);
+    if (c !== "{") { out += c; i++; continue; }
+    var end = t.indexOf("}", i);
+    if (end < 0) { out += t.slice(i); break; }
+    var token = t.slice(i + 1, end);
+    // 默认值分隔：取第一个 | 之前的当路径，之后整段当默认值（默认值里允许再有 |）
+    var pipe = token.indexOf("|");
+    var path = pipe >= 0 ? token.slice(0, pipe) : token;
+    var fallback = pipe >= 0 ? token.slice(pipe + 1) : null;
+    path = path.replace(/^\s+|\s+$/g, "");
+    var got;
+    if (path === "text") {
+      got = value;
+    } else if (root == null) {
+      got = undefined;
+    } else {
+      got = pickByPath(root, path);
+    }
+    if (got === undefined || got === null) {
+      if (fallback != null) {
+        out += fallback;
+      } else {
+        // 原样保留：让写错的字段名看得见
+        out += "{" + token + "}";
+      }
+    } else if (typeof got === "string") {
+      out += got;
+    } else {
+      out += JSON.stringify(got);
+    }
+    i = end + 1;
+  }
+  return out;
+}
 function prettyJson(s) {
   try { return JSON.stringify(JSON.parse(s), null, 2); }
   catch (e) { return s; }
@@ -186,7 +251,14 @@ function readApis(st) {
           endpoint: rtrim(row.endpoint),
           method: rtrim(row.method || "GET").toUpperCase(),
           headers: row.headers == null ? "" : String(row.headers),
-          bodyTemplate: row.bodyTemplate == null ? "" : String(row.bodyTemplate)
+          bodyTemplate: row.bodyTemplate == null ? "" : String(row.bodyTemplate),
+          // 解析配置逐条独立：每个接口返回的形状都不一样，全局一份必然互相踩。
+          // 空串代表「这一条不取字段 / 不美化」，是合法值，所以不能用 || 兜默认。
+          pickPath: row.pickPath == null ? "" : String(row.pickPath),
+          pretty: row.pretty == null ? "true" : String(row.pretty),
+          // 上屏模板：把取到的值做一次加工（如加书名号、只留前 N 字）。
+          // 留空 = 原样上屏。
+          commitTemplate: row.commitTemplate == null ? "" : String(row.commitTemplate)
         });
       }
       var a = parseInt(o && o.active, 10);
@@ -200,7 +272,15 @@ function readApis(st) {
       endpoint: rtrim(st.endpoint),
       method: rtrim(st.method || "GET").toUpperCase(),
       headers: st.headers == null ? "" : String(st.headers),
-      bodyTemplate: st.bodyTemplate == null ? "" : String(st.bodyTemplate)
+      bodyTemplate: st.bodyTemplate == null ? "" : String(st.bodyTemplate),
+      // 解析配置没有全局版留新版：pickPath/pretty 已彻底下移到每个接口条目。
+      // 旧配置里那两个全局键即使还留在存储里也不会被读到——manifest 已不再声明它们，
+      // 宿主下发的 settings 里就没有这两个键，读到的永远是 undefined。
+      // 与其留着一段「读不到也可能有效」的迁移代码，不如让迁移只搬家请求侧字段，
+      // 解析侧让用户在新版里按接口各填一次（旧值是全局一份，本来也无法判断该给哪条）。
+      pickPath: "",
+      pretty: "true",
+      commitTemplate: ""
     });
   }
   return { list: list, active: active };
@@ -252,27 +332,25 @@ function buildRequest(api, st, editorText) {
   if (headers === null) {
     return { error: "请求头写错了：一行一个「名称: 值」，中间要有英文冒号。\n例如 Content-Type: application/json" };
   }
-  // GET 的 ?q= 追加（老开关，保留：不想写模板变量的用户一键生效）
-  if (st.queryFromEditor === "true" && method === "GET" && rtrim(editorText)) {
-    var sep = url.indexOf("?") >= 0 ? "&" : "?";
-    url += sep + "q=" + encodeURIComponent(editorText);
-  }
+  // 输入框内容**只从模板变量流入**，不做任何隐式追加。
+  //
+  // 【为什么删掉 queryFromEditor / bodyFromEditor 两个开关】它们会让「地址和模板都
+  // 没写变量」的接口也自动带上输入框内容：一个查天气的接口，只因为用户在输入框里
+  // 留了半句话，就会被追加 ?q=半句话；一个 POST 接口会被整段输入框顶掉 body。
+  // 用户看不出是谁加的，只能以为接口坏了。
+  // 现在的规则只有一条：**模板里写了 {text} 才会拼，写成什么样就发成什么样**。
+  // 拼接方式完全归用户（{text} / {text:url} / {text:json}），插件不替他决定。
   var body;
   if (method === "GET" || method === "DELETE") {
     body = undefined;
-  } else if (st.bodyFromEditor === "true") {
-    body = editorText;
   } else {
     var tpl = String(api.bodyTemplate == null ? "" : api.bodyTemplate);
-    if (!rtrim(tpl)) {
-      // 没模板也没勾「用输入框」：发空体比发一段猜的要诚实
-      body = "";
-    } else {
-      body = applyVars(tpl, editorText);
-    }
+    // 没模板就发空体：发一段猜的内容比什么都不发更糟
+    body = rtrim(tpl) ? applyVars(tpl, editorText) : "";
   }
   return { url: url, method: method, headers: headers, body: body };
-}/** 请求摘要（一条 label，让用户发之前看清要打哪儿） */
+}
+/** 请求摘要（一条 label，让用户发之前看清要打哪儿） */
 function summaryLabel(req) {
   var line = req.method + " " + req.url;
   if (line.length > 120) line = line.slice(0, 117) + "…";
@@ -395,6 +473,216 @@ function imagePanel(img, resp, raw) {
 }
 
 /**
+ * 文字口令：在输入框里写一段 JSON，插件直接把它注册成接口配置。
+ *
+ * 【为什么是口令而不是设置页里的文本框】接口配置本质是「一堆规则」。
+ * 规则这东西可能是别人写好发给你的、也可能是从旧设备搬来的，用户手上
+ * 拿到的就是一段文本。让人开着设置页逐字抄进十个字段，是把存储格式当界面用。
+ * 所以入口就在输入框：粘进去、点面板、成了。
+ *
+ * 【口令长什么样】
+ *   #api {"name":"一言","endpoint":"https://...","pickPath":"hitokoto"}
+ *   #api [{"name":"A","endpoint":"..."},{"name":"B","endpoint":"..."}]
+ * 前缀 `#api` 是「我要建接口」的宣告。没有前缀就不动配置——
+ * 输入框里的文本常常是正要发给别人的消息，不能看到花括号就当配置吃掉。
+ */
+var CMD_PREFIX = "#api";
+var API_FIELDS = ["name", "endpoint", "method", "headers", "bodyTemplate",
+                  "pickPath", "pretty", "commitTemplate"];
+/**
+ * 从输入框全文里认出证据口令。
+ *
+ * 返回 {kind:"none"} | {kind:"bad", reason} | {kind:"ok", items, append}
+ *
+ * append 由前缀后的 `+` 控制：
+ *   #api {...}     覆盖（默认）
+ *   #api + {...}   追加
+ * 覆盖是默认的理由：口令最常用于「把这份配置装上」，不是「再加一条」。
+ * 真要追加时明确写 `+`，比默认追加后惊讶地发现旧配置被清掉安全。
+ */
+function parseCmd(text) {
+  var s = String(text == null ? "" : text);
+  var at = s.indexOf(CMD_PREFIX);
+  if (at < 0) return { kind: "none" };
+  var rest = rtrim(s.slice(at + CMD_PREFIX.length));
+  var append = false;
+  if (rest.charAt(0) === "+") { append = true; rest = rtrim(rest.slice(1)); }
+  if (!rest) return { kind: "bad", reason: "口令后面没有内容。写成： #api {\"name\":…,\"endpoint\":…}" };
+  var obj = tryJsonLoose(rest);
+  if (obj == null) {
+    return { kind: "bad", reason: "口令后面不是合法的 JSON。检查引号、逗号，或换个空行重写。" };
+  }
+  // 两种形状：单条对象 / 对象数组 / {items:[...]}
+  var arr;
+  if (obj instanceof Array) arr = obj;
+  else if (obj.items instanceof Array) arr = obj.items;
+  else arr = [obj];
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var row = arr[i];
+    if (!row || typeof row !== "object") continue;
+    var ep = rtrim(row.endpoint || row.url);
+    if (!ep) continue;
+    var item = {};
+    for (var k = 0; k < API_FIELDS.length; k++) {
+      var key = API_FIELDS[k];
+      item[key] = row[key] == null ? "" : String(row[key]);
+    }
+    item.endpoint = ep;
+    if (!rtrim(item.name)) item.name = "接口 " + (out.length + 1);
+    if (!rtrim(item.method)) item.method = "GET";
+    if (!rtrim(item.pretty)) item.pretty = "true";
+    out.push(item);
+  }
+  if (!out.length) {
+    return { kind: "bad", reason: "从句子里没读到带地址的接口。至少要有一个 endpoint（或 url）。" };
+  }
+  return { kind: "ok", items: out, append: append };
+}
+/**
+ * 宽松解析：整段先试；不行就从第一个 { 或 [ 截到最后对应的括号。
+ * 用户粘进来的常常是「配置如下：{…} 试试看」这种带前后语的话。
+ */
+function tryJsonLoose(s) {
+  var direct = tryJson(s);
+  if (direct != null) return direct;
+  var cut = -1, close = "}";
+  var iBrace = s.indexOf("{");
+  var iBracket = s.indexOf("[");
+  if (iBrace < 0 && iBracket < 0) return null;
+  if (iBrace >= 0 && (iBracket < 0 || iBrace < iBracket)) { cut = iBrace; close = "}"; }
+  else { cut = iBracket; close = "]"; }
+  var end = s.lastIndexOf(close);
+  if (end <= cut) return null;
+  return tryJson(s.slice(cut, end + 1));
+}
+function tryJson(s) {
+  try {
+    var o = JSON.parse(s);
+    return (o && typeof o === "object") ? o : null;
+  } catch (e) { return null; }
+}
+/**
+ * 把口令里的条目合进现有配置。
+ *
+ * 去重是「改名」不是「跳过」：口语令建配置常常就是要「两份几乎一样的，
+ * 其中一份换个参数」。内容照收，只把名字改到不撞（重名 → 「xxx 2」）。
+ */
+/**
+ * 接口的「身份指纹」：地址 + 方法 + 请求体 + 取值路径。
+ *
+ * 为什么不算名字：名字是给人看的标签，同一份配置在不同人手里叫法不同。
+ * 为什么会算请求体而不算请求头：请求头里的 token/UA 常被换掉，
+ * 换了 token 仍然是「同一个接口」；地址与方法一致、体一样，就是同一个调用。
+ */
+function apiFingerprint(a) {
+  return [rtrim(a.endpoint).toLowerCase(), rtrim(a.method || "GET").toUpperCase(),
+          rtrim(a.bodyTemplate), rtrim(a.pickPath)].join("\u0001");
+}
+/**
+ * 把口令里的条目合进现有配置。
+ *
+ * 【两层去重，各管各的事】
+ *   ① 内容判重：指纹（地址+方法+体+取值路径）已在配置里的，整条跳过。
+ *      这是「重复粘一次口令」最常见的后果——不跳过的话，17 条配置粘两遍
+ *      就变成 34 条，其中 17 条是同一样东西，列表直接变得没法看。
+ *   ② 名字去重：指纹不同但名字撞了的，改名（重名 → 「xxx 2」）而不是丢掉。
+ *      因为「两份几乎一样的、其中一份换个参数」是正常需求（同一个站点的
+ *      两个分类、同一个翻译地址换目标语言），名字撞了不代表内容重复。
+ *
+ * 返回 {active, items, added, skipped}：added/skipped 让确认页能如实说
+ * 「新增 N 条、跳过 M 条重复」，而不是把跳过的那几条也列出来让用户误以为都写进去了。
+ */
+function mergeApis(cfg, incoming, append) {
+  var base = append ? cfg.list.concat([]) : [];
+  var seen = {};
+  var i;
+  for (i = 0; i < base.length; i++) seen[apiFingerprint(base[i])] = true;
+
+  var merged = base.concat([]);
+  var added = 0;
+  var skipped = 0;
+  for (i = 0; i < incoming.length; i++) {
+    var fp = apiFingerprint(incoming[i]);
+    // 口令内部本身也可能有重复（拼了半天两段一样的），一并去掉
+    if (seen[fp]) { skipped++; continue; }
+    seen[fp] = true;
+    merged.push(incoming[i]);
+    added++;
+  }
+
+  var used = {};
+  for (i = 0; i < merged.length; i++) {
+    var want = rtrim(merged[i].name) || ("接口 " + (i + 1));
+    var name = want;
+    var n = 2;
+    while (used[name]) { name = want + " " + n; n++; }
+    used[name] = true;
+    merged[i].name = name;
+  }
+  if (merged.length > 50) merged = merged.slice(0, 50);
+  var active = append ? cfg.active : 0;
+  if (!(active >= 0 && active < merged.length)) active = 0;
+  return { active: active, items: merged, added: added, skipped: skipped };
+}
+/**
+ * 口令确认页。
+ *
+ * 【为什么还要确认一次】口令是「一条指令」，不是「一次点击」。
+ * 直接生效的话，输入框里那句 `#api {...}` 会连同后面的话一起被吃掉，
+ * 而用户往往只是想先看看这串东西能建成什么。
+ * 确认页把「要新建哪几条、叫什么名字、打哪个地址」先摆出来，
+ * 点一下才写盘；写盘用的是最终名字，不会出现「预览一个名、写进去另一个名」。
+ */
+function cmdPanel(cfg, cmd) {
+  if (cmd.kind === "bad") {
+    return { type: "tabs", activeTab: "口令", tabs: [
+      { label: "口令", body: { type: "grid", cols: 1, cells: [
+        { text: "⚠ 口令没读懂：" + cmd.reason },
+        { text: "写法：\n#api {\"name\":\"一言\",\"endpoint\":\"https://v1.hitokoto.cn/?encode=json\",\"pickPath\":\"hitokoto\"}\n\n多条就写成数组 [ {…}, {…} ]；追加到现有配置后面就在 #api 后加个 + 号。" },
+        { text: "← 返回接口列表", commit: ACTION_SEND + JSON.stringify({ back: 1 }) }
+      ] } }
+    ] };
+  }
+  var merged = mergeApis(cfg, cmd.items, cmd.append);
+  var payload = JSON.stringify({ active: String(merged.active), items: merged.items });
+  var cells = [];
+
+  // 全部重复：没什么可写的。这里不给「写入」按钮，
+  // 因为点了也只会把一模一样的配置再写一遍——用户会以为又加了一层。
+  if (merged.added === 0) {
+    cells.push({ text: "口令里这 " + cmd.items.length + " 条，现有配置里都已经有了，不用重复添加。" });
+    if (!cmd.append) {
+      cells.push({ text: "覆盖式口令也一样：配置里已有的不会重复写进去。只想加新条目就再用 + 号发一次。" });
+    }
+    cells.push({ text: "← 返回接口列表", commit: ACTION_SEND + JSON.stringify({ back: 1 }) });
+    return { type: "tabs", activeTab: "口令", tabs: [
+      { label: "口令", body: { type: "grid", cols: 1, cells: cells } }
+    ] };
+  }
+
+  var from = cmd.append ? cfg.list.length : 0;
+  var head = (cmd.append ? "追加 " : "新建 ") + merged.added + " 条";
+  if (merged.skipped > 0) head += "，跳过 " + merged.skipped + " 条重复的";
+  head += "，写入后共 " + merged.items.length + " 条：";
+  cells.push({ text: head });
+  for (var i = from; i < merged.items.length; i++) {
+    var a = merged.items[i];
+    cells.push({ text: "· " + a.name + "\n" + a.method + " " + a.endpoint });
+  }
+  cells.push({
+    text: "⤓ 写入 " + merged.items.length + " 条接口（点这一下就生效）",
+    commit: SETTINGS_PREFIX + JSON.stringify({ set: [
+      { key: "apis", value: payload }
+    ] })
+  });
+  cells.push({ text: "← 不写，返回接口列表", commit: ACTION_SEND + JSON.stringify({ back: 1 }) });
+  return { type: "tabs", activeTab: "口令", tabs: [
+    { label: "口令", body: { type: "grid", cols: 1, cells: cells } }
+  ] };
+}
+
+/**
  * 面板主入口。
  *
  * 【交互模型：点 a 发 a】
@@ -414,31 +702,37 @@ function renderPanel(query, ctx) {
     var act = ctx.action || {};
     var cfg = readApis(st);
 
-    // 配置为空：给一屏说明，把「怎么开始」写清楚
+    // 口令优先：输入框里写了 #api 就当指令处理，哪怕一条配置都还没有。
+    // 这个判断必须在「空配置提示」之前——空配置时它恰恰是最需要的那条路。
+    var cmd = parseCmd(editorText);
+    if (cmd.kind !== "none") return cmdPanel(cfg, cmd);
+
+    // 空配置：给一屏说明，把「怎么开始」写清楚
     if (cfg.list.length === 0) {
       return {
         type: "tabs",
         tabs: [{ label: "接口", body: { type: "grid", cols: 1, cells: [
-          { text: "还没有配置接口。", commit: "" },
-          { text: "点插件设置 → 接口列表 → 新建，填上地址、方法、请求头就能用。\n" +
-                  "可以配多个接口，面板里点哪个就发哪个。", commit: "" }
+          { text: "还没有配置接口。" },
+          { text: "两种建法：\n" +
+                  "① 设置 → 插件 → API 控制台 → 接口列表 → 新建，逐项填；\n" +
+                  "② 在输入框里写口令，再点这个面板：\n" +
+                  "   #api {\"name\":\"一言\",\"endpoint\":\"https://v1.hitokoto.cn/?encode=json\",\"pickPath\":\"hitokoto\"}" +
+                  "\n\n多条就写成 [ {…}, {…} ]；想追加到现有配置后面，在 #api 后加个 + 号。" }
         ] } }]
       };
     }
-
     // 已选定时接口：走发送/解析流程
     var idx = -1;
     if (act.index !== undefined && act.index !== null && act.index !== "") {
       idx = parseInt(act.index, 10);
     }
     if (!(idx >= 0 && idx < cfg.list.length)) idx = -1;
-
-    // ── 还没点具体接口：「接口清单」页 ──────────────────
+    // ── 还没点具体接口：「接口清单」页 ──────────────
     if (idx < 0) {
       var listCells = [];
       var head = "共 " + cfg.list.length + " 个接口";
       if (!rtrim(editorText)) head += "（输入框为空，请求将不带内容）";
-      listCells.push({ text: head, commit: "" });
+      listCells.push({ text: head });
       for (var i = 0; i < cfg.list.length; i++) {
         var a = cfg.list[i];
         var dot = (i === cfg.active) ? "● " : "○ ";
@@ -508,7 +802,7 @@ function renderPanel(query, ctx) {
     }
     // 图片检测（base64 / URL）
     var img = null;
-    var pickHint = rtrim(st.pickPath);
+    var pickHint = rtrim(api.pickPath);
     if (pickHint) {
       try {
         var pj = JSON.parse(raw);
@@ -538,7 +832,15 @@ function renderPanel(query, ctx) {
       };
     }
     // pickPath：JSON 取值；取不到就显示原文并说明原因
-    var pick = rtrim(st.pickPath);
+    //
+    // 【为什么这里读 api.pickPath 而不是全局的那一份】
+    // 每个接口返回的形状都不一样：一言是 {"hitokoto":"…"}，AI 接口是
+    // {"choices":[{"message":{"content":"…"}}]}，图片接口干脆不是 JSON。
+    // 全局只留一份取值路径时，配好一言的 hitokoto，再去用 AI 接口就取不到任何东西；
+    // 改成 choices.0.message.content，一言那条又只剩一串「路径不存在」。
+    // 用户只能每次用之前先去设置里改一遍——这不是配置，这是打地鼠。
+    // 所以解析配置跟着接口条目走：一条接口记一套，互不相干。
+    var pick = rtrim(api.pickPath);
     if (pick && raw) {
       try {
         var parsed = JSON.parse(raw);
@@ -553,10 +855,25 @@ function renderPanel(query, ctx) {
       } catch (e) {
         shown = "(响应不是 JSON，无法取字段 " + pick + ")\n\n" + raw;
       }
-    } else if (st.pretty === "true") {
+    } else if (api.pretty === "true") {
       shown = prettyJson(raw);
     }
     if (!shown) shown = "(响应为空)";
+    // 上屏内容与显示内容分开：显示可以截断 + 带提示语，上屏必须是干净的值。
+    // commitTemplate 非空时用它加工——模板里除 {text} 之外还能引用响应 JSON 的
+    // 任意字段路径，这样「引文 + 出处」这种多字段拼接才写得出：
+    //   {text}——{from}（《{from_who|佚名}》）
+    var commitText = shown;
+    if (rtrim(api.commitTemplate)) {
+      // root 必须单独解析一次：pickPath 走的是同一份响应，但它在 try 里是局部变量，
+      // 且响应可能根本不是 JSON（此时 root 保持 null，模板里只剩 {text} 可用）。
+      var rootForTpl = null;
+      if (raw) {
+        try { rootForTpl = JSON.parse(raw); } catch (eR) { rootForTpl = null; }
+      }
+      // {text} 的取值：填了 pickPath 就是取到的那个；没填就是整个显示内容
+      commitText = fillCommit(api.commitTemplate, shown, rootForTpl);
+    }
     var head2 = "HTTP " + resp.status + " · " + req.method + " · " + api.name;
     var MAX = 4000;
     var truncated = shown.length > MAX;
@@ -568,7 +885,12 @@ function renderPanel(query, ctx) {
         body: {
           type: "grid", cols: 1, cells: [
             { text: head2, commit: "" },
-            { text: display, commit: shown, span: 1 },
+            {
+              text: display,
+              // 上屏 = commitTemplate 加工后的干净内容，不含「…（共 N 字符）」这类显示提示
+              commit: commitText,
+              span: 1
+            },
             { text: truncated ? "↑ 点按上屏全文" : "↑ 点按上屏", commit: "" },
             { text: "↻ 再发一次", commit: ACTION_SEND + JSON.stringify({ send: 1, index: idx }) },
             { text: "← 换个接口", commit: ACTION_SEND + JSON.stringify({ back: 1 }) }

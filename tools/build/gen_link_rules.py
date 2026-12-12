@@ -31,8 +31,8 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-UP = os.path.join(HERE, 'upstream')
+ROOT = os.path.dirname(os.path.dirname(HERE))
+UP = os.path.join(ROOT, 'tools', 'upstream')
 RULES = os.path.join(ROOT, 'src', 'js-link', 'plugin', 'rules.json')
 
 

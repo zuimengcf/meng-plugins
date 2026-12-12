@@ -1,7 +1,7 @@
 {
   "id": "tts-voice",
   "name": "语音参数",
-  "version": "1.6",
+  "version": "1.9",
   "apiVersion": 1,
   "type": "script",
   "action": "settings",
@@ -25,15 +25,15 @@
       "key": "mttsUrl",
       "label": "mtts 服务地址",
       "type": "text",
-      "defaultValue": "http://127.0.0.1:8000",
+      "defaultValue": "http://127.0.0.1:8080",
       "group": "mtts 服务",
-      "hint": "填到端口即可，如 http://192.168.1.10:8000 ；宿主会自动补 /api/v1/synthesize。也可以直接贴完整接口地址 http://host:8000/api/v1/synthesize。mtts 与手机同一台机器时用 127.0.0.1。"
+      "hint": "填到端口即可，如 http://192.168.1.10:8080 ；宿主会自动补 /api/v1/synthesize。也可以直接贴完整接口地址 http://host:8080/api/v1/synthesize。mtts 与手机同一台机器时用 127.0.0.1。端口是 8080，不是 8000。"
     },
     {
       "key": "mttsEngine",
       "label": "引擎代码",
       "type": "dynamic",
-      "defaultValue": "gtts",
+      "defaultValue": "microsoft",
       "group": "mtts 服务",
       "hint": "点开向 mtts 拉取可用引擎列表后点选，不必手背引擎代码。若拉取失败可改「手动填写」。",
       "optionsFrom": {
@@ -54,16 +54,16 @@
       "type": "dynamic",
       "defaultValue": "",
       "group": "mtts 服务",
-      "hint": "点开向 mtts 拉取当前引擎的发音人列表后点选。留空则服务端取默认。列表为空（部分引擎无音色表）时用手动填写。",
+      "hint": "点开向 mtts 拉取当前引擎的发音人列表后点选。留空则服务端取默认。列表为空（部分引擎无音色表）时用手动填写。**mtts 开了鉴权时，下面的「访问 token」必须先填好**，否则这里只会报「未授权」。",
       "optionsFrom": {
         "url": "{mttsUrl}/api/v1/voices?engine={mttsEngine}",
         "headers": {
           "X-Auth-Token": "{mttsToken}"
         },
         "list": "voices",
-        "valueField": "ShortName",
-        "labelField": "Name",
-        "labelFallbackField": "Locale",
+        "valueField": "shortName",
+        "labelField": "name",
+        "labelFallbackField": "locale",
         "timeoutMs": 15000
       }
     },
@@ -109,11 +109,11 @@
     },
     {
       "key": "oggExt",
-      "label": "输出为 .ogg 扩展名（伪装语音，内容仍为 wav）",
+      "label": "输出为 .ogg 扩展名（伪装语音，内容仍为真实格式）",
       "type": "switch",
       "defaultValue": "false",
       "group": "输出",
-      "hint": "只影响系统 TTS 通道：合成结果是 wav，但改扩展名和 MIME 为 ogg，绕过某些应用对 wav 的拒收。mtts 通道按服务端真实格式（mp3/wav）自动判定，不受此项影响。"
+      "hint": "两条通道都生效：合成结果改扩展名为 .ogg、MIME 报 audio/ogg，绕过某些应用对 wav/mp3 的拒收。内容仍是真实格式（系统 TTS 为 wav，mtts 为服务端返回的 mp3/wav），只改了文件名和 MIME——靠文件头识别格式的播放器照常能放，严格校验扩展名的会失败。"
     },
     {
       "key": "shareFallback",
@@ -122,6 +122,22 @@
       "defaultValue": "true",
       "group": "发送",
       "hint": "直插失败时，自动弹出系统分享面板把音频交出去。关掉则只提示失败，不弹面板。"
+    },
+    {
+      "key": "previewText",
+      "label": "试听用的文本",
+      "type": "text",
+      "defaultValue": "这是一段语音试听，用来确认音色和语速。",
+      "group": "试听",
+      "hint": "点下面的「试听」时念的就是这句话。留空则用这句内置示例。想听特定文本（比如你常发的那句话、或一串数字）就填进来——用自己真正要发的内容试听，比听通用示例更有意义。"
+    },
+    {
+      "key": "preview",
+      "label": "▶ 试听当前音色",
+      "type": "action",
+      "action": "ttsPreview",
+      "group": "试听",
+      "hint": "用上面「试听用的文本」合成一段并立即播放，参数与正式发送完全一致（同一套引擎、发音人、语速、音调、输出格式），所以听到的与实际发出去的一样。播完自动删掉临时文件；连点会打断上一段。"
     }
   ],
   "description": "语音合成参数与通道：可选系统 TTS 或 mtts 服务（HTTP 合成），并设置语速、音调、发音人、输出格式与发送兜底。参数由宿主 TtsAudioCommit 读取生效。"

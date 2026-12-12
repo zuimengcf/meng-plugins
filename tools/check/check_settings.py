@@ -13,9 +13,13 @@
 """
 import io, json, os, sys, re
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src')
-SETTING_TYPES = {'switch', 'select', 'text', 'number', 'profiles', 'dynamic'}
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'src')
+SETTING_TYPES = {'switch', 'select', 'text', 'number', 'profiles', 'dynamic', 'action'}
 FIELD_TYPES = {'text', 'secret', 'select', 'multiline', 'datetime'}
+# 宿主已实现的动作白名单（对应 PluginSettingPrefs.SUPPORTED_ACTIONS）。
+# 与宿主那份必须一致：这里拦的是「插件请求了宿主没实现的动作」——
+# 那种设置项点下去只会弹「不支持」，与其装完才发现，不如打包时就报错。
+KNOWN_ACTIONS = {'ttsPreview'}
 
 # st.xxx 里 x 是数组/字符串方法，不是设置键。
 JS_BUILTIN = set('''
@@ -40,12 +44,15 @@ LEGACY_OK = {
 }
 
 # 由宿主 Kotlin 直接读的设置键（插件脚本不读，但设置页上的旋钮是真生效的）。
-# 名单对应 TtsAudioCommit / PluginPanelWindow 里的 PluginHost.settingOf(...)。
+# 名单对应 TtsAudioCommit / PluginPanelWindow / PluginSettingPrefs 里的 PluginHost.settingOf(...)。
 HOST_CONSUMED = {
     'tts-voice': {'rate', 'pitch', 'oggExt', 'shareFallback',
                   # mtts 通道：宿主 TtsAudioCommit / MttsTtsClient 直接读这 5 个键，
                   # 插件不参与（settings 型无脚本逻辑），所以只能登记在宿主侧。
-                  'ttsEngine', 'mttsUrl', 'mttsEngine', 'mttsVoice', 'mttsToken'},
+                  'ttsEngine', 'mttsUrl', 'mttsEngine', 'mttsVoice', 'mttsToken',
+                  # 试听:previewText 是试听文本，preview 是动作项本身（不存值、
+                  # 不注入沙箱），两者都由 PluginSettingPrefs.runAction 直接读。
+                  'previewText', 'preview'},
     'juxueli': {'shareFallback'},
     'stickers-tieba': {'shareFallback'},
     'barcode': {'shareFallback'},
@@ -174,9 +181,16 @@ def check_manifest(path):
                     err(w, 'profiles 首字段是 %r 属性，宿主会拿它当行名，列表里无法区分' % first.get('type'))
                 else:
                     warn(w, 'profiles 没有 name 字段，宿主列表里每行无法区分')
+        elif t == 'action':
+            # 动作型：点一下执行一件事，不存值。
+            # 动作名必须是宿主实现过并在白名单里登记过的，否则点了只会提示
+            # 「宿主不认识」——插件以为加了功能，用户看到的是坏的设置项。
+            act = s.get('action')
+            if not act:
+                err(w, 'type=action 但没声明 action（宿主不知道要执行什么）')
+            elif act not in KNOWN_ACTIONS:
+                err(w, 'action=%r 不在宿主白名单 %r 里' % (act, sorted(KNOWN_ACTIONS)))
         elif t == 'dynamic':
-            # 动态选项：选项不写死而是点开现拉。漏了 optionsFrom 就只能退化手填，
-            # url 缺 list 字段则永远解析不到列表——两种都不会报错，只会「点了没列表」。
             of = s.get('optionsFrom')
             if not isinstance(of, dict):
                 err(w, 'type=dynamic 但没声明 optionsFrom（宿主会退回手填）')

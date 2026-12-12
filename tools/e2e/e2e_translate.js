@@ -4,7 +4,7 @@
 // 真实接口连通性归 e2e_apis.js 那边的联网用例，两者分工不同。
 var fs = require('fs');
 var path = require('path');
-var SRC = path.join(__dirname, '..', 'src', 'translate', 'plugin', 'plugin.js');
+var SRC = path.join(__dirname, '..', '..', 'src', 'translate', 'plugin', 'plugin.js');
 var src = fs.readFileSync(SRC, 'utf8');
 var box = {};
 new Function('exports', src +
