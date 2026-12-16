@@ -9,6 +9,25 @@ var EXPORT = "\uE000EXPORT\uE000";
 var SETTING = "\uE003SETTING\uE003";
 var ASSET = "\uE00DASSET\uE00D";
 
+// —— 九宫格花纹画框 ——
+// 文件名必须与 src/text-to-file/plugin/ 下实际的 png 一致；它们会随插件包一起
+// 装进 files/plugins/text-to-file/，宿主按「插件目录里的文件名」读，因此不能带路径。
+//
+// 【这里是硬编码列表，不是扫目录】ScriptPlugin 里没有列目录的能力（也刻意不给：
+// 能列目录就能探测别的插件的文件）。所以清单跟着插件脚本走，加一个画框就改这里
+// 和 manifest 的 options 两处，两处对不上时面板与设置页就会给用户不同的选项。
+var FRAMES = [
+  { file: "frame-paper-gold.png", name: "复古金 · 同心圆弧角花" },
+  { file: "frame-sand-dots.png", name: "沙色点阵 · 极细双线" },
+  { file: "frame-star-purple.png", name: "紫色星芒 · 极细线" },
+  { file: "frame-music-blue.png", name: "蓝色音符 · 五线谱点缀" },
+  { file: "frame-mint-wave.png", name: "薄荷波浪 · 水滴角饰" },
+  { file: "frame-chinese-red.png", name: "中式回纹 · 暗红窗棂" },
+  { file: "frame-dark-gold.png", name: "暗夜金 · 古典卷草（配浅色字）" },
+  { file: "frame-sakura.png", name: "樱花 · 粉花簇角" },
+  { file: "frame-green-leaf.png", name: "绿叶 · 水彩藤蔓" }
+];
+
 // —— 智能识别 Markdown 语法 ——
 function looksLikeMarkdown(s) {
   var re = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|~~|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|__[^_]+__|[-*_]\s*[-*_]\s*[-*_])/;
@@ -177,13 +196,29 @@ function parseGradient(raw) {
   // 区间来源：PluginPanelWindow.kt PngStyle.fromJson（width 320..2160，
   // textSize 12..120，lineSpacing 1.0..3.0，padding 0..width/4）。
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  // 【字号基准宽度】imgFontSize 这个设置值的语义是「在 1080 宽的画布上多大」，
+  // 而不是「绝对多少像素」。
+  //
+  // 【为什么必须这样】字号原本是个绝对像素值，与宽度各管各的。于是把宽度从
+  // 1080 调到 756 时：画布窄了 30%，字还是 42px —— 字占宽度的比例从 3.9%
+  // 涨到 5.6%，一行能塞的字少了三成，行数随之增加三成，成品就变成
+  // 756×2000 那种又窄又长的竖条，读起来很难受。
+  // 用户的诉求是「把图变窄」，不是「把字变大」；这两件事被那个绝对像素
+  // 绑在了一起，是设计错误。
+  // 现在按 width / 1080 等比缩放：缩窄画布 = 整体缩小（字、行距、留白同比），
+  // 排版完全不变，只是成品尺寸变小——这才是「调宽度」该有的语义。
+  var BASE_WIDTH = 1080;
   function clampedParams() {
-    var width = Math.round(clamp(num("imgWidth", 1080), 320, 2160));
+    var width = Math.round(clamp(num("imgWidth", BASE_WIDTH), 320, 2160));
+    // 用户填的字号先按 1080 基准理解，再按实际宽度等比缩放
+    var fontAt1080 = clamp(num("imgFontSize", 42), 12, 120);
     return {
       width: width,
-      textSize: clamp(num("imgFontSize", 42), 12, 120),
+      textSize: clamp(fontAt1080 * width / BASE_WIDTH, 12, 120),
+      // 字号会变，界面要能显示真实生效值（见下方 styleBrief）
+      fontAt1080: fontAt1080,
       lineSpacing: clamp(num("imgLineSpacing", 1.5), 1.0, 3.0),
-      padding: Math.round(clamp(num("imgPadding", 64), 0, width / 4))
+      padding: Math.round(clamp(num("imgPadding", 64) * width / BASE_WIDTH, 0, width / 4))
     };
   }
   function colors() {
@@ -276,14 +311,25 @@ function parseGradient(raw) {
     if (!toks.length) return none;
     var cut = [];            // 被吃掉的颜色词区间（正文 = 原文删掉这些区间）
     var bg = "", bgGrad = null, used = false;
+    var textStartHead = 0;   // 正文起点：句首色词（连同其后横向空白）之后
     var head = insideRanges(mdSpans, toks[0].s, toks[0].e) ? null : colorTokenOf(toks[0].t);
     var from = 0;
     if (head) {                      // ① 句首 = 背景色
       if (head.grad) bgGrad = head.grad; else bg = head.hex;
-      cut.push({ s: toks[0].s, e: toks[0].e });
-      from = 1; used = true;
+      // 【连它后面的横向空白一起吞】只切掉 "red" 这两个字母，正文就从
+      // "red 你好" 变成 " 你好"——留下一个前导空格，图左上角凭空空出一格。
+      // 只吞横向空白（空格/制表/全角），不吞换行：用户可能真的把颜色词
+      // 单独写了一行（`red\n你好`），那换行是排版，吞掉会把两行并成一行。
+      var headEnd = toks[0].e;
+      while (headEnd < src.length && /[ \t\u3000]/.test(src.charAt(headEnd))) headEnd++;
+      cut.push({ s: toks[0].s, e: headEnd });
+      from = 1;
+      used = true;
+      textStartHead = headEnd;
+    } else {
+      textStartHead = 0;
     }
-    var runs = [], textStart = from ? toks[0].e : 0;
+    var runs = [], textStart = textStartHead;
     for (var i = from; i < toks.length; i++) {
       // 落在 md 标记内部的不算颜色词（见 mdRanges）
       var ct = insideRanges(mdSpans, toks[i].s, toks[i].e) ? null : colorTokenOf(toks[i].t);
@@ -313,12 +359,29 @@ function parseGradient(raw) {
     if (!body) body = runs.map(function (r) { return r.t; }).join("\n");
     return { bg: bg, bgGrad: bgGrad, runs: runs, body: body, used: used, count: cut.length };
   }
-  /** 去掉行首尾横向空白，保留换行与内部空格（用户的对齐/缩进不动） */
+  /**
+   * 切片边界的收尾：**只动换行，一个空格都不碰**。
+   *
+   * 【这里为什么会有这个函数】颜色词是从正文里"剪"掉的（`removeRanges`），
+   * 剪完之后切片的两端会落在剪口上：`你好   \nred 世界` 剪掉 red 之后，
+   * 前一片的尾巴上留着 `   \n`——那是颜色词前面的分隔空白，不是用户写的内容。
+   * 拼回整段时它还留在那儿，图上就多出一行空白。所以这里要收掉这段尾巴。
+   *
+   * 【但"收掉分隔空白"不等于"清空每一行的行首行尾"】旧实现是
+   *     .split("\n").map(l => l.replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, "")).join("\n")
+   * 它把**每一行**的首尾横向空白都删了。行首那段恰恰就是用户的缩进：
+   *     疯狂星期四 kfc
+   *         viv050
+   * 打完变成 `viv050` 顶格，五个空格和零个空格一模一样。换行是好的，
+   * 所以现象看着像"空格没占位"，很容易被当成字体问题，其实在这里就没了。
+   *
+   * 【现在的边界】横向空白（空格/制表/全角空格）是内容，一律保留；
+   * 只把**切片的尾部换行**收掉。开头换行必须留——它可能是用户特意打的空行
+   * （见第 330、340 行调用处）。首尾各一串空行的清理由 trimEdgeNewlines
+   * 单独负责，那个函数只作用于整段正文的最外层，不会伤到中间任何一行。
+   */
   function cleanSlice(s) {
-    return String(s == null ? "" : s)
-      .replace(/\r\n/g, "\n")
-      .split("\n").map(function (l) { return l.replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, ""); })
-      .join("\n");
+    return String(s == null ? "" : s).replace(/\r\n/g, "\n").replace(/\n+$/, "");
   }
   /**
    * 【换行归属：为什么不能每段都 trim 换行】
@@ -561,10 +624,24 @@ function parseGradient(raw) {
     // 背景图：传文件名，宿主从本插件目录里读（白名单见 PngStyle.fromJson）
     var bgImg = String(settings.imgBgImage || "").trim();
     if (bgImg) o.pngBgImage = bgImg;
+    // 九宫格画框：同样只传文件名。宿主自己解析那张 .9.png 的 1px 标记边，
+    // 算出四角/四边/中心九块再铺满卡片——不需要 aapt 编译，也不需要在
+    // res/drawable 里放一份（插件的图在 files/plugins/<id>/，走不到编译那一步）。
+    //
+    // 【画框与背景图互斥】画框是「铺满」语义，背景图是「等比装进去」语义，
+    // 两张一起画就是背景被画框整块盖住，白读一次文件。这里直接让画框优先，
+    // 并清掉背景图键，免得宿主读了一张看不出效果的图。
+    var frameImg = String(settings.imgFrame || "").trim();
+    if (frameImg) {
+      o.pngFrame = frameImg;
+      delete o.pngBgImage;
+    }
     // 【不传 pngMinHeight】宿主默认 0 = 高度由内容决定。
     // 早先这里按宽度 ×0.44 传了个最小高度，结果显示「晚安」两个字也撑成
     // 1080×475 的一大块，中间几个字、四周全空。文字图是内容卡片，不该有固定画框。
     // 需要固定比例（比如做统一尺寸的封面）时，装个新设置项显式传值即可。
+    // 【默认自适应】短句收缩画布、长文占满设定宽度——不强制撑满也不强制收窄，
+    // 只有显式选「固定宽度」才关掉收缩（做统一尺寸封面时用）。
     if (settings.imgFit === "off") o.pngAutoFit = "off";
     return o;
   }
@@ -572,8 +649,19 @@ function parseGradient(raw) {
   function commitFor(format) {
     // 三种文本格式也传正文：颜色指令是「这段文字该怎么呈现」的一部分，
     // 导出 txt 时把它留在文件里同样是噪音。
-    if (format !== "png") return EXPORT + JSON.stringify({ format: format, text: directive.body });
-    return EXPORT + JSON.stringify(pngParams());
+    //
+    // clear=true 时宿主在文件真正写成功之后清空输入框（见 exportVia）。
+    // 放在同一个 commit 里是因为一次点按只能发一个字符串：
+    // EXPORT 前缀已经占满，想另发一条 CLEAR 就得让用户点两下。
+    var wantClear = settings.clearAfterExport === "true";
+    if (format !== "png") {
+      var tp = { format: format, text: directive.body };
+      if (wantClear) tp.clear = true;
+      return EXPORT + JSON.stringify(tp);
+    }
+    var pp = pngParams();
+    if (wantClear) pp.clear = true;
+    return EXPORT + JSON.stringify(pp);
   }
 
   function autoFormat(t) {
@@ -622,8 +710,11 @@ function parseGradient(raw) {
   // 「我改的到底生效了吗」。把这几个值直接写在格子上，点之前的预期和点之后
   // 的结果对得上，不用去设置页反复核对。
   var cp = clampedParams();
+  // 【显示真实生效的字号】宽度不是 1080 时字号会被等比缩放，
+  // 面板上必须写缩放后的值——写设置里那个原始数字就是假预览，
+  // 用户会拿「我设的 42」去对一张实际 29 号的字，怎么看都对不上。
   var styleBrief = (cp.width + "px · " +
-    cp.textSize + "号 · " +
+    Math.round(cp.textSize) + "号 · " +
     cp.lineSpacing + "倍行距");
   cells.push({
     text: "发成图片 png（" + styleBrief + "，先看预览）",
@@ -680,6 +771,13 @@ function parseGradient(raw) {
   if (bgImgName) {
     colorBrief += "　· 背景图 " + bgImgName + "（等比缩放不裁切，盖住颜色）";
   }
+  // 画框单独报，并且说明它盖住了背景图——两者是「铺满」对「装进去」，
+  // 同时设了只有画框能看见，不说清楚就成了「我选的背景图怎么没了」。
+  var frameName = String(settings.imgFrame || "").trim();
+  if (frameName) {
+    colorBrief += "　· 画框 " + frameName.replace(/^frame-/, "").replace(/\.png$/, "") +
+      "（九宫格铺满整张卡片" + (bgImgName ? "，已盖住背景图" : "") + "）";
+  }
   // 角度只在真的用了渐变时才值得占字，否则是噪音
   if (cc.bgGrad) {
     colorBrief += "　· 角度 " + gradientAngle() + "°";
@@ -703,6 +801,25 @@ function parseGradient(raw) {
     cells.push({
       text: "✕ 去掉背景图",
       commit: SETTING + JSON.stringify({ set: [{ key: "imgBgImage", value: "" }] })
+    });
+  }
+  // 画框：设置页里是一个下拉，但用户不该为了换一个框专门跑一趟设置页。
+  // 这里直接把每一款排成一个按钮，点一下即换、即生效（重开面板就有）。
+  //
+  // 【为什么把「不用画框」也放进来】下拉里它是第一项（空值），面板上如果
+  // 只列有画框的几项，用户就找不到「撤掉」的入口——和背景图那个 ✕ 同理。
+  cells.push({ text: "🖼 花纹画框（点一款即换，四角不变形）", commit: "" });
+  FRAMES.forEach(function (f) {
+    var on = f.file === frameName;
+    cells.push({
+      text: (on ? "✓ " : "") + f.name,
+      commit: SETTING + JSON.stringify({ set: [{ key: "imgFrame", value: f.file }] })
+    });
+  });
+  if (frameName) {
+    cells.push({
+      text: "✕ 去掉画框（回到纯色/渐变/背景图）",
+      commit: SETTING + JSON.stringify({ set: [{ key: "imgFrame", value: "" }] })
     });
   }
   // 指令识别结果单独一行：让用户确认「哪些词被当成颜色剥掉了、正文最后是什么」。

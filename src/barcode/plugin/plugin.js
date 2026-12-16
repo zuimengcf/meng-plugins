@@ -757,7 +757,13 @@ function buildGenerate(query, ctx, st, res) {
     // 没有专用的「刷新」通道，而 ACTION 通道会先显示 AI 等待态，用在这里是错的。
     cells.push(head("— 关闭结果 —"));
     cells.push({ text: "返回生成页", commit: setMsg({ format: st.format }), span: 4 });
-    return { type: "grid", cols: 4, cells: cells };
+    var resModel = { type: "grid", cols: 4, cells: cells };
+    // 生成成功才清空输入框。这里是唯一“图已经画出来”的出口（上面失败分支
+    // 提前 return 掉了），所以挂在这里就够，不用再数图片格。
+    //
+    // 默认关：码图往往要连着生成几张挑一张（换码制、试配色），清了就没得选了。
+    if (st.clearAfterGen === "true") resModel.autoClear = true;
+    return resModel;
   }
 
   // ── 首屏 ──

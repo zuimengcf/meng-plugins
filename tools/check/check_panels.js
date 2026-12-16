@@ -214,6 +214,13 @@ function walk(pl) {
     }
     states++;
     stats.states++;
+    // 【字符串要 parse】renderPanel 可以返回字符串，宿主 __meng_panel_wrap__ 会 parse。
+    // net 首帧正是 JSON.stringify({type:"net",...})。直接拿字符串去审计，
+    // 会被判成「返回非对象」——那是审计器的问题，不是插件的。
+    if (typeof panel === 'string') {
+      try { panel = JSON.parse(panel); }
+      catch (e) { err(where0, '[' + cur.tag + '] 返回的字符串不是 JSON: ' + panel.slice(0, 80)); continue; }
+    }
     auditPanel(panel, where0 + ' [' + cur.tag + ']', allowed);
     if (cur.depth >= MAX_DEPTH) continue;
     transitions(panel, cur.settings).forEach(function (tr) {

@@ -84,27 +84,39 @@ function series(tasks, i) {
 
 series([
   // ── 1. 金融：汇率 USD→CNY ──
+  //
+  // 【为什么要显式给 from】汇率面板现在是「先选从哪个币种，再取表」：
+  // 没有 act.from 时它返回的是选币页（纯本地列表，一个请求都不发），
+  // 这是有意设计——不替用户猜基准。所以这条用例必须把 from 写出来，
+  // 它验的是「已经选好基准之后那一轮」的取数与解析，不是选币页。
   function (next) {
-    drive('金融·汇率 USD→CNY', 'USD CNY', { settings: {}, action: { cmd: 'fx', sub: 'rate' } },
+    drive('金融·汇率 USD→CNY', '100', { settings: {}, action: { cmd: 'fx', sub: 'rate', from: 'USD', to: 'CNY' } },
       function (final, results) {
         return results.every(function (r) { return r.status === 200; }) &&
           final && final.tabs && String(JSON.stringify(final)).indexOf('CNY') >= 0;
       }, next);
   },
   // ── 2. 金融：虚拟货币 BTC ──
+  // 同上：coin 是「已经选好了哪个币」，不写就停在选币页。
   function (next) {
-    drive('金融·币价 BTC', 'BTC', { settings: {}, action: { cmd: 'fx', sub: 'crypto' } },
+    drive('金融·币价 BTC', '', { settings: {}, action: { cmd: 'fx', sub: 'crypto', coin: 'bitcoin', go: 1 } },
       function (final, results) {
         return results.every(function (r) { return r.status === 200; }) &&
           final && final.tabs && /BTC|bitcoin/i.test(String(JSON.stringify(final)));
       }, next);
   },
-  // ── 3. 金融：股价 AAPL ──
+  // ── 3. 金融：股价 AAPL（美股必须走 us 前缀） ──
   function (next) {
-    drive('金融·股价 AAPL', 'AAPL', { settings: {}, action: { cmd: 'fx', sub: 'stock' } },
+    drive('金融·股价 AAPL', '', { settings: {}, action: { cmd: 'fx', sub: 'stock', sym: 'AAPL' } },
       function (final, results) {
-        return results.every(function (r) { return r.status === 200; }) &&
-          final && final.tabs;
+        // 【顺手验美股前缀】腾讯接口对裸 AAPL 回 v_pv_none_match，
+        // 只有 usAAPL 才有数据。URL 里少了 us 的话这里必须报错，
+        // 否则「取到了但是空面板」会被当成接口抖动混过去。
+        var urlOk = results.some(function (r) {
+          return r.status === 200 && /^v_usAAPL=/.test(String(r.body || ''));
+        });
+        return urlOk && final && final.tabs &&
+          /AAPL/.test(String(JSON.stringify(final)));
       }, next);
   },
   // ── 4. 单位换算：100 km→mi（三步点选：输入数字 → 点源 → 点目标） ──

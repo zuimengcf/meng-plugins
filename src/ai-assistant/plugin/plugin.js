@@ -30,7 +30,7 @@ var REPLACE = "\uE000REPLACE\uE000";
 // 版本横幅：必须与 manifest.json 的 version 同步。
 // 排版进首屏底部，用户一眼能确认「设备上跑的到底是哪一版」——避免改了代码却
 // 因为包没装上而反复看到旧行为，把时间浪费在错误的方向上。
-var PLUGIN_VERSION = "1.14";
+var PLUGIN_VERSION = "1.16.2";
 
 // 搜索上下文规模上限：一条结果留多少字、一共取几条。
 // 取 8 条是为了让模型有交叉印证的机会；单条 500 字足够覆盖定语与限定条件，
@@ -282,11 +282,12 @@ function buildSearchRequestEx(cfg, query, usedIdx) {
   if (pool.length) return buildPooledSearchRequest(cfg, query, usedIdx || []);
   return buildSearchRequest(cfg, query);
 }
-/** 直抓链接正文用的端点视图：池里找第一家带地址的 AnySearch/自定义（兼容 /extract），没有用原 settings */
+/** 直抓链接正文用的端点视图：池里找第一家支持 extract 的（AnySearch/自定义/Tavily），没有用原 settings */
 function extractCfgOf(cfg) {
   var pool = parseSearchPool(cfg);
   for (var i = 0; i < pool.length; i++) {
-    if ((pool[i].provider === "anysearch" || pool[i].provider === "custom") && pool[i].url) {
+    var pp = pool[i].provider;
+    if ((pp === "anysearch" || pp === "custom" || pp === "tavily" || pp === "deepseek") && (pool[i].url || pp === "tavily" || pp === "deepseek")) {
       return poolCfg(cfg, pool[i]);
     }
   }
@@ -1038,6 +1039,16 @@ function extractEndpoint(cfg) {
     }
     return "https://api.deepseek.com/v1/tools/fetch";
   }
+  // 【Tavily 有官方正文接口】POST https://api.tavily.com/extract（不是 /search/v1/extract）。
+  // 之前这里只认 anysearch/custom/deepseek，用户选 Tavily 开「抽取网页正文」
+  // 要么静默不抽，要么把 searchUrl 当 base 拼出 /search/v1/extract 这种
+  // 不存在的路径。官方端点与 search 一样是根路径下的一级路径。
+  if (p === "tavily") {
+    var tvUrl = (cfg.searchUrl || SEARCH_BASE_URL.tavily).trim().replace(/\/+$/, "");
+    // 用户可能填完整 search 端点 / 裸根 / 带了 /extract，都归一到官方端点
+    if (/\/extract$/i.test(tvUrl)) return tvUrl;
+    return tvUrl.replace(/\/search$/i, "") + "/extract";
+  }
   // 【博查 / 智谱 / 秘塔 / SearXNG 没有官方正文接口】不要硬凑端点：
   // 拼一个不存在的 URL 只会白白吃掉宿主一轮请求和 8 个请求槽里的一个。
   if (p !== "anysearch" && p !== "custom") return "";
@@ -1047,6 +1058,11 @@ function extractEndpoint(cfg) {
   // 用户可能把 searchUrl 填成完整端点或镜像根，两种情况都能推出 extract
   if (/\/v1\/search$/i.test(base)) return base.replace(/\/search$/i, "/extract");
   if (/\/v1$/i.test(base)) return base + "/extract";
+  // 【防呆】custom 中转填的是 Tavily 官方地址时，别拼出 /search/v1/extract：
+  // Tavily 根本没有这个端点，请求必然 404，还占一轮配额。
+  if (/api\.tavily\.com/i.test(base)) {
+    return base.replace(/\/search$/i, "").replace(/\/v1\/extract$/i, "") + "/extract";
+  }
   return base + "/v1/extract";
 }
 
@@ -1096,11 +1112,20 @@ function buildExtractRequests(cfg, body, urls) {
   var k = (cfg.searchKey || "").trim();
   if (k) hdr["Authorization"] = "Bearer " + k;
   var reqs = [];
-  // 【请求体也按家分叉】AnySearch extract 与 DeepSeek fetch 的入参不同：
+  // 【请求体也按家分叉】各家的 extract/fetch 入参不同：
   //   anysearch/custom: {"url":"…"}
-  //   deepseek        : {"url":"…"}  ← 同为单个 url，可共用
-  // 保留分叉结构是为了以后接真正的批量协议（如 Tavily 的 urls 数组）时不必重写循环。
-  var isDeepseek = (cfg.searchProvider === "deepseek");
+  //   deepseek        : {"url":"…", format:"markdown"}
+  //   tavily          : {"urls":["…"]}  ← urls 是**数组**，且 api_key 在 body 不在头。
+  //     Tavily 一次能抽多篇，这里干脆把所有 url 合并成一个请求，
+  //     宿主请求槽省下 N-1 个；响应按 results[] 逐条取回。
+  var p = cfg.searchProvider;
+  if (p === "tavily") {
+    var body = { urls: urls };
+    if (k) body.api_key = k; // Tavily 认证在 body；Authorization 头它不认
+    reqs.push({ id: "extract0", method: "POST", url: ep, headers: hdr, body: JSON.stringify(body) });
+    return reqs;
+  }
+  var isDeepseek = (p === "deepseek");
   for (var i = 0; i < urls.length; i++) {
     reqs.push({
       id: "extract" + i,
@@ -1125,9 +1150,32 @@ function parseExtracted(responses) {
     if (r.status !== 200) continue;
     var d;
     try { d = JSON.parse(r.body || ""); } catch (e) { continue; }
-    // 【各家的正文包在不同层】AnySearch 放在 d.data 里，DeepSeek fetch 直接放顶层。
+    // 【各家的正文包在不同层】AnySearch 放在 d.data 里，DeepSeek fetch 直接放顶层，
+    // Tavily extract 放在 d.results[]（每条 {url, raw_content, content}）。
     // 原来一律读 d.data，DeepSeek 的正文会被读成空串，然后在下面的
     // `if (!content) continue;` 里被静默丢掉 —— 抽过了、也返回 200、就是没内容。
+    if (Array.isArray(d.results)) {
+      // Tavily extract：{ results:[{url, raw_content, content}], failed_results:[…] }
+      // raw_content 只有请求时带 include_raw_content 才有，content 是截断摘要——取长者。
+      for (var ri = 0; ri < d.results.length; ri++) {
+        var tr = d.results[ri] || {};
+        var tContent = String(tr.raw_content || tr.content || "").trim();
+        if (!tContent) continue;
+        var tTitle = String(tr.url || "").trim();
+        tContent = tContent.replace(/\n{3,}/g, "\n\n").trim();
+        if (tContent.length > EXTRACT_KEEP_CHARS) {
+          tContent = tContent.substring(0, EXTRACT_KEEP_CHARS) + "\n…（正文过长已截断）";
+        }
+        if (total + tContent.length > EXTRACT_TOTAL_CHARS) {
+          tContent = tContent.substring(0, Math.max(0, EXTRACT_TOTAL_CHARS - total));
+          if (!tContent) break;
+          tContent += "\n…（总预算已满，后续正文略）";
+        }
+        total += tContent.length;
+        parts.push("【正文】" + tTitle + "\n" + tContent);
+      }
+      continue;
+    }
     var data = (d.data && (d.data.content || d.data.title)) ? d.data : d;
     var title = String(data.title || "").trim();
     var url = String(data.url || "").trim();
@@ -2335,6 +2383,23 @@ function imageGenRespOf(responses) {
  * 结果页要把这件事说清楚并给出原文——否则用户看到一张和输入框里那句话不大一样的图，
  * 会以为模型跑偏了，而实际上是优化器把描述补全了。
  */
+/** 这一帧模型里有没有图片（imageData 或 image 文件名）。生图成功与否的唯一判据。 */
+function modelHasImage(m) {
+  if (!m) return false;
+  var cells = (m.cells || []);
+  // tabs 形态也兜一下：生图结果目前是 grid，但换个排版不该让判据失效
+  if (m.tabs) {
+    for (var t = 0; t < m.tabs.length; t++) {
+      var body = m.tabs[t].body || {};
+      cells = cells.concat(body.cells || []);
+    }
+  }
+  for (var i = 0; i < cells.length; i++) {
+    if (cells[i] && (cells[i].imageData || cells[i].image)) return true;
+  }
+  return false;
+}
+
 function imageGenResult(resp, original, finalPrompt) {
   var promptNote = [];
   if (finalPrompt && original && finalPrompt !== original) {
@@ -2610,7 +2675,18 @@ var feature = action.feature;
       var oResp0 = imgPromptRespOf(responses);
       var orig0 = (query || "").trim();
       var fin0 = oResp0 ? refinedImagePrompt(settings, oResp0, orig0) : orig0;
-      return imageGenResult(imageGenRespOf(responses), orig0, fin0);
+      var imgModel = imageGenResult(imageGenRespOf(responses), orig0, fin0);
+      // 生成成功才清空输入框：按「这一帧里到底有没有一张图」判断，
+      // 而不是靠函数内部各分支自己记得挂——imageGenResult 有三条出口
+      // （网络错误 / HTTP 错误 / 只回链接 / 回了 b64），只有后面两条算拿到东西，
+      // 前两条走 err()，里面一个图片格都没有。数图片格比逐个改出口更难漏。
+      //
+      // 【为什么清空要在插件侧判断】开不开是用户在这个插件设置里的选择，
+      // 成没成要看这一帧有没有图。宿主两样都不知道，它只负责「收到就清」。
+      if (settings.clearAfterGen === "true" && modelHasImage(imgModel)) {
+        imgModel.autoClear = true;
+      }
+      return imgModel;
     }
     var prompt = (query || "").trim();
     if (!prompt) {

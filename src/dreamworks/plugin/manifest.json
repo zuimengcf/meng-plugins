@@ -1,11 +1,46 @@
 {
   "id": "dreamworks",
   "name": "梦工厂",
-  "version": "1.3",
+  "version": "1.15",
   "apiVersion": 3,
   "type": "script",
   "action": "panel",
   "hooks": [],
+  "commands": [
+    "梦工厂",
+    "dw",
+    "dreamworks",
+    "金融",
+    "fx",
+    "行情",
+    "单位",
+    "unit",
+    "换算",
+    "网页",
+    "web",
+    "抓取",
+    "天气",
+    "weather",
+    "解析",
+    "parse",
+    "pixiv",
+    "推文",
+    "x",
+    "tweet",
+    "推特",
+    "壁纸",
+    "girl",
+    "妹子图",
+    "汇率",
+    "rate",
+    "币价",
+    "crypto",
+    "虚拟货币",
+    "股价",
+    "stock",
+    "美股",
+    "股票"
+  ],
   "icon": "auto_fix_high",
   "priority": 100,
   "net": {
@@ -75,7 +110,74 @@
       "defaultValue": "bitcoin,ethereum,binancecoin,solana",
       "group": "金融",
       "hint": "这里只是预设清单（最多取前 6 个）。打开虚拟货币面板会先停在选币页，点选完再点最下面一行才会取行情，不用在这里手打 id。"
+    },
+    {
+      "key": "nsfwMode",
+      "label": "内容分级",
+      "type": "select",
+      "options": [
+        "off|关闭（不标注、不过滤）",
+        "mark|标注（默认，且不主动取成人内容）",
+        "allow|标注 + 放开过滤",
+        "hide|标注 + 隐藏整站成人源"
+      ],
+      "defaultValue": "mark",
+      "group": "图站",
+      "hint": "off 与 allow 都不在请求层过滤，区别是 allow 允许 wallhaven 用 apikey 取 NSFW、booru 站带上 rating:e；hide 额外把整站成人的源整块从选源页收起。写真站（lovecutes/knitbid）没有分级字段，只能标注提示，无法请求层过滤。"
+    },
+    {
+      "key": "wallhavenKey",
+      "label": "wallhaven API Key",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "图站",
+      "hint": "在 wallhaven.cc 的账号设置里生成。不带 key 也能搜，但 purity=111（含 NSFW）会被服务端降级成只回 SFW，所以要看 NSFW 必须有 key。填了之后走 /api/v1/search 官方接口，比抓详情页稳。"
+    },
+    {
+      "key": "wallhavenCookie",
+      "label": "wallhaven Cookie",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "图站",
+      "hint": "选填。用于让 w./th. 子域的缩略图与原图带上登录态（有些图未登录会回 404）。整段 Cookie 粘进来即可，主域与 w./th. 三个 host 一起生效。"
+    },
+    {
+      "key": "pixivToken",
+      "label": "Pixiv access_token",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "图站",
+      "hint": "最省事的一种登录：只填 token 值，不用整段头。填了走 app-api.pixiv.net（官方 App 通道），字段最全、能读受限作品；token 会过期，失效时解析页会提示 401。内置 client 换 token 的路已被 Pixiv 封（918 不正なOAuthクライアント），只能填你自备的。"
+    },
+    {
+      "key": "pixivCookie",
+      "label": "Pixiv Cookie",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "图站",
+      "hint": "可选。填 PHPSESSID 的值或整段 PHPSESSID=xxx 都行，走网页 ajax 接口。只要浏览器还登着就一直有效，但拿不到 R-18 与部分字段。与 access_token 同时填时优先用 token。"
+    },
+    {
+      "key": "yandereCookie",
+      "label": "yande.re Cookie",
+      "type": "text",
+      "secret": true,
+      "defaultValue": "",
+      "group": "图站",
+      "hint": "选填。yande.re 未登录也能搜，但部分标签与 rating:e 需要登录态才回内容。整段 Cookie 粘进来即可。"
+    },
+    {
+      "key": "autoCopyCaption",
+      "label": "自动复制说明文字",
+      "type": "switch",
+      "defaultValue": "true",
+      "group": "分享",
+      "hint": "分享或点图发图时，把正文/标题自动放进剪贴板。微信、QQ 收图不读文字，发完图粘一下就能补上； Telegram 等自己会带文字，嫌重复可以关掉。关掉后只通过分享面板自带的文字槽位传递。"
     }
   ],
-  "description": "非 API 工具箱第一批四个命令：金融行情（汇率换算/虚拟货币/常用股价）、单位换算（长度/重量/温度/体积/速度/数据/面积/时间）、网页正文抓取、全球天气（三种数据源可选）。联网的三个金融面板都是先选再查：进面板先让你选币种/币/标的，不替你先跑一趟。汇率读输入框金额并可指定 A→B，结果上屏时把输入框里那串计算输入换成结果，不会拼成 100100。"
+  "description": "【1.13】解析入口合并：面板上原本有「万能解析（Pixiv）」与「推文解析（X）」两个格子，现在只剩一个「解析」——粘什么链接进去都行，插件自己认站（Pixiv 作品号 5–12 位、X 推文号 15–25 位，两条正则的位数区间不重叠，不会误判；fixupx/fxtwitter/vxtwitter/fixvx 镜像域名与 /i/status 短链一并认）。认出来就直接发请求，不再多一次「⤓ 解析这个作品」的确认；认不出就给提示页，不替用户发一个必然 404 的请求。`.解析 <链接>` 同样两种链接都接。「推文」仍是独立命令（`x`/`tweet`/`推特`），老用户敲惯了不动。「妹子图」改名「定向抓取」：这些站不是「随机给你一张」，是按你给的源 + 分类 + 关键词去指定站点取，随机只是其中一种取法。**没有**为它新增命令名——它背后是「选源 → 选分类 → 可能再搜词」一条长流程，从输入框敲一个命令也只能落到「选源」页，跟点一下格子完全等价。旧名「壁纸/girl/妹子图」三条保留为别名。另修一处死链：写真站（4khd/lovecutes/knit.bid）没有标签体系，只有路径分类，若把关键词虚拟分类 @kw 传进去会拼出 `https://www.4khd.comundefined`——现在直接明说该源不支持关键词，并列出可搜的五个源。 【1.12】多图与影音：一个链接解析出的图不再一次只给一张。Pixiv 与 X 推文都改成一屏铺满 9 张（三行三列），点哪张发哪张原图；作品超过 9 张时按屏翻页（标「1–9」「10–18」而不是逐张页码）。这一版的缩略图改由宿主直接按地址下载，不再占插件的联网请求配额——原来每轮只取一张的瓶颈就在这里（宿主单轮上限 8 条，9 张会整条被丢弃）。GIF 与视频一律走系统分享：X 的 GIF 其实是无声 mp4，与视频同路处理；视频按 URL 里的分辨率挑最高清的一档，不会错拿 480p 预览或 m3u8 流清单。Pixiv 动图（ugoira）是一串需要转码的帧，不在这里合成，面板会标出「动图」并给一格作品页链接。 非 API 工具箱第一批四个命令：金融行情（汇率换算/虚拟货币/常用股价）、单位换算（长度/重量/温度/体积/速度/数据/面积/时间）、网页正文抓取、全球天气（三种数据源可选）。联网的三个金融面板都是先选再查：进面板先让你选币种/币/标的，不替你先跑一趟。汇率读输入框金额并可指定 A→B，结果上屏时把输入框里那串计算输入换成结果，不会拼成 100100。 新增「推文解析」：贴 X/推特 链接（含 fixupx、fxtwitter、vxtwitter 镜像域名与 /i/status 短链）直接用 fxtwitter 公共接口拿正文、作者与图片，走图发原图。两个解析器都改成「面板显缩略图、点图发原图」，并各自多一个「分享原图（带说明）」按钮：把原图连同标题/作者/链接一起交给系统分享。 图站部分新增：抓取源分级四档（off/mark/allow/hide），标 🔞 为整站成人、⚠ 为部分内容可能成人；danbooru/yande.re/wallhaven 按 rating / purity 在请求层过滤；wallhaven 改走 /api/v1/search 官方接口（免 key 可用，带 key 才能取 NSFW）；Pixiv 支持 access_token（app-api 通道）与 Cookie（网页通道）两种登录态。 【1.11】命令入口：manifest.commands 声明 33 个命令名（含中文别名如「解析」「抓取」「股价」「汇率」），输入框敲「.股价 AAPL」「。解析 <链接>」再点「更多」直接落到那一页，不必先过七宫格。同一功能可有多个名字（股价/股票/美股/stock），用户不必去记插件内部管它叫什么。命令后面的参数会被当成本页的第一个操作数（股价 AAPL → 直接取行情），认不出时照常回列表页让人选，不猜市场。【1.10】tag 同义词映射：插件目录新增 data.json（4,835 词条的中日英对照表，宿主当 __DATA__ 注入），随机壁纸每个图源分类页顶部多一格「🔍 搜「你输入框里的词」」。三套写法分开处理：booru 站换 ASCII 下划线（碧蓝档案→blue_archive，可数名词优先复数，cat_ears 而不是已弃用的 cat_ear）；wallhaven 的 q 是全文检索，要空格分词（blue archive、cat ears、kimono，下划线在那儿搜不出东西）；pixiv 换日文写法且日文汉字优先（泳装→水着 36 万条，不追 みずぎ 这种 411 条的冷门假名）。多词按最长片段优先匹配（blue archive 不会被拆成两个词），空格即 AND。映射结果直接显示在按钮上与标签页上，不悄悄改词。"
 }

@@ -47,6 +47,9 @@ LEGACY_OK = {
 # 名单对应 TtsAudioCommit / PluginPanelWindow / PluginSettingPrefs 里的 PluginHost.settingOf(...)。
 HOST_CONSUMED = {
     'tts-voice': {'rate', 'pitch', 'oggExt', 'shareFallback',
+                  # 发送/导出后清空输入框：宿主 TtsAudioCommit.deliver 成功后直接读，
+                  # 插件 settings 型无脚本逻辑，只能登记在宿主侧。
+                  'clearAfterSend',
                   # mtts 通道：宿主 TtsAudioCommit / MttsTtsClient 直接读这 5 个键，
                   # 插件不参与（settings 型无脚本逻辑），所以只能登记在宿主侧。
                   'ttsEngine', 'mttsUrl', 'mttsEngine', 'mttsVoice', 'mttsToken',
@@ -56,8 +59,14 @@ HOST_CONSUMED = {
     'juxueli': {'shareFallback'},
     'stickers-tieba': {'shareFallback'},
     'barcode': {'shareFallback'},
-    'dreamworks': {'shareFallback'},
+    'dreamworks': {'shareFallback',
+                   # 分享/直插时把说明文字写进剪贴板，由宿主 PluginPanelWindow
+                   # 的 copyCaptionForShare 直接读（插件脚本不参与）。
+                   'autoCopyCaption'},
     'text-to-file': {'shareFallback'},
+    # link-tools 的短链展开开关由宿主 Kotlin 直接读（ShortLinkResolver.SETTING_TOGGLE），
+    # 插件脚本不参与——展开逻辑整个在宿主侧，插件只是声明 shortLink:true 并提供设置项。
+    'link-tools': {'expandShortLink'},
 }
 
 errors, warns, checked = [], [], 0
@@ -228,7 +237,12 @@ def check_manifest(path):
         warn(here, 'manifest 声明了 %r 但没人读（插件不读、宿主的 HOST_CONSUMED 也没列）' % k)
     # 反向：读了没声明的 key → 宿主不注入，读到 undefined
     allow = LEGACY_OK.get(pid, set())
-    for mm in re.finditer(r'\bst\.([A-Za-z_][A-Za-z0-9_]*)', src):
+    # 只认「独立的 st.xxx」：前面不能紧贴标识符字符或点号。
+    # 之前的写法 \bst\. 会把 m.st.b、last.st.code 这类**命名空间访问**也算进来——
+    # text-to-file 里的 st 是正则匹配出的样式对象（p.st / m.st），与 ctx.settings
+    # 毫无关系，于是报了 4 条 st.b / st.i / st.s / st.code 的假警告。
+    # 检查器的意义是「挡住真的 undefined」，噪声多了就没人看警告了。
+    for mm in re.finditer(r'(?<![\w.$])st\.([A-Za-z_][A-Za-z0-9_]*)', src):
         n = mm.group(1)
         if n in JS_BUILTIN or n in seen or n in allow: continue
         warn('%s' % here, 'plugin.js 读 st.%s 但 manifest 未声明（读到 undefined）' % n)

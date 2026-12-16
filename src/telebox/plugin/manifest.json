@@ -1,0 +1,261 @@
+{
+  "id": "telebox",
+  "name": "TeleBox 命令",
+  "version": "2.4",
+  "apiVersion": 1,
+  "icon": "send",
+  "priority": 20,
+  "type": "script",
+  "action": "panel",
+  "ui": "frame",
+  "hooks": [],
+  "net": {
+    "enabled": true,
+    "timeoutMs": 15000
+  },
+  "commands": [
+    "calc",
+    "c",
+    "算",
+    "pangu",
+    "pg",
+    "b64encode",
+    "b64e",
+    "b64decode",
+    "b64d",
+    "urlencode",
+    "urle",
+    "urldecode",
+    "urld",
+    "rev",
+    "反转",
+    "mode",
+    "md",
+    "crazy4",
+    "kfc",
+    "zhijiao",
+    "jiao",
+    "diss",
+    "祖安",
+    "fadian",
+    "发电",
+    "yinglish",
+    "weather",
+    "天气",
+    "w",
+    "hitokoto",
+    "一言",
+    "httpcat",
+    "猫",
+    "jupai",
+    "举牌",
+    "bizhi",
+    "壁纸",
+    "zpr",
+    "二次元",
+    "cosplay",
+    "cos",
+    "javdb",
+    "av",
+    "help",
+    "帮助",
+    "bin",
+    "卡头",
+    "epic",
+    "限免",
+    "news",
+    "新闻",
+    "rate",
+    "汇率",
+    "ip",
+    "moyu",
+    "摸鱼",
+    "quote",
+    "语录"
+  ],
+  "settings": [
+    {
+      "key": "people",
+      "label": "语录人物模板",
+      "type": "profiles",
+      "group": "人物",
+      "defaultValue": "",
+      "hint": "一套人物 = 昵称 + 头衔 + 头像 + 名字色 + 主题。写 .quote 苏东坡: 正文 时自动套用同名模板，不必每次手写头衔。模板里的空项表示「不设」，会沿用命令行/默认值。",
+      "fields": [
+        {
+          "key": "name",
+          "label": "昵称（命令行里写这个）",
+          "type": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "badge",
+          "label": "头衔（右上角小药丸）",
+          "type": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "avatar",
+          "label": "头像来源",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            "auto|跟随默认档",
+            "1|档 1",
+            "2|档 2",
+            "3|档 3",
+            "tmp|临时槽",
+            "none|不画头像"
+          ]
+        },
+        {
+          "key": "color",
+          "label": "名字色（#RRGGBB，留空自动）",
+          "type": "text",
+          "defaultValue": ""
+        },
+        {
+          "key": "theme",
+          "label": "主题",
+          "type": "select",
+          "defaultValue": "",
+          "options": [
+            "|跟随默认（紫）",
+            "紫|紫",
+            "黑|黑",
+            "灰蓝|灰蓝",
+            "深红|深红",
+            "茶|茶",
+            "天蓝|天蓝",
+            "海蓝|海蓝",
+            "亮灰|亮灰",
+            "米白|米白",
+            "淡蓝|淡蓝",
+            "淡紫|淡紫",
+            "淡粉|淡粉",
+            "淡黄|淡黄"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "avatar1",
+      "label": "语录头像·档 1",
+      "type": "text",
+      "group": "头像",
+      "hint": "头像图片文件名（放在插件目录）。用 .quote set 1 从相册选图导入，一般不手填。"
+    },
+    {
+      "key": "avatar2",
+      "label": "语录头像·档 2",
+      "type": "text",
+      "group": "头像",
+      "hint": "第二套头像。.quote set 2 导入。"
+    },
+    {
+      "key": "avatar3",
+      "label": "语录头像·档 3",
+      "type": "text",
+      "group": "头像",
+      "hint": "第三套头像。.quote set 3 导入。"
+    },
+    {
+      "key": "avatarTmp",
+      "label": "语录头像·临时",
+      "type": "text",
+      "group": "头像",
+      "hint": "临时槽：只在 .quote t <名>: <文> 时用一次，下次不带 t 就回到档位头像。"
+    },
+    {
+      "key": "avatarSel",
+      "label": "当前头像档",
+      "type": "select",
+      "defaultValue": "1",
+      "group": "头像",
+      "options": [
+        "1|档 1",
+        "2|档 2",
+        "3|档 3",
+        "none|不用头像"
+      ],
+      "hint": "生成语录图时默认用哪一档。none = 不画头像。有同名人物模板时，模板里的头像设定优先。"
+    },
+    {
+      "key": "quoteTheme",
+      "label": "默认主题",
+      "type": "select",
+      "defaultValue": "紫",
+      "group": "出图",
+      "options": [
+        "紫|紫",
+        "黑|黑",
+        "灰蓝|灰蓝",
+        "深红|深红",
+        "茶|茶",
+        "天蓝|天蓝",
+        "海蓝|海蓝",
+        "亮灰|亮灰",
+        "米白|米白",
+        "淡蓝|淡蓝",
+        "淡紫|淡紫",
+        "淡粉|淡粉",
+        "淡黄|淡黄"
+      ],
+      "hint": "命令行没写主题、人物模板也没指定时用这个。优先级：命令行 > 模板 > 这里。"
+    },
+    {
+      "key": "quoteWidth",
+      "label": "图片宽度（像素）",
+      "type": "number",
+      "defaultValue": "800",
+      "min": 320,
+      "max": 2160,
+      "step": 100,
+      "group": "出图",
+      "hint": "整张图宽。发聊天窗 800 够清楚；做封面或要放大看就 1200～1600。太宽在手机预览里会被缩得很小。"
+    },
+    {
+      "key": "quoteTextSize",
+      "label": "正文字号（像素）",
+      "type": "number",
+      "defaultValue": "34",
+      "min": 12,
+      "max": 120,
+      "step": 2,
+      "group": "出图",
+      "hint": "相对整张图的比例。字号大 = 字少也占满屏（适合短句）；字号小 = 能塞下长文，但发出去要放大看。"
+    },
+    {
+      "key": "quoteWall",
+      "label": "加背景墙（气泡外那层暗底）",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "出图",
+      "hint": "关＝四周透明，贴到聊天/白底网页上像原生气泡。开＝带一整块深色底，做封面、九宫格拼图时用。"
+    },
+    {
+      "key": "quoteFormat",
+      "label": "导出格式",
+      "type": "select",
+      "defaultValue": "webp",
+      "group": "出图",
+      "options": [
+        "webp|WebP（体积小）",
+        "png|PNG（无损、带透明）"
+      ],
+      "hint": "WebP 同画质体积约小一半，微信/QQ 都认；要放进需要 PNG 的地方（部分编辑器、印刷）再切 PNG。"
+    },
+    {
+      "key": "quoteMaxH",
+      "label": "单图最高（宽度的几倍）",
+      "type": "number",
+      "defaultValue": "6",
+      "min": 3,
+      "max": 12,
+      "step": 1,
+      "group": "出图",
+      "hint": "长文会把图拉得很高，超过这个倍数就缩字重排。6 倍适合一般段落；整篇长文想看完整就调 10～12。"
+    }
+  ],
+  "description": "输入框写「.calc 1+1」点「更多」，面板第一帧就是结果，点一下把结果换进输入框。移植自 TeleBox-Next-Plugins 中不依赖聊天上下文的部分：四则运算、盘古之白、Base64/URL 编解码、反转、Markdown 标记、语料类（疯狂星期四/祖安/发电/掷茭/英式中文），以及十五条联网命令（含语录图本地绘制）（天气/一言/猫图/举牌/壁纸/二次元/cos/番号/卡头/Epic限免/每日新闻/汇率/IP归属/摸鱼日报/语录图）。命令名由宿主剥掉前缀后交进来，插件只拿干净参数。"
+}

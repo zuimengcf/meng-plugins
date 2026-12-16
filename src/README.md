@@ -68,10 +68,12 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 
 | 类别 | 规则 |
 |---|---|
-| 固定文件 | `manifest.json`、`plugin.js`、`rules.json`、`pinyin.json`、`data.json`、`README.md`、`README.txt`、`LICENSE`、`LICENSE.txt` |
-| 词典 | `dict*.txt` |
+| 固定文件 | `manifest.json`、`plugin.js`、`rules.json`、`pinyin.json`、`data.json`、`README.md`、`README.txt`、`LICENSE`、`LICENSE.txt`、`dict.txt` |
+| 自绘图标 | `icon.xml`（固定名，Android vector，≤1MB）或 `icon.png`（普通图片规则） |
+| 词典 | `dict*.txt`，如 `dict_cn.txt`、`dict_hot.txt`，数量不限 |
 | 图片 | `png`/`jpg`/`jpeg`/`webp`/`gif`，文件名限 `[A-Za-z0-9_-]`，平铺包根，不能有子目录 |
 | 动画贴纸 | `[A-Za-z0-9_-]+.tgs` |
+| 音效 | `mp3`/`wav`/`ogg`/`m4a`，文件名限 `[A-Za-z0-9_-]`，平铺包根 |
 
 单条目 ≤256MB，总和 ≤512MB。zip 条目使用固定时间戳，源码不变则产物字节级不变。`.bak`、`.swp`、`.DS_Store` 等杂项既破坏可复现性也会导致拒装，打包脚本会自动排除。
 
@@ -95,6 +97,8 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 | `net` | object | — | `{"enabled":true,"timeoutMs":15000}`，见 6.7 |
 | `rimeLua` | object[] | `[]` | 从 Rime lua 数据生成词典，见 6.9 |
 | `statusAreaHide` | string[] | `[]` | 从「更多」面板隐去被接管的条目，见 6.11 |
+| `shortLink` | bool/object | `false` | 粘贴前展开短链，见 6.12 |
+| `commands` | string[] | `[]` | 输入框里 `.calc 1+1` 这类命令的入口名，见 6.13 |
 
 `description` 宿主不读取。
 
@@ -289,12 +293,47 @@ function renderPanel(query, ctx) {
 | `image` | string | 插件目录内的文件名，画成图片格 |
 | `imageHeight` | int | 图片格固定高度（dp）。原图 512–1024px 的二维码必须给值，否则会把键盘顶掉 |
 | `imageData` | string | base64 图片数据，不需要落盘 |
-| `imageExt` | string | `imageData` 的扩展名，默认 `png`，单张上限 4MB |
+| `imageExt` | string | `imageData` 的扩展名，只认 `png`/`jpg`/`jpeg`/`webp`，默认 `png`，解码后单张上限 24MB |
+| `imageUrl` | string | 远端图片地址，只认 `http://` / `https://`；渲染层后台下载画缩略图 |
+| `imageRef` | string | 下载 `imageUrl` 时带的 Referer，只认 `http://` / `https://`，非法值静默置空 |
+| `copyText` | string | 图片格的说明文字。点图时连同图片一起写剪贴板（图片格、`imageUrl` 格、`imageData` 格都认） |
+| `icon` | string | 画成「图标 + 文字」竖排格，见下 |
+| `pluginId` | string | `icon` 取哪个插件的自带图标；缺省用当前插件 |
+| `webviewUrl` | string | 内嵌真 WebView 加载该页（人机验证用），只认 `http://` / `https://` |
+| `webviewHeight` | int | WebView 格高度（dp），默认 260，夹在 120–480 |
+
+`imageUrl` 格子的 `commit` 可以覆盖点按行为，常见用法是**显示缩略图、点按发原图**：
+
+```js
+// grid 节点：{ cols: 3 }；每格一个 imageUrl
+{ imageUrl: thumb,                       // 小图，面板能铺几十张
+  imageRef: "https://www.pixiv.net/",    // pximg 不带 Referer 必 403
+  imageHeight: 150, span: 1,
+  commit: "\uE007IMGURL\uE007" + JSON.stringify({ url: full, ref: "https://www.pixiv.net/" }) }
+```
+
+**多图一定要走 `imageUrl`，别发 net 请求逐张取。** 宿主 `net` 单轮只有 8 个请求，
+且超限时整条 net 指令**作废**（不是截断，一个请求都不发）；而 `imageUrl` 的下载
+发生在渲染层，**不占联网请求配额**。一个 20 页的 Pixiv 作品，走 net 要 20 轮才看得完，
+走 `imageUrl` 是 9 张一屏、0 个请求。
+
+**`copyText` 与 `cap` 不是一回事**：`copyText` 是格子自带的说明文字，宿主在**点图片那一刻**
+就写进剪贴板（不需要插件在 commit 里传任何东西）；`cap` 是 IMGURL / IMGSHARE 参数里的说明文字，
+同样在点按那一刻写剪贴板。两者选一个即可，`copyText` 更省事（不用拼 JSON）。
+
+**`icon` 格子**：画成「图标在上、文字在下」的竖排格，用来做插件入口（收纳盒）。`icon` 先找
+`pluginId` 那份插件的 `icon.xml` / `icon.png`，再查宿主内置名（见 3 节 icon 列表），全落空退回
+拼图图标——不会画出空白格。`commit` 为空时是纯展示格。
+
+**`webviewUrl` 格子**（v1.6）：内嵌真 WebView，用于 CF Turnstile / reCAPTCHA 这类**只有真浏览器
+环境才能通过**的人机验证。挑战通过后宿主把 Cookie 存进插件会话表，并提交
+`\uE010WEBOK\uE010` 回调插件，插件据此重跑抓取。该格子同样受联网授权约束：插件未授权时
+画一行说明而不是空白。
 
 提交通道由宿主按后缀判定：
 
 - `.tgs` → 文件通道，按文件附件提交
-- 位图后缀 / `imageData` → 图片通道，按图片内容插入，要求目标 App 声明支持该类型
+- 位图后缀 / `imageData` / `imageUrl` → 图片通道，按图片内容插入，要求目标 App 声明支持该类型
 
 ### 6.4 ctx
 
@@ -302,7 +341,11 @@ function renderPanel(query, ctx) {
 
 | 字段 | 类型 | 何时有 | 说明 |
 |---|---|---|---|
-| `query` | string | 总是 | 输入框全文 |
+| `query` | string | 总是 | 输入框全文；**从命令入口进来时是剥掉前缀与命令名后的参数**，见 6.13 |
+| `cmd` | string | 命令入口 / 输入框命中本插件命令时 | 命令名，已转小写，见 6.13 |
+| `arg` | string | 同上 | 命令之后的原样参数串（已 trim，保留内部空白） |
+| `argv` | array | 同上 | `arg` 按空白切分的结果 |
+| `cmdPrefix` | string | 同上 | 用户实际敲的前缀 `.` `/` `。` |
 | `results` | array | 带 `dict_*.txt` 时 | 词典查询结果，见 6.8 |
 | `settings` | object | 声明 settings 时 | 键 → 值，值一律字符串 |
 | `settings._once` | object | 有单次授权时 | 见 4 节 |
@@ -338,6 +381,49 @@ function renderPanel(query, ctx) {
 | `\uE00AACT\uE00A` + `{"id":N}` | 翻转 fcitx 状态 action | 引擎开关 |
 | `\uE00BCODE\uE00B` + JSON | 生成 / 识别码图 | 见 6.10 |
 | `\uE00DASSET\uE00D` + `{"key":"logo"}` | 拉起选择器，图落进插件目录并把文件名写回设置 | 选 logo / 背景图 |
+| `\uE006IMGDATA\uE006` + `{"data":"<base64>","ext":"png"}` | base64 落盘到 `gen/` 后按图片直插 | 生图结果 |
+| `\uE001IMAGE\uE001` + 文件名 或 `{"name":"x.jpg","cap":"…"}` | 插件目录内的图片按图片内容直插；`cap` 写剪贴板 | 贴纸 / 已落盘的图 |
+| `\uE005FILE\uE005` + `{"name":"x.tgs"}` | 插件目录内的文件按**文件附件**提交 | 动画贴纸 / 任意文件 |
+| `\uE00ESOUND\uE00E` + 文件名 | 播一次插件目录内的音效（mp3/wav/ogg/m4a），不上屏 | 音乐键盘 |
+| `\uE00FOPENURL\uE00F` + URL | `ACTION_VIEW` 交给系统浏览器/播放器，只认 http/https | 外链、视频页 |
+| `\uE010WEBOK\uE010` + JSON | WebView 挑战通过后的回喂（插件据此重跑抓取） | 人机验证后续 |
+| `\uE011TODOFORM\uE011` + JSON | 拉起顶部小表单窗，用户填完回传 | 待办 / 提醒 |
+| `\uE012REPLACERAW\uE012` + 文本 | **按字节**全量替换输入框，不求值占位符 | 译文回填 |
+| `\uE013CLEAR\uE013` | 清空输入框（`commitText("")` 失败时用 `deleteSurroundingText` 兜底） | 生图后清提示词 |
+| `\uE014OPENPLUGIN\uE014` + 插件 id | 直接打开另一个插件的面板 | 收纳盒类插件 |
+| `\uE015UNTUCK\uE015` | 把被收纳的插件全部放回状态区 | 收纳盒类插件 |
+| `\uE007IMGURL\uE007` + `{"url":"…","ref":"…","cap":"…"}` | 下载该地址 → 直插输入框；`cap` 自动写入剪贴板 | 点按缩略图发原图 |
+| `\uE008IMGSHARE\uE008` + `{"url":"…","urls":["…",…],"ref":"…","cap":"…","name":"…"}` | 下载后**拉起系统分享面板**，`cap` 作文本一起交出 | 分享图片 / GIF / 视频 / 音频 / 多图 |
+
+`IMGURL` 与 `IMGSHARE` 的分工是**「插进来」vs「发出去」**，不是两种图片格式：
+前者把字节提交进当前输入框，图会随输入框内容一起发；后者是 `ACTION_SEND`，
+让用户选目标 App。用户在推文解析里点「分享视频」，要的是后者。
+
+`IMGSHARE` 收的不只是图（v1.12 起）：字节按魔数判 PNG/JPEG/GIF/WebP/MP4/MOV/M4V/WebM/MP3，
+上限从 24MB 放宽到 **64MB**（分享只是把文件交出去，不用解码成位图，24MB 会让两分钟的视频发不出去）。
+认不出格式就报不支持，**不按 `.jpg` 兜底落盘**。`cap` 的落地效果取决于接收端——
+`ACTION_SEND` 只有一个 `EXTRA_TEXT`，微信/QQ 可能拆成两条或直接丢，这不是宿主能控制的。
+
+**多文件分享（v1.13）**：参数里除了 `url`（单文件，老契约不变），还可以给 `urls` 数组——
+一次下载多个文件后走 `ACTION_SEND_MULTIPLE` 整组交出。数组上限 **9 个**、单个文件仍限 64MB，
+只认 http/https。`name`（可选）作为这组文件的语义名（歌名/标题）：单文件直接用它当文件名
+（歌名 —— 歌手.mp3），多文件自动加序号前缀（`1of3_标题`），不传则回退 `gen_<哈希>_<字节>`。
+宿主在拉起分享面板前会把 `cap` 自动写入系统剪贴板——微信/QQ 不读 `EXTRA_TEXT`，发完图
+直接在输入框粘贴即可。
+
+**`autoCopyCaption` 设置项（可选，默认 `true`）**：插件在 manifest 的 `settings` 里声明
+`{"key":"autoCopyCaption","type":"switch","defaultValue":"true"}` 后，用户就能关掉上面这个
+「自动写剪贴板」的行为。理由是剪贴板是全局副作用：Telegram 之类本来就会带文字，写剪贴板只是
+把用户原先复制的东西顶掉。值为 `"false"` 时宿主完全不碰剪贴板，只走 Intent 的文字槽位；
+未声明该键的插件按开处理，行为与旧版一致。`IMGURL` / `IMGSHARE` / 直插失败转分享三条路径
+共用这一个开关。
+**复制发生在点按那一刻，与这张图最后怎么出去无关（v1.15）**：`cap` 的写入剪贴板放在解析出
+参数之后、下载之前。所以点第一张、第二张、第九张都一样会复制；下载失败、图片插不进输入框、
+转成分享面板，文字也都已经在剪贴板里。如果交给「插入成功后再复制」，第二张图往往会因为
+前一张已经在输入框里而走到别的分支，用户看到的就是「只有第一张复制了」。
+顺带 `\uE007IMAGE\uE007`（本地图，直接从插件目录读文件）也接受同样写法：
+`\uE007IMAGE\uE007` + `{"name":"gen\/x.jpg","cap":"…"}`。传纯文件名（老契约）时不含文字，
+行为与旧版完全一致。
 
 RAW 的用途：默认点按会把 `{editor}` `{count}` `{time}` `{rand}` `{caret}` 当模板换成实时值。外部数据回填时，源数据本身可能就含 `{"count": 3}` 这类字符串，求值后上屏的就不是原内容，且不报错。凡属外部数据回填的，一律走 RAW。
 
@@ -397,16 +483,24 @@ function renderPanel(query, ctx) {
 |---|---|
 | 单轮请求数 | 8 |
 | 单请求体 | 2MB |
-| 单响应体 | 4MB |
+| 单响应体 | 32MB |
 | 轮次上限 | 5 |
 | 单请求超时 | 默认 15s，上限 60s |
 | 返回形状 | `[{id, status, body}]`，`status = 0` 表示失败 |
 
-回喂时整包 `ctx` 的 UTF-8 字节数限制在 8MB 的 80% 以内。超出时宿主截断 `body`（先截历史响应，再逐级截最后一条），`id` 与 `status` 始终保留，脚本状态机照常推进。被截断的 `body` 末尾带说明。
+**单轮 8 条、超了整条作废**：`requests` 长度超过 8 时宿主不是截断前 8 条，而是让整条 net 指令失效
+（`parseDirective` 返回 null，按普通模型渲染）。一次发 9 条的结果是一条都不发、插件看到空的
+`netResponses`——看起来像「网络挂了」，其实是自己把自己关了。
+
+要一屏显示多张图，别拿 net 去逐张取，走 **`imageUrl` 格子**（6.3）：那是渲染层下载，不占这里
+的配额，20 张图 0 个请求。net 通道留给「必须拿到文本/JSON 才能决定下一步」的场合。
+
+回喂时整包 `ctx` 的 UTF-8 字节数限制在 64MB 的 80% 以内（约 51MB）。超出时宿主截断 `body`（先截历史响应，再逐级截最后一条），`id` 与 `status` 始终保留，脚本状态机照常推进。被截断的 `body` 末尾带说明。
+
+轮次也不是无限：最多 5 轮。5 轮走完脚本还在要 net，宿主直接给诊断面板，写明轮次已用完与最后一个请求的状态——
+插件拿不到第 6 次机会，所以「先查一次拿到作品号，再查一次拿页列表，再逐页取图」这种链式写法在页数多的时候必然中途断掉。
 
 URL、头、体全部由插件构造，宿主只转发。
-
-5 轮用尽而脚本仍在要 net 时，宿主返回诊断面板，写明轮次已用完与最后一个请求的状态。
 
 连通性测试：`menus` 里 `type: "probe"` 的项点一下调 `probe(ctx)`，写法与 `renderPanel` 相同（同样可返回 net 指令并跑完整轮循环），但返回纯文本给设置页展示。`probe` 未定义时显示「插件未实现 probe()」。
 
@@ -547,6 +641,128 @@ ctx.actions.forEach(a => {
 - 不含 `*` → 全等，或按 `-<pattern>` 后缀匹配
 
 仅在插件 Enabled 时生效；插件停用或不兼容时条目自动回到「更多」。
+
+## 6.12 短链展开（shortLink）
+
+声明后，宿主在**粘贴管线之前**把文本里的短链换成它一跳之后的目标地址：
+
+```json
+{ "shortLink": true }
+```
+
+也接受对象写法 `{"shortLink": {"enabled": true}}`，与 `net`/`dict` 的声明风格一致。
+
+| 约束 | 说明 |
+|---|---|
+| 只跟一跳 | `instanceFollowRedirects=false`，读到第一个 `Location` 就停，不递归 |
+| 不访问目标 | 解析出的地址**只作为文本**写回待上屏内容，宿主不去请求它 |
+| 域名白名单 | 只认 `t.cn` `b23.tv` `xhslink.com` `bit.ly` 等已知短链服务，野域名不动 |
+| 预算 | 单请求 700ms、整次 1400ms、最多展开 2 条，超时静默放弃（粘贴照常上屏原文） |
+| 上限 | 输入超过 4096 字符直接放弃 |
+
+**为什么由插件声明、实现放在宿主**：脚本层没有网络能力（联网只能靠 `net` 指令，只有面板渲染与 `probe` 两条路径会处理），而粘贴管线是 100ms 级同步链，塞不进一次 HTTP 往返。
+
+**开关语义**：本插件未启用、被熔断时短链不会展开。统计记在声明者名下（`calls`/`avgMs`），失败不计入 `consecutiveFailures`，一次网络抖动不会把插件熔断。
+
+**宿主不认识任何插件 id**：谁声明谁生效，取第一个可用者。
+
+## 6.13 命令入口（commands）
+
+声明本插件接管的命令名。用户在输入框里敲 `.calc 1+1` 后点「更多」，宿主**直接打开这个插件的面板**，而不是弹面板列表。
+
+```json
+{
+  "action": "panel",
+  "hooks": [],
+  "commands": ["calc", "c"]
+}
+```
+
+### 前缀
+
+`. ` `/` `。` 三者等价。`。` 是中文标点下敲 `.` 得到的结果，用户心里的意思仍是「点」——让他为了用插件去切一次中英标点，是宿主在给用户出难题。
+
+```text
+.calc 1+1        ← 英文句号
+/calc 1+1        ← 斜杠
+。calc 1+1       ← 中文句号
+```
+
+### 宿主剥命令，插件只拿参数
+
+这是整个机制的核心：**前缀和命令名不会进到 `ctx` 里**。
+
+```js
+function renderPanel(ctx) {
+  // 用户敲的是「.calc 1+1」，这里拿到的：
+  ctx.cmd        // "calc"      命令名（已转小写）
+  ctx.arg        // "1+1"       命令之后的原样参数串
+  ctx.argv       // ["1+1"]     按空白切分
+  ctx.cmdPrefix  // "."         用户实际敲的前缀（要复述命令时用）
+  ctx.query      // "1+1"       命令入口下 query 也是参数，不含前缀与命令名
+}
+```
+
+**为什么必须由宿主剥**：沙箱里没有 `require`，公共切分函数无法共享。若各插件自己切，`.天气 北京` 与 `.天气北京` 在不同插件里的行为就会不一致（支不支持无空格、全角空格算不算分隔符），而这种不一致对用户是纯粹的困惑。规则只能有一份，且在宿主。
+
+### 误吞防护
+
+宿主只在**首字符是字母或 `_`** 时才认定这是命令：
+
+| 输入 | 是否命令 | 原因 |
+|---|---|---|
+| `.calc` `.天气` `.crazy4` `.git-pr` `.mp3` | ✅ | 首字符是字母 |
+| `.5` `.25` `.3元` | ❌ | 首字符是数字（小数、价格） |
+| `...` `。。。` `……` | ❌ | 第二字符仍是标点（省略号） |
+| `/` `/2` | ❌ | 单独斜杠、斜杠后接数字 |
+| `/sdcard/x` | ⚠️ 语法上是命令 | 但没插件注册 `sdcard` → 照常弹「更多」 |
+| `好。明天见` | ❌ | 前缀不在开头 |
+
+取舍是「宁可漏判、不可误吞」：漏判时用户看到「没反应」，误吞时他看到「打不出我要的字」。
+
+### 匹配规则
+| 规则 | 说明 |
+|---|---|
+| 大小写不敏感 | `.Calc` 与 `.calc` 同一条 |
+| 全等匹配，不做前缀 | `.calc2` 不命中 `calc` |
+| **重复即双方都不工作** | 两个插件都声明 `c` 时，**谁都不响应**这条命令，宿主弹出「`c` 被 A、B 同时声明」。见下 |
+| 只在启用时生效 | 插件被停用/熔断/不兼容时命令不响应，「更多」照常弹面板 |
+| `ui:"free"` 不参与 | 自由绘制面板宿主不渲染，路由过去也是空白 |
+
+#### 为什么重复不挑一个赢家
+
+早先这里写的是「最长别名优先」，那是错的，已经删掉。任何仲裁规则都会让用户遇到同一类情况：
+
+| 仲裁规则 | 用户看到的现象 |
+|---|---|
+| 先装先得 | 装了个新插件，`.c` 突然换了个去处 |
+| 最长别名优先 | 插件作者多写两个字，`.c` 就换了主人 |
+| 后装覆盖 | 卸掉新插件，`.c` 又变回去 |
+
+三种都**不可见、不可预期、不可复现**：同一个 `.c` 今天打开计算器、明天打开别的，用户找不到任何迹象解释为什么。冲突时直接作废，并把人名点出来——用户能自己去关掉一个，那是有解的；猜赢家则是把问题藏起来。
+
+代价是插件作者必须先查一遍再命名。换来的是**任何一次点按的去向都是确定的**：要么去 A，要么去 B，要么明确告诉你撞了。
+
+冲突只影响撞名的那一条：A 还声明了 `calc`，那条照常可用。
+
+
+### 点按重渲染时参数仍在
+
+面板里点一次格子会重渲染。宿主在每次重渲染时都会把 `cmd`/`arg`/`argv` 重新带上，所以「输入 `.calc 1+1` → 面板显示 `2`」之后点一下「复制」，参数不会丢。
+
+### commands 里写什么
+
+| 写法 | 结果 |
+|---|---|
+| `"calc"` | ✅ 注册 `calc` |
+| `" calc "` | ✅ trim 后注册 |
+| `".calc"` / `"/calc"` | ✅ 前缀被去掉（有人会照用法写） |
+| `""` `"   "` | ❌ 空串丢弃 |
+| `"calc 1+1"` | ❌ 含空格，是「用法」不是「命令名」，整条丢弃 |
+| `5` `null` `{}` | ❌ 非字符串丢弃 |
+| `["calc","Calc"]` | ✅ 去重后只剩 `calc` |
+
+写错不会让插件装不上：坏项被丢弃，其余字段照常解析。
 
 ## 7. 粘贴变换插件（hooks: ["PasteTransform"]）
 
@@ -737,6 +953,7 @@ var rules = (typeof __RULES__ !== "undefined" && __RULES__) || [];
 | `"1.6"` | 1006000 |
 | `"1.9.3"` | 1009003 |
 | `"1.11"` | 1011000 |
+| `"1.12"` | 1012000 |
 
 整数比较保证 `1.10 > 1.9`，不会出现字典序错位。
 
@@ -785,6 +1002,8 @@ hook 的可用性由 `apiVersion` 决定，见 3 节。
 | quick 开关不在「更多」里 | `type` 不是 `switch` |
 | 词典无结果 | 文件名不匹配 `dict*.txt`；`q` 为空；`panelMax` 过小 |
 | 图片格不显示 | 文件名不在插件目录里，或 `imageHeight` 把格子撑出屏幕 |
+| `imageUrl` 格子全是空框 | 图床要 Referer（pximg 不带必 403）→ 加 `imageRef`；地址不是 `http(s)://` 会被静默置空 |
+| 一屏只出了一张图 | 逐张发 net 请求且超过 8 条 → 整条指令作废，改走 `imageUrl` 格子 |
 | 联网永远失败 | manifest 未声明 `net`，指令被忽略 |
 
 沙箱没有日志输出通道。调试方式是把中间值画成 label 或格子显示在面板上：
@@ -804,7 +1023,9 @@ function renderPanel(query, ctx) {
 
 ## 14. 参考插件
 
-19 个官方插件各有侧重。
+`plugin-packages/src/` 下有 **18** 个官方插件，各侧重不同。另有 3 个**宿主内置**插件
+（`auto-pair`、`repeater`、`tuck-box`）以 Kotlin 实现、随 APK 编译，不在这份目录里，
+`.meng` 包也无法覆盖它们（同 id 的包会被拒装）。
 
 | 目录 | 包 id | 侧重 |
 |---|---|---|
@@ -813,8 +1034,6 @@ function renderPanel(query, ctx) {
 | `smart-dict` | `smart-dict` | 12 个 `dict_*.txt` 分类词典 + `defSearch` 释义反查 + REPLACE 通道点按替换 |
 | `smart-phrases` | `smart-phrases` | 定式文：把 `query` 当变量嵌进句式，格子显示拼好的成品句。纯 JS 内置词表 |
 | `art-symbols` | `art-symbols` | 纯 JS 数据面板：536 行内联字符表，无 `data.json`。两级 tabs 的写法参考 |
-| `repeater` | `repeater` | 最短的面板插件（46 行）：读 `query`、乘倍数、走 REPLACE |
-| `auto-pair` | `auto-pair` | KeyCommit 成对输入：五字段规则表，`action` 也是 `panel` 但只声明 `KeyCommit` |
 | `text-to-file` | `text-to-file` | EXPORT 通道：按内容猜格式，导出 txt / md / html |
 | `stickers-tieba` | `stickers-tieba` | 93 张 webp + `__DATA__` 清单 + 图片格子 |
 | `juxueli` | `juxueli` | GIF 表情包：21MB 图片资产，`__DATA__` 里写 pack 分组 |
@@ -827,5 +1046,9 @@ function renderPanel(query, ctx) {
 | `music-keyboard` | `music-keyboard` | KeySound 敲键发声：26 键固定音阶 + 其余随机，四种采样音色（apiVersion 4） |
 | `todo` | `todo` | 提醒 + 打卡：`profiles` 待办清单 + toast/弹窗样式 |
 | `translate` | `translate` | 多引擎翻译：谷歌/必应/bilibili/DeepL/Azure + 多态循环 + 术语表 |
+| `telebox` | `telebox` | 语录卡 / 图片卡片生成：CODE 通道绘制 + 多套主题与配色，`profiles` 存卡片模板 |
 
-上表中声明非空 `hooks` 的有四个：`auto-pair` 为 `["KeyCommit"]`，`link-tools` 与 `text-tools` 为 `["PasteTransform"]`，`music-keyboard` 为 `["KeySound"]`。其余 15 个写 `"hooks": []`，只在被点开时执行。
+上表中声明非空 `hooks` 的有三个：`js-link`（`["PasteTransform"]`，同时 `shortLink: true`）、
+`text-tools`（`["PasteTransform"]`）、`music-keyboard`（`["KeySound"]`，apiVersion 4）。
+其余 15 个写 `"hooks": []`，只在被点开时执行。
+原生插件 `auto-pair` 也声明 `KeyCommit`，但它不在本目录里（见开头说明）。

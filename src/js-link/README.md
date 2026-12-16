@@ -2,7 +2,7 @@
 
 URL 净化 + 链接提取二合一（粘贴变换型）。
 
-> 当前版本 **1.8**（正式版，指纹已登记进宿主官方表）。目录名 `js-link` 是历史名，**装进设备的包 id 是 `link-tools`**。
+> 当前版本 **1.9**（正式版，指纹已登记进宿主官方表）。目录名 `js-link` 是历史名，**装进设备的包 id 是 `link-tools`**。
 
 ## 文件
 - `plugin/plugin.js` — 双模式逻辑（transform 入口）
@@ -39,6 +39,14 @@ URL 净化 + 链接提取二合一（粘贴变换型）。
 - PasteTransform：粘贴时宿主调 `transform(text, ctx)`；ctx 含 rules/customMirror/settings
 - 防爬混淆修复（settings.repair）：𝑎𝑏𝑐 数学字母→abc 后重提取（settings.repair 开）
 - 保留 # 片段：settings.preserveFragment
+
+## 动作（v1.9 新增短链展开）
+
+| 动作 | 行为 | 开关 |
+|----|------|------|
+| 短链展开 | 粘贴前由宿主把 `t.cn` / `b23.tv` / `xhslink.com` 等换成真实地址 | manifest `shortLink:true`（关掉本插件即停用） |
+
+短链展开**不是脚本行为**：脚本层没有网络能力，而粘贴管线是 100ms 级同步链，塞不进 HTTP 往返。所以你在 manifest 里声明 `shortLink:true`，宿主在管线之前用 `ShortLinkResolver` 做掉。三条安全底线由宿主强制，插件无法绕过：只跟一跳（`instanceFollowRedirects=false`，读到第一个 `Location` 就停）、只把解析结果作为文本写回（绝不访问目标地址）、只认已知短链域名白名单。预算：单请求 700ms、整次 1400ms、最多 2 条，超时静默放弃、照常上屏原文。
 
 ## 升级注意
 - manifest `version` +1；rules.json 是数据驱动——改规则不用动逻辑

@@ -1,7 +1,7 @@
 {
   "id": "barcode",
   "name": "二维码与条码",
-  "version": "1.11",
+  "version": "1.12",
   "apiVersion": 1,
   "type": "script",
   "action": "panel",
@@ -9,6 +9,14 @@
   "hooks": [],
   "icon": "qr_code",
   "settings": [
+    {
+      "key": "clearAfterGen",
+      "label": "生成成功后清空输入框",
+      "type": "switch",
+      "defaultValue": "false",
+      "group": "基础",
+      "hint": "码图真的画出来之后，清空输入框里的待编码内容。默认关：同一段内容常要生成几张挑一张（换码制、试配色），清空了就没得挑。只在生成成功时清，内容超容量等失败情况不动。"
+    },
     {
       "key": "source",
       "label": "生成内容来自",

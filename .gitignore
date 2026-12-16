@@ -8,4 +8,5 @@ __pycache__/
 # dist/*.zip 是 CI/本地打出的导入容器，可由 dist/*.meng 随时重建，不入仓
 dist/*.zip
 # 插件回归测试（本地开发用，远程仓库不传）
-test/
+test/archive/
+# 本地存档与回归测试，不入仓\narchive/\ntest/

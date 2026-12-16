@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 取自 Material Design Icons 的 telegram 路径（原样，未改一个坐标）：
+         机头朝右上，左下是折起的尾翼，中间那条斜缝是翼面折痕。
+         手绘坐标试过一次，比例和折痕都是错的，所以这次直接抄标准图形。 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.417,15.181l-0.397,5.584c0.568,0 0.814,-0.244 1.109,-0.537l2.663,-2.545 5.518,4.041c1.012,0.564 1.725,0.267 1.998,-0.931L23.93,3.821c0.321,-1.496 -0.541,-2.081 -1.527,-1.714L1.36,10.146c-1.459,0.564 -1.44,1.379 -0.249,1.745l5.429,1.695L18.877,6.02c0.595,-0.36 1.136,-0.16 0.691,0.2L9.417,15.181z" />
+</vector>
