@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>梦键盘主题</title>
+<meta name="description" content="108 套输入法主题展示、试用与下载">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true"><i></i><i></i></div>
+<header class="hero">
+  <div class="hero-inner">
+    <h1 id="site-title">梦键盘主题</h1>
+    <p id="site-subtitle"></p>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="搜索编号、名称、特效…" autocomplete="off">
+      <div id="category-tabs" class="tabs" role="tablist"></div>
+      <select id="sort" aria-label="排序">
+        <option value="id">按编号</option>
+        <option value="name">按名称</option>
+        <option value="heat">按热度</option>
+      </select>
+      <button id="random-theme" class="btn" type="button">随机抽一套</button>
+      <a id="download-all" class="btn btn-primary" hidden>下载整包</a>
+    </div>
+    <p id="result-count" class="result-count"></p>
+  </div>
+</header>
+
+<main>
+  <section id="grid" class="grid" aria-live="polite"></section>
+  <div id="sentinel"></div>
+  <p id="empty" class="empty" hidden>没有匹配的主题</p>
+</main>
+
+<footer class="site-footer"><p id="footer-text"></p></footer>
+
+<div id="detail" class="detail" hidden>
+  <div class="detail-scroll">
+    <div class="detail-inner">
+      <button id="detail-back" class="btn btn-ghost" type="button">← 返回主题墙</button>
+      <div class="detail-head">
+        <div>
+          <h2 id="detail-name"></h2>
+          <p id="detail-meta" class="detail-meta"></p>
+        </div>
+        <div class="detail-actions">
+          <span class="heat-edit">热度 <b id="detail-heat"></b></span>
+          <button id="detail-random" class="btn" type="button">随机抽一套</button>
+          <a id="detail-download" class="btn btn-primary" download>下载 .meng</a>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h3>背景图</h3>
+        <div class="detail-bg-wrap"><img id="detail-bg" class="detail-bg" alt=""><img id="detail-bg-fade" class="detail-bg-fade" alt=""></div>
+        <div class="bg-switch">
+          <button id="bg-main" type="button">主背景</button>
+          <button id="bg-second" type="button" hidden>第二背景</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h3>试用输入</h3>
+        <div id="kb-root"></div>
+        <p class="hint">点键直接上屏；长按字母键展开下标符号；?123 切数字符号，地球键切中/英。</p>
+      </section>
+
+      <section class="panel">
+        <h3>键帽（四宽）</h3>
+        <div id="detail-keycaps" class="detail-keycaps"></div>
+      </section>
+
+      <section class="panel">
+        <h3>配色</h3>
+        <div id="detail-colors" class="detail-colors"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

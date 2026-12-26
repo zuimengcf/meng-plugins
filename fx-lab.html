@@ -1,0 +1,3134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>梦输入法 · 按键特效展示（独立页）</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 28px 20px 60px;
+  background: radial-gradient(1200px 600px at 50% -240px, #2a2350 0%, #14131b 60%, #0e0d13 100%);
+  color: #e8e6f2; font-family: -apple-system, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.wrap { max-width: 1180px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .5px; }
+.sub { font-size: 12.5px; color: #9c99b3; line-height: 1.75; margin: 0 0 18px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 22px; }
+.bar button {
+  border: 1px solid #3a3653; background: #1d1b29; color: #dcd9ee;
+  border-radius: 9px; padding: 7px 14px; font-size: 12.5px; cursor: pointer;
+}
+.bar button:hover { background: #262334; border-color: #4c4670; }
+.bar button:active { transform: translateY(1px); }
+.bar label { font-size: 12.5px; color: #9c99b3; display: flex; align-items: center; gap: 6px; }
+.bar input[type=color] { width: 34px; height: 26px; border: 1px solid #3a3653; background: none; padding: 0; border-radius: 6px; cursor: pointer; }
+.presets { display: flex; gap: 6px; }
+.presets i { width: 18px; height: 18px; border-radius: 50%; cursor: pointer; border: 1px solid rgba(255,255,255,.28); display: block; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 14px; }
+.card { overflow: visible; }
+.card {
+  border: 1px solid #2c2a3d; border-radius: 14px; padding: 12px 14px 14px;
+  background: linear-gradient(180deg, rgba(38,35,56,.86), rgba(26,24,38,.86));
+}
+.card-head { display: flex; align-items: baseline; gap: 8px; }
+.card-head b { font-size: 13.5px; }
+.card-head code { font-size: 11px; color: #8f8bac; }
+.card-desc { font-size: 11.5px; color: #8f8bac; margin: 4px 0 0; min-height: 30px; line-height: 1.6; }
+.stage { display: flex; justify-content: center; padding: 36px 0 30px; }
+.key {
+  position: relative; width: 74px; height: 74px; border-radius: 16px;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(180deg, #3b3756, #2a2740);
+  border: 1px solid #4a4568; box-shadow: 0 5px 0 #211f33, 0 9px 18px rgba(0,0,0,.38);
+  cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.key.down { transform: translateY(3px); box-shadow: 0 2px 0 #211f33, 0 5px 12px rgba(0,0,0,.34); }
+.key-label { font-size: 12.5px; color: #b9b4d6; pointer-events: none; }
+.again {
+  width: 100%; border: 1px solid #322f47; background: #1b1926; color: #a9a5c4;
+  border-radius: 8px; padding: 6px; font-size: 12px; cursor: pointer;
+}
+.again:hover { color: #dcd9ee; border-color: #4c4670; }
+/* 特效层是键帽子元素：贴键向外扩散，与站点 .kb-fx / app KeyEffectsView 一致 */
+.fx-layer { position: absolute; inset: -14px; pointer-events: none; scale: .82; overflow: visible; z-index: 5; }
+/* 舞台给足留白，保证 1.4 倍扩散不被卡片裁掉 */
+.pfx-el {
+  position: absolute; left: 50%; top: 50%; pointer-events: none;
+  opacity: 0; font-style: normal; line-height: 1; text-align: center;
+  will-change: transform, opacity;
+}
+.pfx-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.pfx-ink-svg, .pfx-bolt-svg { overflow: visible; }
+
+/* 全部主题区 */
+.sec-head { display: flex; align-items: baseline; gap: 10px; margin: 34px 0 12px; }
+.sec-head h2 { font-size: 15px; margin: 0; font-weight: 600; }
+.sec-head span { font-size: 11.5px; color: #8f8bac; }
+.tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+.tcard {
+  border: 1px solid #2c2a3d; border-radius: 11px; padding: 8px 9px 9px;
+  background: linear-gradient(180deg, rgba(38,35,56,.86), rgba(26,24,38,.86));
+}
+.tcard .tname { font-size: 11.5px; color: #cfcbe4; line-height: 1.35; height: 31px;
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tcard .tbadge { font-size: 10px; color: #8f8bac; margin: 3px 0 4px; }
+.tkey {
+  position: relative; width: 44px; height: 44px; margin: 8px auto 7px; border-radius: 11px;
+  display: flex; align-items: center; justify-content: center; container-type: size;
+  background: linear-gradient(180deg, #3b3756, #2a2740);
+  border: 1px solid #4a4568; box-shadow: 0 3px 0 #211f33, 0 6px 12px rgba(0,0,0,.34);
+  cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.tkey.down { transform: translateY(2px); box-shadow: 0 1px 0 #211f33, 0 4px 9px rgba(0,0,0,.3); }
+.tkey > i { width: 10px; height: 10px; border-radius: 50%; display: block; opacity: .85; }
+.tlong {
+  width: 100%; border: 1px solid #322f47; background: #1b1926;
+  color: #a9a5c4; border-radius: 7px; padding: 4px 0; font-size: 11px; cursor: pointer;
+}
+.tlong:hover { color: #dcd9ee; border-color: #4c4670; background: #221f31; }
+/* 多形态主题的切换按钮 */
+.tsw { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 5px; }
+.tswb {
+  flex: 1 1 auto; border: 1px solid #322f47; background: #1b1926; color: #9c99b3;
+  border-radius: 6px; padding: 3px 6px; font-size: 10.5px; cursor: pointer;
+}
+.tswb:hover { color: #dcd9ee; border-color: #4c4670; }
+.tswb.on { border-color: #6f66a8; background: #2b2740; color: #f2efff; }
+
+.tlong:active { transform: translateY(1px); }
+/* ===== 长按家族层：光池 + 扩散环 + 纹样描绘 + 粒子（站点同一套 CSS）===== */
+.kb-fx { position: absolute; inset: -14px; z-index: 5; pointer-events: none; container-type: size; }
+/* 光池必须是正圆：旧版用 inset:18% + border-radius:50% —— 键帽是矩形，
+   内缩后宽高不等，画出来就是个明显的椭圆光斑。这里按真机口径：
+   直径 = min(键宽, 键高) * 1.1，短边定尺寸、aspect-ratio 强制正圆。 */
+.kb-fx-pool {
+  /* 光池横向基准 = min(键宽, 宽键加权)：不靠宽高比分段切换，而是按“宽出去的
+     程度”连续缩小横向占比。
+       - 普通键 cqw <= cqh：0.25*cqw+0.75*cqh >= cqw，min 取 cqw，与原 136cqw 一致；
+       - 宽键：cqw 每多出一份，只有 25% 计入横向基准，光晕沿长边铺开、
+         越宽摊得越薄（空格 cqw≈8*cqh 时宽度≈3.7 倍键高，占键宽不到一半）。
+     再没硬阈值，回车/空格/宽什么键都是一条平滑曲线。 */
+  --ux: min(cqw, cqw * 0.25 + cqh * 0.75);
+  position: absolute;
+  top: -18%;
+  height: 136%;
+  left: 50%;
+  width: calc(var(--ux) * 1.36);
+  margin-left: calc(var(--ux) * -0.68);
+  /* 不规则光晕：5 团偏心、大小不同的柔光叠加，各自渐隐到透明。
+     强度要够：中心到 0.95，中段不提前掉到很淡；blur 只用来磨掉边界，
+     太大会把亮度也糊没（上一版 9px 偏淡）。 */
+  background:
+    radial-gradient(ellipse 46% 42% at 48% 48%,
+      color-mix(in srgb, var(--fx-hi) 95%, transparent) 0%,
+      color-mix(in srgb, var(--fx-mid) 62%, transparent) 30%,
+      color-mix(in srgb, var(--fx-mid) 22%, transparent) 50%,
+      transparent 68%),
+    radial-gradient(ellipse 36% 44% at 63% 40%,
+      color-mix(in srgb, var(--fx-mid) 62%, transparent) 0%,
+      color-mix(in srgb, var(--fx-mid) 28%, transparent) 40%,
+      transparent 70%),
+    radial-gradient(ellipse 42% 32% at 35% 63%,
+      color-mix(in srgb, var(--fx-mid) 55%, transparent) 0%,
+      color-mix(in srgb, var(--fx-mid) 24%, transparent) 40%,
+      transparent 68%),
+    radial-gradient(ellipse 28% 30% at 69% 67%,
+      color-mix(in srgb, var(--fx-mid) 42%, transparent) 0%,
+      transparent 72%),
+    radial-gradient(ellipse 30% 26% at 30% 34%,
+      color-mix(in srgb, var(--fx-hi) 55%, transparent) 0%,
+      transparent 70%);
+  filter: blur(5px);
+  opacity: 0;
+  transform: scale(.35) rotate(-6deg);
+  animation: kb-fx-pool .72s ease-out forwards, kb-fx-breathe 1.5s ease-in-out .72s infinite;
+}
+@keyframes kb-fx-pool {
+  0% { transform: scale(.35) rotate(-6deg); opacity: 0; }
+  45% { opacity: 1; }
+  100% { transform: scale(1.55) rotate(0deg); opacity: .78; }
+}
+@keyframes kb-fx-breathe {
+  /* 缓和版呼吸：亮度 .86↔.98、胀缩 1.58↔1.66、brightness 1↔1.22，
+     幅度不到之前一半（之前 .74↔1 + 1.5↔1.68 + 1.55 看着像闪） */
+  0%, 100% { transform: scale(1.58) rotate(0deg); filter: blur(5px) brightness(1); opacity: .86; }
+  50% { transform: scale(1.66) rotate(0deg); filter: blur(5px) brightness(1.22); opacity: .98; }
+}
+.kb-fx-ring {
+  position: absolute; left: 50%; top: 50%;
+  width: 24px; height: 34px; margin: 0;
+  transform: translate(-50%, -50%) scale(.25);
+  /* 环线不能再是硬边：描边降到 55% 并加 blur，让它只是淡淡一道光痕 */
+  border: 0; border-radius: 9999px;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fx-mid) 55%, transparent);
+  filter: blur(3px);
+  opacity: 0;
+  animation: kb-fx-ring .62s ease-out .26s forwards;
+}
+.kb-fx-ring2 { animation-delay: .48s; }
+@keyframes kb-fx-ring {
+  from { transform: translate(-50%, -50%) scale(.25); opacity: .8; }
+  to { transform: translate(-50%, -50%) scale(1.12); opacity: 0; }
+}
+.kb-fx-draw { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.kb-fx-draw path {
+  fill: none; stroke: var(--fx-mid); stroke-width: 2.4; stroke-linecap: round;
+  stroke-dasharray: 120; stroke-dashoffset: 120;
+  filter: drop-shadow(0 0 4px var(--fx-mid));
+  animation: kb-fx-draw .78s ease-out forwards;
+}
+@keyframes kb-fx-draw { to { stroke-dashoffset: 0; } }
+.kb-fx-sheen {
+  /* 对齐设计页 key-sheen：条宽 55% 键宽、上下各溢出一倍键高、
+     skew -18°、480ms，x 从 -140% 扫到 400% */
+  position: absolute; top: -100%; bottom: -100%; left: 0; width: 55%;
+  transform: translateX(-140%) skewX(-18deg);
+  background: linear-gradient(90deg, transparent,
+    color-mix(in srgb, var(--fx-mid) 45%, transparent) 38%,
+    rgba(255,255,255,.85) 55%,
+    color-mix(in srgb, var(--fx-mid) 35%, transparent) 72%, transparent);
+  animation: kb-fx-sheen .48s ease-out forwards;
+}
+@keyframes kb-fx-sheen {
+  from { transform: translateX(-140%) skewX(-18deg); }
+  to { transform: translateX(400%) skewX(-18deg); }
+}
+.kb-fx-particle {
+  position: absolute; z-index: 6; pointer-events: none; line-height: 1;
+  text-shadow: 0 0 6px currentColor; opacity: 0;
+}
+.kb-fx-ember { animation: kb-fx-ember .9s ease-out infinite; }
+@keyframes kb-fx-ember {
+  0% { transform: translate(0,0) scale(1); opacity: 1; }
+  100% { transform: translate(var(--drift),-34px) scale(.3); opacity: 0; }
+}
+.kb-fx-petal { animation: kb-fx-petal 1.5s ease-in-out infinite; }
+@keyframes kb-fx-petal {
+  0% { transform: translate(0,-6px) rotate(0); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translate(var(--drift),30px) rotate(150deg); opacity: 0; }
+}
+.kb-fx-heart { animation: kb-fx-heart 1.15s ease-out infinite; }
+@keyframes kb-fx-heart {
+  0% { transform: translate(0,4px) scale(.6); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translate(var(--drift),-30px) scale(1.15); opacity: 0; }
+}
+.kb-fx-bubble { animation: kb-fx-bubble 1.2s ease-out infinite; }
+@keyframes kb-fx-bubble {
+  0% { transform: translate(0,6px) scale(.7); opacity: 0; }
+  30% { opacity: .95; }
+  100% { transform: translate(var(--drift),-32px) scale(1.2); opacity: 0; }
+}
+.kb-fx-star { animation: kb-fx-twinkle 1.1s ease-in-out infinite; }
+.kb-fx.kb-fx-long { scale: .86; }
+@keyframes kb-fx-twinkle {
+  0%,100% { transform: translate(0,0) scale(.5) rotate(0); opacity: .2; }
+  50% { transform: translate(var(--drift),-14px) scale(1.25) rotate(70deg); opacity: 1; }
+}
+
+/* ripple 涟漪：三重椭圆水环扩散 + 水滴弧落 */
+.pfx-ripple-ring { border: 2px solid var(--fx-mid); border-radius: 50%; animation: pfx-ripple .85s cubic-bezier(.16,.7,.3,1) both; }
+@keyframes pfx-ripple {
+  0% { transform: scale(.22,.16); opacity: .95; }
+  65% { opacity: .5; }
+  100% { transform: scale(2.6,1.8); opacity: 0; }
+}
+.pfx-drop { border-radius: 50% 50% 50% 4px; animation: pfx-drop .85s cubic-bezier(.2,.7,.4,1) both; }
+@keyframes pfx-drop {
+  0% { transform: translate(0,0) scale(.5); opacity: 0; }
+  28% { transform: translate(calc(var(--dx)*.62),calc(var(--dy) - 15px)) scale(1); opacity: 1; }
+  100% { transform: translate(var(--dx),calc(var(--dy) + 12px)) scale(.3); opacity: 0; }
+}
+
+/* bubble 气泡：上浮 + 左右摇摆 + 长大 */
+.pfx-bubble {
+  border: 1.5px solid var(--fx-mid); border-radius: 50%;
+  box-shadow: inset 2px 2px 0 rgba(255,255,255,.75);
+  animation: pfx-bubble .95s ease-out both;
+}
+@keyframes pfx-bubble {
+  0% { transform: translate(var(--x),12px) scale(.45); opacity: 0; }
+  22% { transform: translate(calc(var(--x) + var(--sway)),-8px) scale(.85); opacity: .95; }
+  55% { transform: translate(calc(var(--x) - var(--sway)),-27px) scale(1); opacity: .9; }
+  100% { transform: translate(calc(var(--x) + var(--sway)*.6),-50px) scale(1.2); opacity: 0; }
+}
+
+/* starburst 星芒：八向射线伸长 + 中心星弹跳旋转 + 星芒四散 */
+.pfx-ray { margin-left: 0 !important; transform-origin: 0 50%; border-radius: 99px; animation: pfx-ray .8s cubic-bezier(.16,.9,.3,1) both; }
+@keyframes pfx-ray {
+  0% { transform: rotate(var(--a)) translateX(4px) scaleX(.15); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: rotate(var(--a)) translateX(16px) scaleX(1.15); opacity: 0; }
+}
+.pfx-star-core { text-shadow: 0 0 10px currentColor; animation: pfx-star-core .86s cubic-bezier(.2,1.4,.35,1) both; }
+@keyframes pfx-star-core {
+  0% { transform: scale(.2) rotate(0); opacity: 0; }
+  38% { transform: scale(1.35) rotate(55deg); opacity: 1; }
+  100% { transform: scale(.85) rotate(110deg); opacity: 0; }
+}
+.pfx-star-mini { text-shadow: 0 0 7px currentColor; animation: pfx-star-mini .78s ease-out both; }
+@keyframes pfx-star-mini {
+  0% { transform: translate(0,0) scale(.4) rotate(0); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translate(var(--dx),var(--dy)) scale(1.1) rotate(140deg); opacity: 0; }
+}
+
+/* petal 花瓣：向外飘、下落、翻转（轨迹向下，与火星/气泡相反） */
+.pfx-petal {
+  line-height: 1;
+  /* text-shadow 代替 filter: drop-shadow —— glyph 逐帧重算滤镜会掉帧 */
+  text-shadow: 0 1px 4px rgba(0,0,0,.18), 0 0 3px rgba(255,183,206,.55);
+  animation: pfx-petal 1.15s linear both;
+  will-change: transform, opacity;
+}
+@keyframes pfx-petal {
+  /* 散开段：ease-out 冲到最远；下落段：ease-in 自由落体，段间不再顿挫 */
+  0% { transform: translate(0,-4px) rotate(0) scale(.34); opacity: 0;
+       animation-timing-function: cubic-bezier(.2,.8,.3,1); }
+  14% { opacity: 1; }
+  38% { transform: translate(var(--dx),var(--dy)) rotate(calc(var(--rot)*.34)) scale(1); opacity: 1;
+        animation-timing-function: cubic-bezier(.42,0,.86,.62); }
+  68% { transform: translate(calc(var(--dx)*1.05),calc(var(--dy) + var(--drop)*.52)) rotate(calc(var(--rot)*.7)) scale(.95); opacity: .8;
+        animation-timing-function: cubic-bezier(.42,0,.86,.62); }
+  100% { transform: translate(calc(var(--dx)*1.1),calc(var(--dy) + var(--drop))) rotate(var(--rot)) scale(.7); opacity: 0; }
+}
+
+/* ember 燃烧：余烬床光 + 一簇软边火舌持续舔动 + 火星上飘。
+   不用 clip-path 剪影（那样是“一枚火苗图标”）；靠径向渐变的软体 + blur，
+   多枚错峰、上下摆、边上升边缩，形成“在烧”的动态。 */
+.pfx-ember-bed {
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 62%,
+    color-mix(in srgb, var(--fx-hi) 78%, transparent) 0%,
+    color-mix(in srgb, var(--fx-mid) 52%, transparent) 34%,
+    color-mix(in srgb, var(--fx-mid) 26%, transparent) 60%,
+    color-mix(in srgb, var(--fx-mid) 8%, transparent) 82%,
+    transparent 100%);
+  filter: blur(5px);
+  animation: pfx-ember-bed 1.5s ease-out both;
+}
+/* 余烬床：先旺，再明灭几下，末段收小变暗 → 逐渐熄灭 */
+@keyframes pfx-ember-bed {
+  0% { transform: scale(.72) translateY(5px); opacity: 0; }
+  12% { opacity: .95; }
+  24% { transform: scale(1.1) translateY(0); opacity: 1; }
+  38% { transform: scale(.98) translateY(1px); opacity: .74; }
+  52% { transform: scale(1.06) translateY(-2px); opacity: .92; }
+  66% { transform: scale(.92) translateY(0); opacity: .56; }
+  80% { transform: scale(.8) translateY(1px); opacity: .32; }
+  100% { transform: scale(.62) translateY(2px); opacity: 0; }
+}
+/* 火舌：软体（径向渐变 + blur），上尖下阔靠渐变的椭圆而不是多边形。
+   时长 1s，前后七段：胀起 → 摆 → 拉长 → 塌 → 缩成小炭火熄灭 */
+.pfx-burn {
+  border-radius: 50% 50% 46% 46% / 66% 66% 34% 34%;
+  background: radial-gradient(ellipse 62% 58% at 50% 74%,
+    #FFFFFF 0%,
+    color-mix(in srgb, var(--fx-hi) 92%, transparent) 22%,
+    color-mix(in srgb, var(--fx-hi) 62%, transparent) 46%,
+    color-mix(in srgb, var(--fx-mid) 34%, transparent) 70%,
+    transparent 92%);
+  filter: blur(2.6px);
+  transform-origin: 50% 92%;
+  animation: pfx-burn 1.3s ease-out both;
+}
+@keyframes pfx-burn {
+  0% { transform: translate(var(--x),12px) scale(.44,.36); opacity: 0; }
+  10% { opacity: 1; }
+  26% { transform: translate(calc(var(--x) + var(--sway) * .5), 0) scale(1.08,1.12); opacity: .96; }
+  44% { transform: translate(calc(var(--x) - var(--sway) * .58), calc(var(--rise) * .38)) scale(.86,1.2); opacity: .82; }
+  60% { transform: translate(calc(var(--x) + var(--sway) * .76), calc(var(--rise) * .58)) scale(.7,.96); opacity: .58; }
+  78% { transform: translate(calc(var(--x) - var(--sway) * .5), calc(var(--rise) * .8)) scale(.5,.66); opacity: .3; }
+  100% { transform: translate(calc(var(--x) + var(--sway) * .34), var(--rise)) scale(.26,.38); opacity: 0; }
+}
+/* 火星：小而亮，边飘边摆，最后缩小熄灭 */
+.pfx-ember-spark {
+  border-radius: 9999px;
+  box-shadow: 0 0 7px color-mix(in srgb, var(--fx-hi) 90%, transparent);
+  animation: pfx-ember-spark 1.1s ease-out both;
+}
+@keyframes pfx-ember-spark {
+  0% { transform: translate(var(--x),8px) scale(1.1); opacity: 0; }
+  14% { opacity: 1; }
+  48% { transform: translate(calc(var(--x) + var(--sway) * .7), calc(var(--rise) * .58)) scale(.92); opacity: .88; }
+  72% { opacity: .5; }
+  100% { transform: translate(calc(var(--x) - var(--sway) * .5), var(--rise)) scale(.24); opacity: 0; }
+}
+/* —— 机甲爆花（回到设计源 emberSpans）：下沿熔光打底 + 火星迸溅 + 径向拉丝 —— */
+.pfx-ember-flash {
+  background: radial-gradient(circle at 50% 78%,
+    color-mix(in srgb, var(--fx-hi) 68%, transparent) 0%,
+    color-mix(in srgb, var(--fx-mid) 42%, transparent) 34%,
+    transparent 68%);
+  filter: blur(3px);
+  animation: pfx-ember-ignite .46s ease-out both;
+}
+@keyframes pfx-ember-ignite {
+  0% { transform: scale(.42); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: scale(1.06); opacity: 0; }
+}
+.pfx-ember-dot {
+  border-radius: 9999px;
+  box-shadow: 0 0 7px color-mix(in srgb, var(--fx-hi) 92%, transparent);
+  animation: pfx-ember-dot .66s cubic-bezier(.2,.7,.4,1) both;
+}
+@keyframes pfx-ember-dot {
+  0% { transform: translate(var(--x), 12px) scale(.5); opacity: 0; }
+  14% { opacity: 1; }
+  45% { transform: translate(calc(var(--x) + var(--dx)), calc(var(--rise) * .72)) scale(.96); opacity: 1; }
+  100% { transform: translate(calc(var(--x) + var(--dx) * 1.3), calc(var(--rise) * .72 + 24px)) scale(.22); opacity: 0; }
+}
+.pfx-ember-streak {
+  border-radius: 9999px;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--fx-hi) 88%, transparent),
+    color-mix(in srgb, var(--fx-mid) 46%, transparent) 70%, transparent);
+  filter: blur(.7px);
+  animation: pfx-ember-streak .68s ease-out both;
+}
+@keyframes pfx-ember-streak {
+  0% { transform: translate(var(--x), 10px) rotate(var(--a)) scaleY(.3); opacity: 0; }
+  18% { opacity: .95; }
+  60% { transform: translate(calc(var(--x) + var(--dx) * .7), calc(var(--rise) * .7)) rotate(var(--a)) scaleY(1); opacity: .8; }
+  100% { transform: translate(calc(var(--x) + var(--dx)), var(--rise)) rotate(var(--a)) scaleY(.4); opacity: 0; }
+}
+/* ink 墨晕：没有一笔线条。多团墨块先后晕开 + 大片墨晕薄幕 + 墨点溅开。
+   晕开的朊法：径向渐变（多档 alpha 衰减）+ blur，色块彼此叠加出晕染的浓淡层次。 */
+.pfx-ink-blob {
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--fx-mid) 92%, transparent) 0%,
+    color-mix(in srgb, var(--fx-mid) 74%, transparent) 26%,
+    color-mix(in srgb, var(--fx-mid) 46%, transparent) 50%,
+    color-mix(in srgb, var(--fx-mid) 20%, transparent) 72%,
+    color-mix(in srgb, var(--fx-mid) 6%, transparent) 88%,
+    transparent 100%);
+  filter: blur(2.2px);
+  animation: pfx-ink-blob .95s ease-out both;
+}
+@keyframes pfx-ink-blob {
+  0% { transform: translate(var(--x),var(--y)) scale(.14) rotate(var(--rot, 0deg)); opacity: 0; }
+  22% { opacity: .9; }
+  56% { opacity: .44; }
+  100% { transform: translate(var(--x),var(--y)) scale(1.9) rotate(var(--rot, 0deg)); opacity: 0; }
+}
+/* 墨幕：一大片极淡的晕染底，把墨团彼此渗成一片（也是纯渐变，没有边） */
+.pfx-ink-veil {
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--fx-mid) 34%, transparent) 0%,
+    color-mix(in srgb, var(--fx-mid) 22%, transparent) 32%,
+    color-mix(in srgb, var(--fx-mid) 11%, transparent) 58%,
+    color-mix(in srgb, var(--fx-mid) 4%, transparent) 80%,
+    transparent 100%);
+  filter: blur(4px);
+  animation: pfx-ink-veil 1s ease-out both;
+}
+@keyframes pfx-ink-veil {
+  0% { transform: scale(.3); opacity: 0; }
+  26% { opacity: .95; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+.pfx-ink-dot { border-radius: 50%; filter: blur(.6px); animation: pfx-ink-dot .85s ease-out both; }
+@keyframes pfx-ink-dot {
+  0% { transform: translate(0,0) scale(1.15); opacity: .95; }
+  60% { transform: translate(calc(var(--dx)*.78),calc(var(--dy)*.78)) scale(.7); opacity: .85; }
+  100% { transform: translate(var(--dx),var(--dy)) scale(.28); opacity: 0; }
+}
+/* frost 冰晶：六向菱形晶柱生长 + 中心雪花 + 晶间冰粒缓扩 */
+.pfx-crystal {
+  margin-top: -32px !important; transform-origin: 50% 100%;
+  clip-path: polygon(50% 0,100% 76%,50% 100%,0 76%);
+  animation: pfx-crystal .9s cubic-bezier(.2,.9,.3,1) both;
+}
+@keyframes pfx-crystal {
+  0% { transform: rotate(var(--a)) scaleY(.12); opacity: 0; }
+  42% { transform: rotate(var(--a)) scaleY(1); opacity: .95; }
+  100% { transform: rotate(var(--a)) translateY(-5px) scaleY(1.1); opacity: 0; }
+}
+.pfx-snow-core { text-shadow: 0 0 9px currentColor; animation: pfx-snow-core .9s ease-out both; }
+@keyframes pfx-snow-core {
+  0% { transform: scale(.3) rotate(0); opacity: 0; }
+  40% { transform: scale(1.2) rotate(35deg); opacity: 1; }
+  100% { transform: scale(.95) rotate(70deg); opacity: 0; }
+}
+.pfx-ice-dot { transform: rotate(45deg); animation: pfx-ice-dot .82s ease-out both; }
+@keyframes pfx-ice-dot {
+  0% { transform: translate(0,0) rotate(45deg) scale(.5); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translate(var(--dx),var(--dy)) rotate(135deg) scale(1); opacity: 0; }
+}
+
+/* heart 爱心：中心大心弹跳（过冲回弹）+ 小心上浮 */
+.pfx-heart-core { text-shadow: 0 0 10px currentColor; animation: pfx-heart-core .95s cubic-bezier(.2,1.3,.35,1) both; }
+@keyframes pfx-heart-core {
+  0% { transform: translateY(4px) scale(0); opacity: 0; }
+  36% { transform: translateY(-3px) scale(1.38); opacity: 1; }
+  56% { transform: translateY(-7px) scale(.9); opacity: 1; }
+  100% { transform: translateY(-20px) scale(1.12); opacity: 0; }
+}
+.pfx-heart-mini { text-shadow: 0 0 7px currentColor; animation: pfx-heart-mini .85s ease-out both; }
+@keyframes pfx-heart-mini {
+  0% { transform: translate(var(--x),8px) scale(.4); opacity: 0; }
+  30% { transform: translate(calc(var(--x) + var(--sway)),-12px) scale(1.15); opacity: 1; }
+  100% { transform: translate(calc(var(--x) - var(--sway)),-38px) scale(.9); opacity: 0; }
+}
+
+/* note 音符：蹦跳轨迹（上-落-再上）+ 左右倾斜 */
+.pfx-note { text-shadow: 0 0 7px currentColor; animation: pfx-note .95s ease-out both; }
+@keyframes pfx-note {
+  0% { transform: translate(var(--x),9px) rotate(-12deg) scale(.55); opacity: 0; }
+  30% { transform: translate(calc(var(--x) + var(--sway)),-19px) rotate(13deg) scale(1.12); opacity: 1; }
+  54% { transform: translate(var(--x),-6px) rotate(-9deg) scale(.95); opacity: 1; }
+  79% { transform: translate(calc(var(--x) + var(--sway)),-31px) rotate(11deg) scale(1.05); opacity: 1; }
+  100% { transform: translate(var(--x),-44px) rotate(0) scale(.88); opacity: 0; }
+}
+
+/* bolt 电光：中心一闪 + 六向电弧从中心射出去（尖细填充多边形，带拐折）
+   + 发光底层（同形模糊）；弧不是“一笔画完的闪电图标”，而是从中心绽开的电击。 */
+.pfx-bolt-svg { overflow: visible; }
+.pfx-bolt-glow { filter: blur(2.6px); opacity: .55; }
+.pfx-bolt-arc {
+  /* transform-origin 由 JS 按每条雷的顶点内联给出：scaleY 从 0 到 1 = 从顶向下劈 */
+  animation: pfx-bolt-drop .46s cubic-bezier(.1,.85,.25,1) both;
+}
+.pfx-bolt-fork { animation-duration: .4s; }
+@keyframes pfx-bolt-drop {
+  0% { transform: scaleY(.06) scaleX(.72); opacity: 0; }
+  10% { opacity: 1; }
+  44% { transform: scaleY(1) scaleX(1); opacity: .95; }
+  56% { opacity: .3; }
+  68% { opacity: .85; }
+  100% { transform: scaleY(1.04) scaleX(1); opacity: 0; }
+}
+.pfx-bolt-flash {
+  border-radius: 50%;
+  background: radial-gradient(circle,
+    #fff 0%,
+    var(--fx-hi) 20%,
+    color-mix(in srgb, var(--fx-hi) 52%, transparent) 42%,
+    color-mix(in srgb, var(--fx-mid) 20%, transparent) 66%,
+    color-mix(in srgb, var(--fx-mid) 6%, transparent) 86%,
+    transparent 100%);
+  animation: pfx-bolt-flash .42s ease-out both;
+}
+@keyframes pfx-bolt-flash {
+  0% { transform: scale(.18); opacity: 1; }
+  36% { transform: scale(.86); opacity: .85; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.pfx-spark { border-radius: 50%; box-shadow: 0 0 7px currentColor; animation: pfx-spark .7s ease-out both; }
+@keyframes pfx-spark {
+  0% { transform: translate(0,0) scale(1.25); opacity: 1; }
+  45% { transform: translate(calc(var(--dx)*.55 + var(--jx)),calc(var(--dy)*.55)) scale(.85); opacity: 1; }
+  100% { transform: translate(var(--dx),var(--dy)) scale(.32); opacity: 0; }
+}
+/* swirl 旋涡：光尘绕中心旋转 330° 并向内汇聚，中心光核后亮 */
+.pfx-swirl-dot { border-radius: 50%; box-shadow: 0 0 7px currentColor; animation: pfx-swirl-dot .95s cubic-bezier(.3,.7,.3,1) both; }
+@keyframes pfx-swirl-dot {
+  0% { transform: rotate(var(--a)) translateX(var(--r)) scale(1); opacity: 0; }
+  18% { opacity: 1; }
+  70% { transform: rotate(calc(var(--a) + 240deg)) translateX(11px) scale(.85); opacity: 1; }
+  100% { transform: rotate(calc(var(--a) + 330deg)) translateX(2px) scale(.25); opacity: 0; }
+}
+.pfx-swirl-core {
+  border-radius: 50%;
+  background: radial-gradient(circle,
+    #fff 0%,
+    var(--fx-hi) 30%,
+    color-mix(in srgb, var(--fx-hi) 56%, transparent) 52%,
+    color-mix(in srgb, var(--fx-hi) 24%, transparent) 72%,
+    color-mix(in srgb, var(--fx-hi) 7%, transparent) 89%,
+    transparent 100%);
+  animation: pfx-swirl-core 1s ease-out both;
+}
+@keyframes pfx-swirl-core {
+  0%,52% { transform: scale(.25); opacity: 0; }
+  76% { transform: scale(1.25); opacity: .95; }
+  100% { transform: scale(1.7); opacity: 0; }
+}
+
+/* slash 剑光：斜斩光痕横扫 + 平行副痕 + 碎光飞散 */
+.pfx-slash-blade { border-radius: 99px; animation: pfx-slash-blade .75s cubic-bezier(.16,.9,.3,1) both; }
+.pfx-slash-blade2 { animation-duration: .7s; }
+@keyframes pfx-slash-blade {
+  0% { transform: translate(calc(var(--ox) - 27px),calc(var(--oy) + 19px)) rotate(-38deg) scaleX(.22); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translate(calc(var(--ox) + 27px),calc(var(--oy) - 19px)) rotate(-38deg) scaleX(1.18); opacity: 0; }
+}
+.pfx-shard { border-radius: 2px; animation: pfx-shard .75s ease-out both; }
+@keyframes pfx-shard {
+  0% { transform: translate(0,0) rotate(var(--rot)) scale(1); opacity: 1; }
+  100% { transform: translate(var(--dx),var(--dy)) rotate(calc(var(--rot) + 190deg)) scale(.35); opacity: 0; }
+}
+
+/* coin 金币雨：金币从上方落下、绕竖轴翻面旋转（rotateY 转到 90° 时压成槐子），
+   币面用斜向金属拉丝渐变 + 两道硬刃边（不是球面高光） */
+.pfx-coin-fall {
+  border-radius: 50%;
+  animation: pfx-coin-fall .9s cubic-bezier(.25,.55,.4,1) both;
+}
+/* 币心方孔：硬币的硬标记（气泡不会有） */
+.pfx-coin-fall::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: 34%; height: 34%; transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--fx-mid) 62%, #2A1A00);
+  box-shadow: inset 0 0 0 1px #FFF8DC;
+}
+@keyframes pfx-coin-fall {
+  0% { transform: translate(var(--x), -60px) rotateY(0deg) scale(.92); opacity: 0; }
+  14% { opacity: 1; }
+  30% { transform: translate(calc(var(--x) + var(--drift) * .25), calc(var(--fall) * -.62))
+               rotateY(calc(var(--spin) * .25)) scale(1); opacity: 1; }
+  62% { transform: translate(calc(var(--x) + var(--drift) * .6), calc(var(--fall) * -.36))
+               rotateY(calc(var(--spin) * .62)) scale(1); opacity: 1; }
+  86% { opacity: .95; }
+  100% { transform: translate(calc(var(--x) + var(--drift)), calc(var(--fall) * .5))
+                rotateY(var(--spin)) scale(.96); opacity: 0; }
+}
+/* ===== 新增 10 种小剧情形态（移植自设计源 site/effects.css）===== */
+/* collapse：键面虚影被拉长扭曲吸入黑洞，吸积盘旋绕，星光拉成
+   光丝坠入，末尾弹回一圈余波环。 */
+.pfx2-warp { border-radius: 9px; animation: pfx2-warp 660ms cubic-bezier(.55,0,.85,.4) forwards; }
+@keyframes pfx2-warp {
+  0% { transform: scale(1.06,.96) rotate(0deg); opacity: 0; }
+  18% { transform: scale(1.28,.8) rotate(-4deg) skewX(-7deg); opacity: .85; }
+  55% { transform: scale(.52,.62) rotate(9deg) skewX(14deg); opacity: .9; }
+  78% { transform: scale(.1,.3) rotate(24deg); opacity: .55; }
+  88% { transform: scale(1.14,1.02) rotate(0deg); opacity: .35; }
+  100% { transform: scale(1,1); opacity: 0; }
+}
+.pfx2-hole { border-radius: 9999px; animation: pfx2-hole 660ms cubic-bezier(.2,.9,.3,1) forwards; }
+@keyframes pfx2-hole {
+  0% { transform: scale(.1); opacity: 0; }
+  30% { transform: scale(1); opacity: 1; }
+  72% { transform: scale(.92); opacity: 1; }
+  86% { transform: scale(1.35); opacity: .5; }
+  100% { transform: scale(.2); opacity: 0; }
+}
+.pfx2-accretion { border-radius: 9999px; border-style: dashed; animation: pfx2-accretion 660ms linear forwards; }
+@keyframes pfx2-accretion {
+  0% { transform: rotate(-24deg) scale(.35,.16); opacity: 0; }
+  25% { opacity: 1; }
+  70% { transform: rotate(150deg) scale(1.12,.5); opacity: .95; }
+  100% { transform: rotate(235deg) scale(.55,.24); opacity: 0; }
+}
+.pfx2-streak { border-radius: 9999px; animation: pfx2-streak 520ms cubic-bezier(.6,0,.9,.5) forwards; }
+@keyframes pfx2-streak {
+  0% { transform: rotate(var(--a,0deg)) translateX(40px) scaleX(.5); opacity: 0; }
+  22% { opacity: 1; }
+  100% { transform: rotate(var(--a,0deg)) translateX(5px) scaleX(2.3); opacity: 0; }
+}
+.pfx2-rebound { border-radius: 9999px; animation: pfx2-rebound 300ms ease-out forwards; }
+@keyframes pfx2-rebound {
+  0% { transform: scale(.25,.2); opacity: .9; }
+  100% { transform: scale(1.5,1.16); opacity: 0; }
+}
+/* rewind 重制：实体表盘浮现，指针逐格逆跳（每格带回弹）并拖
+   两档残影，逆向弧线绕盘，粒子沿弧散开、悬停蓄势、再被吸回
+   键心拉长，末尾内爆环收缩成光核。 */
+.pfx3-time-vignette { border-radius: 9999px; animation: pfx3-time-vignette 680ms ease-out forwards; }
+@keyframes pfx3-time-vignette {
+  0% { transform: scale(.8); opacity: 0; }
+  24% { transform: scale(1); opacity: 1; }
+  76% { opacity: 1; }
+  100% { transform: scale(1.06); opacity: 0; }
+}
+.pfx3-time-arcs { animation: pfx3-time-arcs 680ms cubic-bezier(.3,.7,.3,1) forwards; }
+@keyframes pfx3-time-arcs {
+  0% { transform: rotate(38deg) scale(.82); opacity: 0; }
+  20% { opacity: .95; }
+  78% { transform: rotate(-118deg) scale(1.02); opacity: .9; }
+  100% { transform: rotate(-152deg) scale(.86); opacity: 0; }
+}
+.pfx3-clock-face { border-radius: 9999px; animation: pfx3-clock-face 680ms cubic-bezier(.2,1.25,.35,1) forwards; }
+@keyframes pfx3-clock-face {
+  0% { transform: scale(.45) rotate(9deg); opacity: 0; filter: blur(3px); }
+  22% { transform: scale(1.06) rotate(-2deg); opacity: 1; filter: blur(0); }
+  34% { transform: scale(1) rotate(0deg); opacity: 1; }
+  78% { transform: scale(1.015) rotate(0deg); opacity: 1; }
+  100% { transform: scale(.72) rotate(-7deg); opacity: 0; filter: blur(3px); }
+}
+.pfx3-hand { transform-origin: 50% 70%; animation: pfx3-hand 680ms forwards; }
+@keyframes pfx3-hand {
+  0% { transform: rotate(var(--a,0deg)); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.8,.4); }
+  10% { opacity: calc(var(--ghost,1) * 1); }
+  18% { transform: rotate(calc(var(--a,0deg) - 58deg)); animation-timing-function: cubic-bezier(.2,1.6,.4,1); }
+  24% { transform: rotate(calc(var(--a,0deg) - 50deg)); animation-timing-function: cubic-bezier(.5,0,.8,.4); }
+  40% { transform: rotate(calc(var(--a,0deg) - 148deg)); animation-timing-function: cubic-bezier(.2,1.6,.4,1); }
+  46% { transform: rotate(calc(var(--a,0deg) - 140deg)); animation-timing-function: cubic-bezier(.5,0,.8,.4); }
+  62% { transform: rotate(calc(var(--a,0deg) - 238deg)); animation-timing-function: cubic-bezier(.2,1.6,.4,1); }
+  68% { transform: rotate(calc(var(--a,0deg) - 230deg)); animation-timing-function: cubic-bezier(.5,0,.8,.4); }
+  84% { transform: rotate(calc(var(--a,0deg) - 338deg)); opacity: calc(var(--ghost,1) * 1); animation-timing-function: cubic-bezier(.2,1.5,.4,1); }
+  92% { transform: rotate(calc(var(--a,0deg) - 367deg)); }
+  100% { transform: rotate(calc(var(--a,0deg) - 360deg)); opacity: 0; }
+}
+.pfx3-clock-cap { border-radius: 9999px; animation: pfx3-clock-cap 680ms cubic-bezier(.2,1.4,.35,1) forwards; }
+@keyframes pfx3-clock-cap {
+  0% { transform: scale(0); opacity: 0; }
+  20% { transform: scale(1.25); opacity: 1; }
+  32% { transform: scale(1); opacity: 1; }
+  82% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(.4); opacity: 0; }
+}
+.pfx3-time-mote { border-radius: 9999px; animation: pfx3-time-mote 592ms forwards; }
+@keyframes pfx3-time-mote {
+  0% { transform: rotate(var(--a,0deg)) translateX(6px) scale(.4); opacity: 0; animation-timing-function: cubic-bezier(.16,.85,.3,1); }
+  16% { opacity: 1; }
+  34% { transform: rotate(var(--a,0deg)) translateX(var(--r,38px)) translateY(9px) scale(1.05); opacity: 1; animation-timing-function: ease-in-out; }
+  50% { transform: rotate(var(--a,0deg)) translateX(calc(var(--r,38px)*.96)) translateY(13px) scale(1); opacity: 1; animation-timing-function: cubic-bezier(.6,0,.9,.5); }
+  74% { transform: rotate(var(--a,0deg)) translateX(calc(var(--r,38px)*.34)) translateY(4px) scale(1.9,.55); opacity: 1; }
+  88% { transform: rotate(var(--a,0deg)) translateX(0) translateY(0) scale(.5); opacity: .95; }
+  100% { transform: rotate(var(--a,0deg)) translateX(0) scale(.12); opacity: 0; }
+}
+.pfx3-implode-ring { border-radius: 9999px; animation: pfx3-implode-ring 240ms cubic-bezier(.5,0,.85,.5) forwards; }
+@keyframes pfx3-implode-ring {
+  0% { transform: scale(1.55); opacity: 0; }
+  22% { opacity: .95; }
+  82% { transform: scale(.34); opacity: 1; }
+  100% { transform: scale(.14); opacity: 0; }
+}
+.pfx3-time-core { border-radius: 9999px; animation: pfx3-time-core 180ms ease-out forwards; }
+@keyframes pfx3-time-core {
+  0% { transform: scale(.3); opacity: 0; }
+  36% { transform: scale(1.5); opacity: 1; }
+  100% { transform: scale(2.3); opacity: 0; }
+}
+/* dragonbreath：龙头虚影自左上探出，张口喷光焰横贯键面后退去。 */
+.pfx2-dragon { animation: pfx2-dragon 680ms cubic-bezier(.2,.9,.3,1) forwards; }
+@keyframes pfx2-dragon {
+  0% { transform: translate(-30px,-16px) scale(.65) rotate(-7deg); opacity: 0; }
+  28% { transform: translate(-8px,-6px) scale(1) rotate(0deg); opacity: .96; }
+  46% { transform: translate(-13px,-7px) scale(1.03) rotate(-2deg); opacity: .96; }
+  78% { transform: translate(-16px,-10px) scale(.96); opacity: .8; }
+  100% { transform: translate(-32px,-18px) scale(.7) rotate(-6deg); opacity: 0; }
+}
+.pfx2-flame-cone { transform-origin: 0 50%;
+  clip-path: polygon(0 40%,30% 8%,72% 26%,100% 50%,72% 74%,30% 92%,0 60%);
+  animation: pfx2-flame-cone 460ms cubic-bezier(.16,.9,.3,1) forwards; }
+@keyframes pfx2-flame-cone {
+  0% { transform: translate(43px,var(--ty,0px)) scaleX(.08) scaleY(.5); opacity: 0; }
+  22% { opacity: .95; }
+  48% { transform: translate(43px,var(--ty,0px)) scaleX(1) scaleY(1.12); opacity: .95; }
+  66% { transform: translate(43px,var(--ty,0px)) scaleX(.92) scaleY(.86); opacity: .85; }
+  100% { transform: translate(47px,var(--ty,0px)) scaleX(1.08) scaleY(.45); opacity: 0; }
+}
+.pfx2-ember-fly { border-radius: 9999px; animation: pfx2-ember-fly 380ms ease-out forwards; }
+@keyframes pfx2-ember-fly {
+  0% { transform: translate(4px,0) scale(1); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translate(var(--dx,30px),var(--dy,0px)) scale(.25); opacity: 0; }
+}
+/* fullbloom：双层花瓣自键心绽放，瓣尖溢到邻键，再收拢成苞消散。 */
+.pfx2-bloom-petal { border-radius: 100% 6% 100% 6%; animation: pfx2-bloom-petal 620ms cubic-bezier(.2,1.15,.35,1) forwards; }
+@keyframes pfx2-bloom-petal {
+  0% { transform: rotate(var(--a,0deg)) translateY(-2px) scale(.12); opacity: 0; }
+  20% { opacity: .96; }
+  52% { transform: rotate(var(--a,0deg)) translateY(calc(var(--r,26px)*-1)) scale(1); opacity: .96; }
+  76% { transform: rotate(var(--a,0deg)) translateY(calc(var(--r,26px)*-.94)) scale(1.03); opacity: .92; }
+  100% { transform: rotate(var(--a,0deg)) translateY(-7px) scale(.4); opacity: 0; }
+}
+/* 花开全屏内层瓣：慢一拍开（延迟由 JS 给），开得小而短、收得比外层快 */
+.pfx2-bloom-in { animation: pfx2-bloom-in 540ms cubic-bezier(.2,1.3,.36,1) forwards; }
+@keyframes pfx2-bloom-in {
+  0% { transform: rotate(var(--a,0deg)) translateY(-2px) scale(.08); opacity: 0; }
+  14% { opacity: .98; }
+  46% { transform: rotate(var(--a,0deg)) translateY(calc(var(--r,18px) * -1.04)) scale(1.05); opacity: .98; }
+  68% { transform: rotate(var(--a,0deg)) translateY(calc(var(--r,18px) * -.96)) scale(1); opacity: .96; }
+  100% { transform: rotate(var(--a,0deg)) translateY(-4px) scale(.3); opacity: 0; }
+}
+
+.pfx2-bloom-core { border-radius: 9999px; animation: pfx2-bloom-core 640ms cubic-bezier(.2,1.4,.35,1) forwards; }
+@keyframes pfx2-bloom-core {
+  0% { transform: scale(.1); opacity: 0; }
+  42% { transform: scale(1.25); opacity: 1; }
+  74% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(.45); opacity: 0; }
+}
+.pfx2-pollen { border-radius: 9999px; animation: pfx2-pollen 400ms ease-out forwards; }
+@keyframes pfx2-pollen {
+  0% { transform: translate(0,0) scale(.5); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translate(var(--dx,0px),var(--dy,-24px)) scale(1); opacity: 0; }
+}
+/* stormcloud 重制：一整朵云剪影（浅灰蓝受光面，后层同形
+   放大垫景深）聚拢下压、云底投影压键面，云内闷闪蓄势，
+   分支闪电双击落点，冲击光圈与火花按重力散开，双层雨丝
+   斜落，云抬升消散。 */
+.pfx3-storm-dark { border-radius: 9999px; animation: pfx3-storm-dark 680ms ease-out forwards; }
+@keyframes pfx3-storm-dark {
+  0% { transform: scale(.85); opacity: 0; }
+  26% { transform: scale(1); opacity: 1; }
+  74% { opacity: 1; }
+  100% { transform: scale(1.05); opacity: 0; }
+}
+.pfx3-cloud-front { transform-origin: 50% 88%; animation: pfx3-cloud-front 680ms forwards; }
+@keyframes pfx3-cloud-front {
+  0% { transform: translateY(-16px) scale(.72,.66); opacity: 0; animation-timing-function: cubic-bezier(.2,.9,.3,1); }
+  30% { transform: translateY(0) scale(1.03,.97); opacity: 1; animation-timing-function: ease-in-out; }
+  44% { transform: translateY(5px) scale(1.07,.9); opacity: 1; animation-timing-function: cubic-bezier(.2,.9,.3,1); }
+  54% { transform: translateY(-2px) scale(.99,1.03); opacity: 1; animation-timing-function: ease-in-out; }
+  72% { transform: translateY(1px) scale(1.02,.98); opacity: 1; animation-timing-function: ease-in; }
+  100% { transform: translateY(-20px) scale(1.12,.86); opacity: 0; }
+}
+.pfx3-cloud-back { transform-origin: 50% 88%; animation: pfx3-cloud-back 680ms forwards; }
+@keyframes pfx3-cloud-back {
+  0% { transform: translate(-10px,-22px) scale(.8,.74); opacity: 0; animation-timing-function: cubic-bezier(.2,.9,.3,1); }
+  32% { transform: translate(-5px,-4px) scale(1,.95); opacity: .55; animation-timing-function: ease-in-out; }
+  46% { transform: translate(-5px,1px) scale(1.04,.9); opacity: .55; animation-timing-function: ease-in-out; }
+  74% { transform: translate(-4px,-2px) scale(1.01,.97); opacity: .5; animation-timing-function: ease-in; }
+  100% { transform: translate(-12px,-26px) scale(1.14,.88); opacity: 0; }
+}
+.pfx3-cloud-glow { opacity: 0; animation: pfx3-cloud-glow 215ms linear forwards; }
+@keyframes pfx3-cloud-glow {
+  0% { opacity: 0; }
+  18% { opacity: .28; }
+  30% { opacity: .05; }
+  48% { opacity: .68; }
+  60% { opacity: .14; }
+  76% { opacity: 1; }
+  88% { opacity: .38; }
+  100% { opacity: 0; }
+}
+.pfx3-cloud-shadow { border-radius: 9999px; animation: pfx3-cloud-shadow 620ms ease-out forwards; }
+@keyframes pfx3-cloud-shadow {
+  0% { transform: scale(.6); opacity: 0; }
+  34% { transform: scale(1); opacity: 1; }
+  72% { opacity: 1; }
+  100% { transform: scale(1.15); opacity: 0; }
+}
+.pfx3-bolt { transform-origin: 50% 0; animation: pfx3-bolt 345ms linear forwards; }
+@keyframes pfx3-bolt {
+  0% { transform: translateY(-4px) scaleY(.35); opacity: 0; }
+  10% { transform: translateY(0) scaleY(1.04); opacity: 1; }
+  22% { opacity: .14; }
+  34% { transform: translateY(0) scaleY(1); opacity: 1; }
+  48% { opacity: .28; }
+  60% { opacity: .92; }
+  78% { opacity: .45; }
+  100% { transform: translateY(2px) scaleY(1.01); opacity: 0; }
+}
+.pfx3-strike-flash { border-radius: 9999px; animation: pfx3-strike-flash 300ms ease-out forwards; }
+@keyframes pfx3-strike-flash {
+  0% { transform: scale(.35,.5); opacity: 0; }
+  16% { transform: scale(1.25,1); opacity: 1; }
+  100% { transform: scale(1.7,1.15); opacity: 0; }
+}
+.pfx3-strike-ring { border-radius: 9999px; animation: pfx3-strike-ring 358ms cubic-bezier(.16,.8,.3,1) forwards; }
+@keyframes pfx3-strike-ring {
+  0% { transform: scale(.3,.55); opacity: .95; }
+  100% { transform: scale(1.65,1.05); opacity: 0; }
+}
+.pfx3-spark { border-radius: 9999px; animation: pfx3-spark 235ms forwards; }
+@keyframes pfx3-spark {
+  0% { transform: translate(0,0) scale(1); opacity: 0; animation-timing-function: cubic-bezier(.2,.85,.35,1); }
+  14% { opacity: 1; }
+  46% { transform: translate(calc(var(--dx,0px)*.72),var(--dy,-14px)) scale(.95); opacity: 1; animation-timing-function: cubic-bezier(.55,0,.85,.6); }
+  100% { transform: translate(var(--dx,0px),calc(var(--dy,-14px) + 21px)) scale(.3); opacity: 0; }
+}
+.pfx3-rain { border-radius: 9999px; animation: pfx3-rain 235ms ease-in forwards; }
+.pfx3-rain-back { --rain-o: .45; }
+@keyframes pfx3-rain {
+  0% { transform: translate(var(--x,0px),-20px) rotate(13deg) scaleY(.55); opacity: 0; }
+  22% { opacity: calc(var(--rain-o,.95) * 1); }
+  100% { transform: translate(calc(var(--x,0px) - 7px),var(--fall,36px)) rotate(13deg) scaleY(1.15); opacity: 0; }
+}
+/* gostone：棋盘格扩散，黑白两子先后坠落砸键弹跳，影子随落点胀缩。 */
+.pfx2-board { animation: pfx2-board 680ms cubic-bezier(.2,.8,.3,1) forwards; }
+@keyframes pfx2-board {
+  0% { transform: scale(.45) rotate(-3deg); opacity: 0; }
+  26% { transform: scale(1) rotate(0deg); opacity: .92; }
+  78% { transform: scale(1.1); opacity: .75; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+.pfx2-stone { border-radius: 9999px; animation: pfx2-stone 500ms cubic-bezier(.3,.9,.4,1) forwards; }
+@keyframes pfx2-stone {
+  0% { transform: translate(var(--x,0px),-54px) scale(.82); opacity: 0; }
+  16% { opacity: 1; }
+  52% { transform: translate(var(--x,0px),var(--y,0px)) scale(1.12,.82); opacity: 1; }
+  70% { transform: translate(var(--x,0px),calc(var(--y,0px) - 7px)) scale(.96,1.04); opacity: 1; }
+  86% { transform: translate(var(--x,0px),var(--y,0px)) scale(1.05,.92); opacity: 1; }
+  100% { transform: translate(var(--x,0px),var(--y,0px)) scale(1); opacity: 0; }
+}
+.pfx2-stone-shadow { border-radius: 9999px; animation: pfx2-stone-shadow 500ms ease-out forwards; }
+@keyframes pfx2-stone-shadow {
+  0% { transform: translate(var(--x,0px),calc(var(--y,0px) + 11px)) scale(.35); opacity: 0; }
+  52% { transform: translate(var(--x,0px),calc(var(--y,0px) + 11px)) scale(1.15); opacity: .5; }
+  100% { transform: translate(var(--x,0px),calc(var(--y,0px) + 11px)) scale(1); opacity: 0; }
+}
+.pfx2-board-ring { border-radius: 7px; animation: pfx2-board-ring 420ms ease-out forwards; }
+@keyframes pfx2-board-ring {
+  0% { transform: scale(.32); opacity: .9; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+/* spotlight：暗场压下，追光锥横扫键面，光池随扫，星尘浮起。 */
+.pfx2-stage-dark { border-radius: 9999px; animation: pfx2-stage-dark 680ms ease-out forwards; }
+@keyframes pfx2-stage-dark {
+  0% { transform: scale(.7); opacity: 0; }
+  26% { transform: scale(1); opacity: 1; }
+  78% { opacity: 1; }
+  100% { transform: scale(1.06); opacity: 0; }
+}
+.pfx2-cone { transform-origin: 50% 0; clip-path: polygon(42% 0,58% 0,96% 100%,4% 100%);
+  animation: pfx2-cone 660ms cubic-bezier(.35,.7,.3,1) forwards; }
+@keyframes pfx2-cone {
+  0% { transform: translateY(-27px) rotate(-24deg); opacity: 0; }
+  20% { opacity: .95; }
+  52% { transform: translateY(-27px) rotate(15deg); opacity: .95; }
+  80% { transform: translateY(-27px) rotate(2deg); opacity: .85; }
+  100% { transform: translateY(-27px) rotate(0deg); opacity: 0; }
+}
+.pfx2-pool { border-radius: 9999px; animation: pfx2-pool 660ms cubic-bezier(.35,.7,.3,1) forwards; }
+@keyframes pfx2-pool {
+  0% { transform: translate(-24px,20px) scale(.6,.6); opacity: 0; }
+  22% { opacity: .95; }
+  52% { transform: translate(17px,20px) scale(1,.8); opacity: .95; }
+  80% { transform: translate(2px,20px) scale(.92,.75); opacity: .85; }
+  100% { transform: translate(0,20px) scale(.8,.65); opacity: 0; }
+}
+.pfx2-dust { clip-path: polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);
+  animation: pfx2-dust 460ms ease-out forwards; }
+@keyframes pfx2-dust {
+  0% { transform: translate(var(--dx,0px),16px) scale(.35) rotate(0deg); opacity: 0; }
+  34% { opacity: 1; }
+  100% { transform: translate(calc(var(--dx,0px)*1.4),-24px) scale(1) rotate(120deg); opacity: 0; }
+}
+/* sunset 重制：天幕金黄→暮紫交叉淡化（羽化边缘），落日带
+   光晕沉入山脊、触线压扁，水面倒影碎光闪烁；云带受光上缘
+   反向漂移，归鸟振翅，暮色星子亮起，暗角收束。 */
+.pfx3-sky-gold { animation: pfx3-sky-gold 680ms ease-out forwards; }
+@keyframes pfx3-sky-gold {
+  0% { transform: scale(.92); opacity: 0; }
+  22% { transform: scale(1); opacity: .96; }
+  58% { opacity: .9; }
+  82% { opacity: .5; }
+  100% { transform: scale(1.03); opacity: 0; }
+}
+.pfx3-sky-dusk { animation: pfx3-sky-dusk 680ms ease-out forwards; }
+@keyframes pfx3-sky-dusk {
+  0% { transform: scale(.95); opacity: 0; }
+  30% { opacity: 0; }
+  68% { transform: scale(1); opacity: .92; }
+  86% { opacity: .9; }
+  100% { transform: scale(1.03); opacity: 0; }
+}
+.pfx3-dusk-star { clip-path: polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);
+  animation: pfx3-dusk-star 190ms ease-out forwards; }
+@keyframes pfx3-dusk-star {
+  0% { transform: scale(.2) rotate(0deg); opacity: 0; }
+  45% { transform: scale(1.25) rotate(40deg); opacity: 1; }
+  100% { transform: scale(.85) rotate(80deg); opacity: 0; }
+}
+.pfx3-afterglow { border-radius: 9999px; animation: pfx3-afterglow 380ms ease-out forwards; }
+@keyframes pfx3-afterglow {
+  0% { transform: translateX(-16px) scaleX(.7); opacity: 0; }
+  34% { transform: translateX(0) scaleX(1); opacity: 1; }
+  100% { transform: translateX(18px) scaleX(1.12); opacity: 0; }
+}
+.pfx3-sun-halo { border-radius: 9999px; animation: pfx3-sun-halo 680ms ease-out forwards; }
+@keyframes pfx3-sun-halo {
+  0% { transform: translateY(-17px) scale(.78); opacity: 0; }
+  24% { transform: translateY(-13px) scale(1); opacity: 1; }
+  62% { transform: translateY(2px) scale(1.12,.94); opacity: .95; }
+  84% { transform: translateY(13px) scale(1.2,.8); opacity: .55; }
+  100% { transform: translateY(19px) scale(1.28,.66); opacity: 0; }
+}
+.pfx3-sun-disc { border-radius: 9999px; animation: pfx3-sun-disc 680ms forwards; }
+@keyframes pfx3-sun-disc {
+  0% { transform: translateY(-17px) scale(.8); opacity: 0; animation-timing-function: ease-out; }
+  22% { transform: translateY(-13px) scale(1); opacity: 1; animation-timing-function: cubic-bezier(.45,.05,.6,1); }
+  58% { transform: translateY(1px) scale(1.02,.97); opacity: 1; }
+  74% { transform: translateY(10px) scale(1.09,.86); opacity: .96; }
+  88% { transform: translateY(17px) scale(1.13,.74); opacity: .5; }
+  100% { transform: translateY(22px) scale(1.16,.62); opacity: 0; }
+}
+.pfx3-cloud-band { border-radius: 9999px; animation: pfx3-cloud-band 600ms ease-in-out forwards; }
+@keyframes pfx3-cloud-band {
+  0% { transform: translateX(var(--from,0px)); opacity: 0; }
+  22% { opacity: .96; }
+  78% { opacity: .96; }
+  100% { transform: translateX(var(--to,0px)); opacity: 0; }
+}
+.pfx3-horizon-hill { animation: pfx3-horizon-hill 680ms ease-out forwards; }
+@keyframes pfx3-horizon-hill {
+  0% { transform: translateY(9px); opacity: 0; }
+  26% { transform: translateY(0); opacity: 1; }
+  84% { opacity: 1; }
+  100% { transform: translateY(3px); opacity: 0; }
+}
+.pfx3-sun-reflect { border-radius: 8px; animation: pfx3-sun-reflect 400ms ease-out forwards; }
+@keyframes pfx3-sun-reflect {
+  0% { transform: scale(.55,.6); opacity: 0; }
+  24% { transform: scale(1.08,1); opacity: .95; }
+  46% { transform: scale(.88,1.04); opacity: .8; }
+  68% { transform: scale(1.14,1); opacity: .9; }
+  100% { transform: scale(1.3,.92); opacity: 0; }
+}
+.pfx3-bird-flock { animation: pfx3-bird-flock 660ms linear forwards; }
+@keyframes pfx3-bird-flock {
+  0% { transform: translate(-38px,-15px) scale(.82); opacity: 0; }
+  16% { opacity: 1; }
+  52% { transform: translate(2px,-23px) scale(.96); opacity: 1; }
+  100% { transform: translate(40px,-29px) scale(1.04); opacity: 0; }
+}
+.pfx3-bird { transform-origin: 50% 62%; animation: pfx3-bird-flap 190ms ease-in-out infinite alternate; }
+@keyframes pfx3-bird-flap {
+  from { transform: scaleY(1.12) rotate(-2deg); }
+  to { transform: scaleY(.42) rotate(2deg); }
+}
+.pfx3-dusk-vignette { animation: pfx3-dusk-vignette 680ms ease-out forwards; }
+@keyframes pfx3-dusk-vignette {
+  0% { opacity: 0; }
+  40% { opacity: .35; }
+  78% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* 画布形态（疑问满天 / 浪花飞溅）与归鸟小图定位 */
+.pfx-canvas { position: absolute; left: 50%; top: 50%; pointer-events: none; }
+.pfx3-bird { position: absolute; }
+@media (prefers-reduced-motion: reduce) {
+  .fx-layer:not(.pfx-shatter):not(.pfx-wavecrash) { display: none !important; }
+  .kb-press-fx .pfx2-warp, .kb-press-fx [class*="pfx3-"] { animation: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>梦输入法 · 按键特效展示（24 种按压形态）</h1>
+  <p class="sub">
+    与主题展示站 / app 完全同一套 CSS 与 JS（直接取自 <code>assets/style.css</code> 与 <code>assets/app.js</code>）。
+    点键帽或「再来一次」重放；颜色取主题的 <code>mid</code> / <code>hi</code>，可切换预设色板看不同主题下的观感。<br>下方「全部主题」区：每个主题两套动画均可看 —— 点键帽＝按压形态（14 种之一），点「长按」＝该主题的家族动画（光池 / 扩散环 / 纹样描绘 / 光带 / 粒子）。若一个主题带多套按压形态（如烈焰机甲：火焰 / 火花），卡上会出现切换按钮，一次只播一套。<br>
+    哪里不行告诉我「哪个形态 + 什么感觉」，我直接改源文件后同步过来。
+  </p>
+  <div class="bar">
+    <button id="play-all" type="button">全部播放</button>
+    <div class="presets" id="presets"></div>
+    <label>自定义 mid <input id="pick-mid" type="color" value="#8a5fe8"></label>
+    <label>hi <input id="pick-hi" type="color" value="#cbb6ff"></label>
+  </div>
+  <div class="grid" id="grid">
+    <div class="card" data-family="ripple">
+      <div class="card-head"><b>涟漪</b><code>ripple</code></div>
+      <div class="card-desc">三重椭圆水环扩散 + 水滴弧落</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="bubble">
+      <div class="card-head"><b>气泡</b><code>bubble</code></div>
+      <div class="card-desc">气泡上浮摇摆 + 长大</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="starburst">
+      <div class="card-head"><b>星芒</b><code>starburst</code></div>
+      <div class="card-desc">八向射线 + 中心星弹跳 + 星芒四散</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="petal">
+      <div class="card-head"><b>花瓣</b><code>petal</code></div>
+      <div class="card-desc">花瓣向外飘、下落、翻转</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="ember">
+      <div class="card-head"><b>火星</b><code>ember</code></div>
+      <div class="card-desc">下沿熔光 + 焊花火星 + 径向拉丝 + 细火星</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="flame">
+      <div class="card-head"><b>火焰</b><code>flame</code></div>
+      <div class="card-desc">余烬床 + 软边火舌由大到小舔动、逐渐熄灭</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="ink">
+      <div class="card-head"><b>墨晕</b><code>ink</code></div>
+      <div class="card-desc">墨团先后晕开 + 墨幕 + 墨点溅开</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="frost">
+      <div class="card-head"><b>冰晶</b><code>frost</code></div>
+      <div class="card-desc">六向冰晶生长 + 雪花 + 冰粒外扩</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="heart">
+      <div class="card-head"><b>爱心</b><code>heart</code></div>
+      <div class="card-desc">大心弹跳回弹 + 小心上浮</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="note">
+      <div class="card-head"><b>音符</b><code>note</code></div>
+      <div class="card-desc">蹦跳轨迹（上-落-再上）+ 左右倾</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="bolt">
+      <div class="card-head"><b>电光</b><code>bolt</code></div>
+      <div class="card-desc">闪电折线描绘闪烁 + 电火花抖动</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="swirl">
+      <div class="card-head"><b>旋涡</b><code>swirl</code></div>
+      <div class="card-desc">光尘绕中心旋转 330° 向内汇聚</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="slash">
+      <div class="card-head"><b>剑光</b><code>slash</code></div>
+      <div class="card-desc">斜断光痕横扫 + 平行副痕 + 碎光飞散</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+    <div class="card" data-family="coin">
+      <div class="card-head"><b>金光</b><code>coin</code></div>
+      <div class="card-desc">光币自外围汇聚再反向弹开</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="collapse">
+      <div class="card-head"><b>键面塌陷</b><code>collapse</code></div>
+      <div class="card-desc">键面虚影扭曲吸入黑洞，吸积盘旋绕，余波回弹</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="rewind">
+      <div class="card-head"><b>时间倒流</b><code>rewind</code></div>
+      <div class="card-desc">表盘浮现，指针逆跳带残影，粒子被吸回键心</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="shatter">
+      <div class="card-head"><b>疑问满天</b><code>shatter</code></div>
+      <div class="card-desc">大问号弹起，几十颗问号带景深喷涌（canvas）</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="dragonbreath">
+      <div class="card-head"><b>龙息喷涌</b><code>dragonbreath</code></div>
+      <div class="card-desc">龙头探出，三层光焰横贯键面，火星疾射</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="fullbloom">
+      <div class="card-head"><b>花开全屏</b><code>fullbloom</code></div>
+      <div class="card-desc">双层花瓣自键心绽放溢出邻键</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="stormcloud">
+      <div class="card-head"><b>雷云压顶</b><code>stormcloud</code></div>
+      <div class="card-desc">整朵雷云下压蓄势，分支闪电双击落点</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="wavecrash">
+      <div class="card-head"><b>浪花飞溅</b><code>wavecrash</code></div>
+      <div class="card-desc">小一号真实海沫：水膜舌片与透明水滴（canvas）</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="gostone">
+      <div class="card-head"><b>棋盘落子</b><code>gostone</code></div>
+      <div class="card-desc">棋盘格扩散，黑白两子先后坠落弹跳</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="spotlight">
+      <div class="card-head"><b>舞台追光</b><code>spotlight</code></div>
+      <div class="card-desc">暗场压下，追光锥横扫键面，星尘浮起</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+<div class="card" data-family="sunset">
+      <div class="card-head"><b>夕阳余晖</b><code>sunset</code></div>
+      <div class="card-desc">天幕交叉淡化，落日沉入山脊，归鸟振翅</div>
+      <div class="stage"><div class="key" role="button" tabindex="0">
+        <span class="key-label">按我</span>
+      </div></div>
+      <button class="again" type="button">再来一次</button>
+    </div>
+  </div>
+  <div class="sec-head"><h2>全部主题的按键特效</h2>
+    <span id="tcount">点键帽重放；颜色与形态取自每个主题自己的 effects</span></div>
+  <div class="tgrid" id="theme-grid"></div>
+</div>
+<script>
+(function () {
+  "use strict";
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+function parseArgb(hex) {
+    if (!hex) return null;
+    var h = hex.replace("#", "");
+    if (h.length === 8) h = h.slice(2);
+    if (h.length !== 6) return null;
+    return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+  }
+function rgba(rgb, a) { return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + a + ")"; }
+var FX_PARTICLES = [
+    [18,72,0,7,-6],[34,84,120,5,4],[50,78,60,8,-3],[66,86,180,5,6],
+    [82,70,90,6,-5],[26,58,240,4,3],[74,56,300,4,-4]
+  ];
+  var FX_GLYPH = { star:"✦", heart:"♥", bubble:"○", petal:"❀", ember:"•" };
+  // ---------- 按压特效层（与长按层分离） ----------
+  // 13 种形态，按现有 pressEffect 名显式映射（与 .meng advanced 同名，不改名、
+  // 不新增特效名；jade 两套同名共用 swirl）。未映射名字才兜底 starburst。
+  // 每种形态环数/轨迹/方向/缩放曲线各异，不是只换粒子 glyph：
+  // ripple 椭圆水环+水滴弧落 / bubble 气泡上浮摇摆 / starburst 射线+星芒 /
+  // petal 花瓣外飘下落旋转 / ember 火星上窜 / ink 墨晕+笔触描绘 /
+  // frost 六向冰晶生长 / heart 爱心弹跳上浮 / note 音符蹦跳 /
+  // bolt 闪电折线闪烁 / swirl 光尘绕转汇聚 / slash 斜斩光痕 /
+  // coin 光币向中心汇聚再弹开。500–700ms 播完，连点叠加（每键最多 3 层）。
+  // 各形态总时长（ms，含最大延迟）。纯时长常量，随形态走，不是特效配置。
+  // 长度只认主题自己的 effects.pressTtl（THEME_FX[i].tt）；页内不内置「形态→时长」表。
+  var PRESS_TTL_FALLBACK = 900;
+  // 上方形态演示卡不绑主题数据，这里的定时只负责清理层，统一用一个够长的常量。
+  var PRESS_TTL_DEMO_CLEANUP = 1900;
+  function pressTtlOf(shape, tt) {
+    var v = tt && tt[shape];
+    return (typeof v === "number" && v > 0) ? v : PRESS_TTL_FALLBACK;
+  }
+function pressFxColors(colors, def) {
+    var midRgb = (def && parseArgb(def.mid)) ||
+      parseArgb(colors.candidateLabelColor) ||
+      parseArgb(colors.accentKeyBackgroundColor) || [138, 95, 232];
+    var hiRgb = def ? null : parseArgb(colors.keyPressHighlightColor);
+    if (hiRgb) {
+      var mx = Math.max.apply(null, hiRgb), mn = Math.min.apply(null, hiRgb);
+      if (mx === 0 || (mx - mn) / mx < 0.18) hiRgb = null; // 黑/灰/白：无色相
+    }
+    if (!hiRgb) hiRgb = midRgb.map(function (v) { return Math.round(v + (255 - v) * 0.55); });
+    return { mid: rgba(midRgb, 0.95), hi: rgba(hiRgb, 0.95) };
+  }
+  // 粒子/构件小助手：以层中心为原点，vars 写成 CSS 变量供 keyframes 用
+  function pfxAdd(layer, cls, w, h, vars, delay, style) {
+    var n = el("i", "pfx-el " + cls);
+    n.style.width = w + "px"; n.style.height = h + "px";
+    n.style.marginLeft = (-w / 2) + "px"; n.style.marginTop = (-h / 2) + "px";
+    if (vars) Object.keys(vars).forEach(function (k) { n.style.setProperty(k, vars[k]); });
+    if (delay) n.style.animationDelay = delay + "ms";
+    if (style) Object.keys(style).forEach(function (k) { n.style[k] = style[k]; });
+    layer.appendChild(n);
+    return n;
+  }
+  function pfxGlyph(layer, cls, glyph, size, vars, delay, color) {
+    var n = pfxAdd(layer, cls, size, size, vars, delay,
+      { fontSize: size + "px", color: color });
+    n.textContent = glyph;
+    return n;
+  }
+  function pfxSvg(layer, cls, inner, stretch) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("class", "pfx-svg " + cls);
+    // stretch：墨晕/电光按特效层宽高拉满（app 端 drawPolyline/at 也是按 w/h 拉伸的）
+    if (stretch) svg.setAttribute("preserveAspectRatio", "none");
+    svg.innerHTML = inner;
+    layer.appendChild(svg);
+    return svg;
+  }
+  // 确定性方向表（角度°/距离），不用随机，连点靠整层微旋区分
+  var PFX_DIRS = [[-90,30],[-45,34],[0,30],[45,32],[90,28],[135,32],[180,30],[-135,34],[20,38]];
+  function pfxXY(dir, scale) {
+    var a = dir[0] * Math.PI / 180, r = dir[1] * (scale || 1);
+    return [Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r)];
+  }
+  // 随机辅助：每次触发都重新摇 —— 数量/大小/位置/延迟有自然差异
+  function pfxRnd(a, b) { return a + Math.random() * (b - a); }
+  function pfxRint(a, b) { return Math.floor(a + Math.random() * (b - a + 1)); }
+
+  var boltSeq = 0;
+  // 减少动态效果检测（app.js 同款；之前 fx-lab 漏了这一行，两个 canvas 形态直接 ReferenceError）
+  var pressReducedMotion = window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)");
+  var NEW_PRESS_SHAPES = {
+    collapse: 1, rewind: 1, shatter: 1, dragonbreath: 1, fullbloom: 1,
+    stormcloud: 1, wavecrash: 1, gostone: 1, spotlight: 1, sunset: 1
+  };
+  var RADIAL8 = [0, 45, 90, 135, 180, 225, 270, 315];
+  var BURST_PTS = [[-19,-15],[17,-18],[22,3],[12,17],[-14,16],[-23,-2]];
+  var pfxUidSeq = 0; // SVG 渐变 id 按层唯一，连点叠层不串色
+  function lighten(hex, f) { // 向白色提亮
+    var h = hex.replace("#", "");
+    var c = [0, 2, 4].map(function (i) {
+      var v = parseInt(h.slice(i, i + 2), 16);
+      return Math.round(v + (255 - v) * f).toString(16).padStart(2, "0").toUpperCase();
+    });
+    return "#" + c.join("");
+  }
+  function darken(hex, f) { // 向深色压暗
+    var h = hex.replace("#", "");
+    var c = [0, 2, 4].map(function (i) {
+      var v = parseInt(h.slice(i, i + 2), 16);
+      return Math.round(v * (1 - f)).toString(16).padStart(2, "0").toUpperCase();
+    });
+    return "#" + c.join("");
+  }
+  function mixHex(a, b, f) { // 两色混合
+    var pa = a.replace("#", ""), pb = b.replace("#", "");
+    var c = [0, 2, 4].map(function (i) {
+      var va = parseInt(pa.slice(i, i + 2), 16);
+      var vb = parseInt(pb.slice(i, i + 2), 16);
+      return Math.round(va + (vb - va) * f).toString(16).padStart(2, "0").toUpperCase();
+    });
+    return "#" + c.join("");
+  }
+  function newShapeColors(def) {
+    var pal = def && def.palette;
+    var primary = pal ? pal.main : (def && def.mid) || "#8A5FE8";
+    var secondary = lighten(primary, 0.55);
+    var accent = pal ? pal.sub : secondary;
+    var deep = pal ? pal.deep : (def && def.stroke) || primary;
+    var colors = pal
+      ? [pal.main, pal.sub, lighten(pal.main, 0.35), lighten(pal.sub, 0.3), "#FFFFFF"]
+      : (def && def.pcolors && def.pcolors.length ? def.pcolors : [primary, secondary]);
+    return {
+      mid: primary, hi: secondary, primary: primary, secondary: secondary,
+      accent: accent, deep: deep,
+      pick: function (i) { return colors[i % colors.length] || primary; }
+    };
+  }
+  // 负 margin 居中的 SVG 构件（空间 box() 同构）
+  function pfxSvgBox(layer, cls, viewBox, w, h, inner, style, delay) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", viewBox);
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "pfx-el " + cls);
+    svg.style.width = w + "px"; svg.style.height = h + "px";
+    svg.style.marginLeft = (-w / 2) + "px"; svg.style.marginTop = (-h / 2) + "px";
+    if (delay) svg.style.animationDelay = delay + "ms";
+    if (style) Object.keys(style).forEach(function (k) { svg.style[k] = style[k]; });
+    svg.innerHTML = inner;
+    layer.appendChild(svg);
+    return svg;
+  }
+  /* ---- 画布动画形态：shatter 疑问满天 / wavecrash 浪花飞溅 ----
+     与空间 key-fx.tsx QuestionSkyFx / FoamSplashFx 同一套 draw
+     逻辑机械移植：700ms 窗口内播完，挂载即起、层移除即停；
+     减少动态效果时只画一帧静止画面。内部形态名不变。 */
+  function hexRgb(hex) {
+    const h = hex.replace("#", "");
+    return [0, 2, 4].map(function (i) { return parseInt(h.slice(i, i + 2), 16); });
+  }
+  var clamp01 = function (v) { return Math.min(1, Math.max(0, v)); };
+  var lerp = function (a, b, f) { return a + (b - a) * f; };
+  function seededRng(seedStart) {
+    let seed = seedStart;
+    return function () {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+  }
+  function fxReducedMotion() {
+      return !!(pressReducedMotion && pressReducedMotion.matches);
+    }
+  var easeOutCubic = function (f) { return 1 - (1 - clamp01(f)) ** 3; };
+  var easeInCubic = function (f) { return clamp01(f) ** 3; };
+  var easeInOutCubic = function (f) {
+    const c = clamp01(f);
+    return c < 0.5 ? 4 * c * c * c : 1 - ((-2 * c + 2) ** 3) / 2;
+  };
+  var easeOutBack = function (f) {
+    const c = clamp01(f);
+    const s = 1.9;
+    return 1 + (s + 1) * (c - 1) ** 3 + s * (c - 1) ** 2;
+  };
+  var smoothstep = function (f) {
+    const c = clamp01(f);
+    return c * c * (3 - 2 * c);
+  };
+  function runCanvasFx(draw, staticT) {
+    if (fxReducedMotion()) { draw(staticT); return; }
+    var start = performance.now();
+    draw(0);
+    var frame = function (now) {
+      var t = now - start;
+      draw(t);
+      if (t < 700) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+  /* 疑问满天：按下瞬间一颗大问号带回弹从键心弹起（脚下三颗
+     思考泡泡点），几十颗问号随即喷涌而出——远的细小半透、
+     近的大而实，上升时左右摇摆、钟摆倾斜，有的还翻面转身；
+     背景层另有一片小问号在天上闪烁，凑满「满天」。最后整片
+     问号继续上飘、逐颗淡出，大问号收尾。取色走主题色阶，
+     每颗带深色描边与投影，贴纸式立体感。 */
+  function questionSkyFx(layer, col) {
+    var primary = col.primary, secondary = col.secondary,
+        accent = col.accent, deep = col.deep;
+    var canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.className = "pfx-canvas";
+    canvas.width = 450; canvas.height = 348;
+    canvas.style.width = "150px"; canvas.style.height = "116px";
+    canvas.style.marginLeft = "-75px"; canvas.style.marginTop = "-58px";
+    layer.appendChild(canvas);
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+  const W = 150, H = 116, SCALE = 3;
+  const CX = 75, CY = 64;
+  /* 每次触发重新摇种子：布局全随机（不再是固定构图） */
+  const rnd = seededRng(Math.floor(Math.random() * 0x7fffffff));
+  /* 问号只穿主题主/辅两色（由乃洋红紫、祥子蓝、露露卡金粉）。 */
+  const palette = [primary, accent, secondary, lighten(primary, 0.3), lighten(accent, 0.3), "#FFFFFF"];
+  const pickColor = () => palette[Math.floor(rnd() * palette.length)] ?? primary;
+  /* 喷涌层：从键心向外上方喷出，景深决定大小/速度/透明度。 */
+  const qs = Array.from({ length: 34 + Math.floor(Math.random() * 20) }, () => {
+    const depth = rnd();
+    const ang = -Math.PI / 2 + (rnd() - 0.5) * 2.55;
+    const speed = 42 + rnd() * 88 + depth * 34;
+    return {
+      x0: CX + (rnd() - 0.5) * 38,
+      y0: CY + 8 + (rnd() - 0.5) * 14,
+      vx: Math.cos(ang) * speed,
+      vy: Math.sin(ang) * speed - 26,
+      size: 10.5 + depth * 22 + rnd() * 7,
+      delay: (rnd() ** 1.5) * 230,
+      phase: rnd() * Math.PI * 2,
+      rot: (rnd() - 0.5) * 0.7,
+      color: pickColor(),
+      depth,
+      flip: rnd() < 0.38,
+      glyph: rnd() < 0.2 ? "？" : "?",
+      fadeLead: rnd() * 130,
+    };
+  }).sort((a, b) => a.depth - b.depth);
+  /* 满天层：散布在上方的小问号，逐颗亮起、闪烁。 */
+  const sky = Array.from({ length: 13 + Math.floor(Math.random() * 15) }, () => ({
+    x0: 8 + rnd() * (W - 16),
+    y0: 6 + rnd() * 52,
+    vx: 0, vy: -4 - rnd() * 7,
+    size: 8 + rnd() * 11,
+    delay: 90 + rnd() * 260,
+    phase: rnd() * Math.PI * 2,
+    rot: (rnd() - 0.5) * 0.8,
+    color: pickColor(),
+    depth: rnd() * 0.4,
+    flip: rnd() < 0.3,
+    glyph: "?",
+    fadeLead: rnd() * 90,
+  }));
+  const heroColor = primary;
+  const drawGlyph = (glyph, x, y, size, rot, flipX, color, alpha) => {
+    if (alpha <= 0.003 || size <= 0.5) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(flipX, 1);
+    ctx.font = `900 ${size}px "Arial Rounded MT Bold", "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    /* 投影 + 深色描边 + 纵向渐变填充：贴纸立体感。 */
+    ctx.globalAlpha = alpha * 0.3;
+    ctx.fillStyle = deep;
+    ctx.fillText(glyph, size * 0.045, size * 0.07);
+    ctx.globalAlpha = alpha;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = Math.max(1, size * 0.11);
+    ctx.strokeStyle = darken(color, 0.42);
+    ctx.strokeText(glyph, 0, 0);
+    const g = ctx.createLinearGradient(0, -size * 0.55, 0, size * 0.55);
+    g.addColorStop(0, lighten(color, 0.42));
+    g.addColorStop(0.55, color);
+    g.addColorStop(1, darken(color, 0.16));
+    ctx.fillStyle = g;
+    ctx.fillText(glyph, 0, 0);
+    ctx.restore();
+  };
+  const drawQ = (q, t, skyLayer) => {
+    const lt = (t - q.delay) / 1000;
+    if (lt < 0) return;
+    const pop = easeOutBack((t - q.delay) / 170);
+    if (pop <= 0) return;
+    const drift = skyLayer
+      ? lt
+      : (1 - Math.exp(-2.1 * lt)) / 2.1;
+    const x = q.x0 + q.vx * drift +
+      Math.sin(t * 0.0058 + q.phase) * (2 + q.depth * 3.4);
+    const y = q.y0 + q.vy * (skyLayer ? lt : lt * (0.72 + 0.28 * Math.exp(-lt))) -
+      (skyLayer ? 0 : 15 * lt * lt);
+    const fadeIn = clamp01((t - q.delay) / 70);
+    const fadeOut = clamp01((700 - q.fadeLead - t) / 170);
+    let alpha = fadeIn * fadeOut * (skyLayer ? 0.78 : 0.58 + q.depth * 0.42);
+    if (skyLayer) alpha *= 0.72 + 0.28 * Math.sin(t * 0.011 + q.phase * 2);
+    const rot = q.rot + Math.sin(t * 0.0046 + q.phase) * 0.24;
+    const flipX = q.flip
+      ? Math.sign(Math.cos(t * 0.0042 + q.phase)) *
+        Math.max(0.16, Math.abs(Math.cos(t * 0.0042 + q.phase)))
+      : 1;
+    drawGlyph(q.glyph, x, y, q.size * pop, rot, flipX, q.color, alpha);
+  };
+  const draw = (t) => {
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const envelope = clamp01(t / 40);
+    if (envelope <= 0) return;
+    ctx.globalAlpha = envelope;
+    /* 柔光底晕：主题色的疑问氛围，不抢问号。 */
+    const glow = ctx.createRadialGradient(CX, CY - 8, 4, CX, CY - 8, 66);
+    const [gr, gg, gb] = hexRgb(primary);
+    glow.addColorStop(0, `rgba(${gr},${gg},${gb},${0.3 * clamp01(t / 160) * clamp01((700 - t) / 160)})`);
+    glow.addColorStop(1, `rgba(${gr},${gg},${gb},0)`);
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+    for (const q of sky) drawQ(q, t, true);
+    for (const q of qs) drawQ(q, t, false);
+    /* 大问号：回弹弹起、钟摆摇晃，后段上飘淡出。 */
+    const heroPop = easeOutBack(t / 250);
+    const heroRise = smoothstep((t - 440) / 260) * 18;
+    const heroAlpha = clamp01((700 - t) / 130);
+    const heroSize = 56 * heroPop * (1 + 0.035 * Math.sin(t * 0.014));
+    const heroY = CY - 6 - heroRise + Math.sin(t * 0.009) * 1.6;
+    const heroRot = Math.sin(t * 0.0075) * 0.09 * Math.exp(-t / 420) +
+      Math.sin(t * 0.005) * 0.03;
+    /* 扩散光环：弹起瞬间一圈。 */
+    const ringF = clamp01((t - 30) / 330);
+    if (ringF > 0 && ringF < 1) {
+      ctx.beginPath();
+      ctx.ellipse(CX, CY - 4, 12 + ringF * 46, 9 + ringF * 36, 0, 0, Math.PI * 2);
+      const [ar, ag, ab] = hexRgb(accent);
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${0.75 * (1 - ringF)})`;
+      ctx.lineWidth = 2.4 - ringF * 1.4;
+      ctx.stroke();
+    }
+    /* 思考泡泡点：大问号脚下三颗，逐颗弹出。 */
+    const dotFade = clamp01((700 - t) / 180);
+    [[-13, 30, 3.4], [-20, 39, 2.5], [-25, 46, 1.7]].forEach(([dx, dy, r], i) => {
+      const pop = easeOutBack((t - 120 - i * 70) / 160);
+      if (pop <= 0 || dotFade <= 0) return;
+      ctx.beginPath();
+      ctx.arc(CX + (dx ?? 0), CY + (dy ?? 0) - heroRise * 0.4, (r ?? 2) * pop, 0, Math.PI * 2);
+      ctx.fillStyle = lighten(accent, 0.25);
+      ctx.globalAlpha = envelope * dotFade * 0.9;
+      ctx.fill();
+      ctx.globalAlpha = envelope;
+    });
+  drawGlyph("?", CX, heroY, heroSize, heroRot, 1, heroColor, heroAlpha);
+    ctx.globalAlpha = 1;
+  };
+    runCanvasFx(draw, 400);
+  }
+  /* 浪花飞溅（小一号 · 真实质感）：不要大浪，只聚焦浪花本身，
+     整体占位比上一版缩小约四分之一，不抢主题键帽。质感走真实
+     海沫路线，不再用卡通沫团拼接：脚下是一汪半透明海水（不规
+     则水边、焦散微光），沫层由几百颗大小不一的细密气泡成片
+     堆出、带孔洞与沫影；溅起的是半透明水膜舌片，边缘缀细沫；
+     飞溅水滴是透明球体——透光、亮边、底部折射弧、一点高光，
+     外加一层细雾。时序：0–200ms 水膜舌片溅起 + 水滴喷出；
+     200–450ms 舌片塌回、水滴划弧落回、沫层向外铺开冒泡；
+     330ms 一次小回溅；450–700ms 沫层摊平、气泡破裂、淡出。 */
+  function foamSplashFx(layer, col) {
+    var primary = col.primary, secondary = col.secondary,
+        accent = col.accent, deepHex = col.deep;
+    var canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.className = "pfx-canvas";
+    canvas.width = 468; canvas.height = 354;
+    /* 占位小一号：116×88（上一版 156×118），不抢主题键帽。 */
+    canvas.style.width = "116px"; canvas.style.height = "88px";
+    canvas.style.marginLeft = "-58px"; canvas.style.marginTop = "-44px";
+    layer.appendChild(canvas);
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+  const W = 156, H = 118, SCALE = 3;
+  const CX = 78, CY = 84;
+  /* 每次触发重新摇种子：浪花构图全随机 */
+  const rnd = seededRng(Math.floor(Math.random() * 0x7fffffff));
+  /* 海水色阶按各自主题配色：水体主色（大乔青蓝/DS 宝蓝/
+     乌贼娘天蓝）只向海蓝校准一层、保留主题色相，沫影同理；
+     辅色只点在焦散与少数水滴上（锦鲤橙/电光青/粉），
+     浪花仍是真实海沫、不变成彩色泡沫。 */
+  const deep = hexRgb(mixHex(deepHex, "#124E7C", 0.35));
+  const mid = hexRgb(mixHex(primary, "#2E86C1", 0.38));
+  const pale = hexRgb(mixHex(secondary, "#BFE6F7", 0.45));
+  const foamShade = hexRgb(mixHex(primary, "#8FB8D4", 0.55));
+  const accentRgb = hexRgb(accent);
+  const rgbaC = (c, a) =>
+    `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  const gauss = () => (rnd() + rnd() + rnd()) / 3 - 0.5;
+
+  /* 一颗细沫气泡：右下沫影 + 白沫面，大颗再加一点高光；
+     ring 型只画泡膜边，混在实沫里显真实。 */
+  const foamBit = (x, y, r, alpha, ring) => {
+    if (r <= 0.18 || alpha <= 0.004) return;
+    if (ring) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.85})`;
+      ctx.lineWidth = Math.max(0.45, r * 0.32);
+      ctx.stroke();
+      return;
+    }
+    ctx.beginPath();
+    ctx.arc(x + r * 0.28, y + r * 0.34, r, 0, Math.PI * 2);
+    ctx.fillStyle = rgbaC(foamShade, alpha * 0.78);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.fill();
+    if (r > 2.1) {
+      ctx.beginPath();
+      ctx.arc(x - r * 0.34, y - r * 0.38, r * 0.3, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${alpha * 0.9})`;
+      ctx.fill();
+    }
+  };
+
+  /* 沫层：几十片沫斑成片堆叠，每片十余颗细气泡，斑与斑
+     之间留孔洞；扩散前锋扫到哪片哪片冒出来。 */
+  const foamLayer = [];
+  const patchN = 40 + Math.floor(Math.random() * 26);
+  for (let p = 0; p < patchN; p++) {
+    const a = rnd() * Math.PI * 2;
+    const d = Math.sqrt(rnd());
+    const px = CX + Math.cos(a) * d * 60;
+    const py = CY + 4 + Math.sin(a) * d * 14.5;
+    const patchR = 3.5 + rnd() * 6.5;
+    const n = 7 + Math.floor(rnd() * 11);
+    for (let i = 0; i < n; i++) {
+      foamLayer.push({
+        x: px + gauss() * patchR * 1.7,
+        y: py + gauss() * patchR * 0.72,
+        r: 0.5 + rnd() ** 1.8 * 2.5,
+        dist: d + gauss() * 0.14,
+        alpha: 0.48 + rnd() * 0.52,
+        phase: rnd() * Math.PI * 2,
+        ring: rnd() < 0.12,
+      });
+    }
+  }
+  foamLayer.sort((a, b) => a.y - b.y);
+
+  /* 中央沫堆：穹形轮廓内密布细气泡，逐颗冒起、个别破裂，
+     后段摊平融入沫层。 */
+  const mound = Array.from({ length: 160 + Math.floor(Math.random() * 100) }, () => {
+    const dx = gauss() * 58;
+    const dome = Math.max(0, 1 - (dx / 32) ** 2);
+    return {
+      x: CX + dx,
+      y: CY - 1 - rnd() ** 1.4 * 17 * dome - rnd() * 2,
+      r: 0.5 + rnd() ** 1.75 * 2.6,
+      delay: rnd() * 150,
+      alpha: 0.52 + rnd() * 0.48,
+      phase: rnd() * Math.PI * 2,
+      ring: rnd() < 0.1,
+      popAt: rnd() < 0.3 ? 380 + rnd() * 240 : 9999,
+    };
+  }).sort((a, b) => a.y - b.y);
+
+  /* 水膜舌片：溅起的半透明水舌，中央高、两侧低，高低错落；
+     每片边缘缀一串细沫，塌回时舌尖先坠。 */
+  const jetN = 9 + Math.floor(Math.random() * 6);
+  const jets = Array.from({ length: jetN }, (_, i) => {
+    const f = i / (jetN - 1);
+    const center = Math.sin(f * Math.PI);
+    return {
+      x: CX + (f - 0.5) * 62 + gauss() * 5,
+      lean: (f - 0.5) * 30 + gauss() * 7,
+      h: 14 + center * 26 + rnd() * 10,
+      w: 4.6 + center * 4.2 + rnd() * 1.8,
+      delay: Math.abs(f - 0.5) * 80 + rnd() * 35,
+      phase: rnd() * Math.PI * 2,
+      bits: Array.from({ length: 13 }, () => ({
+        s: rnd() ** 0.75,
+        side: gauss() * 1.7,
+        r: 0.4 + rnd() ** 1.8 * 1.7,
+        alpha: 0.4 + rnd() * 0.55,
+      })),
+    };
+  }).sort((a, b) => a.h - b.h);
+
+  /* 水滴：透明球体飞溅，主喷一波 + 330ms 回溅一波；
+     细雾是更小更淡的一层，衬出溅射的空气感。 */
+  const drops = [];
+  const mist = [];
+  const spray = (n, born0, power, into, rMax) => {
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + gauss() * 2.1;
+      const sp = (130 + rnd() * 230) * power;
+      into.push({
+        x: CX + gauss() * 34,
+        y: CY - 3 + gauss() * 7,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 60 * power,
+        r: 0.5 + rnd() ** 1.7 * rMax,
+        born: born0 + rnd() * 90,
+        tint: rnd() < 0.22,
+      });
+    }
+  };
+  const R = () => Math.random();
+  spray(Math.round(56 + R() * 40), 0, 1, drops, 2.7);
+  spray(Math.round(20 + R() * 20), 330, 0.52, drops, 2.1);
+  spray(Math.round(100 + R() * 60), 0, 0.92, mist, 0.55);
+  spray(Math.round(28 + R() * 34), 330, 0.5, mist, 0.5);
+
+  /* 水中气泡：从沫层里升起，摇摆上浮，末尾破裂成小环。 */
+  const bubbles = Array.from({ length: 15 + Math.floor(Math.random() * 15) }, () => ({
+    x: CX + gauss() * 66,
+    y: CY + 2 + gauss() * 10,
+    r: 1.1 + rnd() * 2.9,
+    born: 70 + rnd() * 300,
+    phase: rnd() * Math.PI * 2,
+    rise: 20 + rnd() * 38,
+  }));
+
+  /* 焦散微光：水面下几道缓移的亮弧。 */
+  const caustics = Array.from({ length: 5 + Math.floor(Math.random() * 6) }, () => ({
+    x: CX + gauss() * 84,
+    y: CY + 3 + gauss() * 13,
+    r: 5 + rnd() * 11,
+    phase: rnd() * Math.PI * 2,
+  }));
+
+  const drawDrop = (d, t, envelope, misty) => {
+    const lt = (t - d.born) / 1000;
+    if (lt < 0) return;
+    const drag = 1 - Math.exp(-1.15 * lt);
+    const x = d.x + d.vx * drag / 1.15;
+    const y = d.y + d.vy * lt + 0.5 * 920 * lt * lt;
+    const vyNow = d.vy + 920 * lt;
+    if (y > CY + 8 && vyNow > 0) return;
+    if (x < -6 || x > W + 6 || y < -8) return;
+    const fade = envelope * clamp01((CY + 9 - y) / 15 + 0.4);
+    if (misty) {
+      ctx.beginPath();
+      ctx.arc(x, y, d.r, 0, Math.PI * 2);
+      ctx.fillStyle = d.tint
+        ? rgbaC(accentRgb, fade * 0.5)
+        : `rgba(235,248,255,${fade * 0.68})`;
+      ctx.fill();
+      return;
+    }
+    /* 透明水滴：沿速度方向微拉长，透光体 + 亮边 +
+       底部折射亮弧 + 左上高光点。 */
+    const ang = Math.atan2(vyNow, d.vx);
+    const stretch = 1 + Math.min(0.55, Math.hypot(d.vx, vyNow) / 900);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.scale(stretch, 1 / Math.sqrt(stretch));
+    ctx.beginPath();
+    ctx.arc(0, 0, d.r, 0, Math.PI * 2);
+    ctx.fillStyle = d.tint
+      ? rgbaC(accentRgb, fade * 0.42)
+      : rgbaC(pale, fade * 0.48);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,255,255,${fade * 0.75})`;
+    ctx.lineWidth = Math.max(0.4, d.r * 0.22);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, d.r * 0.78, Math.PI * 0.15, Math.PI * 0.85);
+    ctx.strokeStyle = d.tint
+      ? rgbaC(accentRgb, fade * 0.8)
+      : rgbaC(mid, fade * 0.55);
+    ctx.lineWidth = Math.max(0.4, d.r * 0.26);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-d.r * 0.36, -d.r * 0.4, Math.max(0.32, d.r * 0.24), 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${fade * 0.95})`;
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const draw = (t) => {
+    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const envelope = clamp01(t / 35) * clamp01((700 - t) / 110);
+    if (envelope <= 0) return;
+    const settle = smoothstep((t - 430) / 270);
+    const front = easeOutCubic((t - 30) / 440);
+
+    /* 一汪海水：不规则水边向外漫开，纵向由深到浅的
+       半透明渐变，边缘一道沫线。 */
+    const rx = 16 + front * 54;
+    const ry = rx * 0.255;
+    const poolPath = () => {
+      ctx.beginPath();
+      for (let i = 0; i <= 44; i++) {
+        const a = (i / 44) * Math.PI * 2;
+        const wob = 1 + 0.045 * Math.sin(a * 3 + t * 0.004)
+          + 0.03 * Math.sin(a * 5 - t * 0.0031 + 1.7);
+        const x = CX + Math.cos(a) * rx * wob;
+        const y = CY + 4.5 + Math.sin(a) * ry * wob;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    const poolGrad = ctx.createLinearGradient(0, CY - ry, 0, CY + ry + 6);
+    poolGrad.addColorStop(0, rgbaC(pale, 0.52 * envelope));
+    poolGrad.addColorStop(0.45, rgbaC(mid, 0.6 * envelope));
+    poolGrad.addColorStop(1, rgbaC(deep, 0.7 * envelope));
+    /* 水边羽化：同形三层由外向内渐浓，不留硬椭圆边。 */
+    for (const [sc, al] of [[1, 0.32], [0.93, 0.55], [0.84, 0.8]]) {
+      ctx.save();
+      ctx.translate(CX, CY + 4.5);
+      ctx.scale(sc, sc);
+      ctx.translate(-CX, -(CY + 4.5));
+      ctx.globalAlpha = al;
+      poolPath();
+      ctx.fillStyle = poolGrad;
+      ctx.fill();
+      ctx.restore();
+    }
+    poolPath();
+    ctx.strokeStyle = `rgba(255,255,255,${0.3 * envelope * front})`;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    /* 焦散微光在水面下缓移。 */
+    ctx.save();
+    poolPath();
+    ctx.clip();
+    for (const c of caustics) {
+      const a = 0.17 * envelope * front
+        * (0.6 + 0.4 * Math.sin(t * 0.006 + c.phase));
+      if (a <= 0.004) continue;
+      ctx.beginPath();
+      ctx.ellipse(
+        c.x + Math.sin(t * 0.0022 + c.phase) * 3.5, c.y,
+        c.r, c.r * 0.32, 0, Math.PI * 1.08, Math.PI * 1.92,
+      );
+      ctx.strokeStyle = rgbaC(accentRgb, a * 1.6);
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    /* 沫层铺开：前锋扫过处细气泡成片冒出，微微呼吸。 */
+    for (const b of foamLayer) {
+      const appear = smoothstep((front * 1.12 - b.dist) / 0.2);
+      if (appear <= 0) continue;
+      const breathe = 1 + Math.sin(t * 0.007 + b.phase) * 0.08;
+      foamBit(
+        b.x, b.y, b.r * appear * breathe,
+        envelope * b.alpha * appear * (1 - settle * 0.22), b.ring,
+      );
+    }
+
+    /* 水膜舌片溅起塌回：半透明水舌 + 边缘细沫。 */
+    for (const j of jets) {
+      const grow = easeOutCubic((t - j.delay) / 165);
+      const fall = smoothstep((t - 235 - j.delay * 0.6) / 235);
+      const lift = grow * (1 - fall * 0.92);
+      if (lift <= 0.02) continue;
+      const tipX = j.x + j.lean * grow + fall * j.lean * 0.35
+        + Math.sin(t * 0.01 + j.phase) * 1.1 * lift;
+      const tipY = CY - 3 - j.h * lift;
+      const baseY = CY + 1;
+      const wBase = j.w * (0.55 + grow * 0.45) * (1 - fall * 0.35);
+      const wTip = Math.max(0.7, wBase * 0.34);
+      const midX = (j.x + tipX) / 2 + j.lean * 0.12;
+      const midY = (baseY + tipY) / 2;
+      const grad = ctx.createLinearGradient(0, baseY, 0, tipY);
+      grad.addColorStop(0, rgbaC(mid, 0.58 * envelope * lift));
+      grad.addColorStop(0.7, rgbaC(pale, 0.5 * envelope * lift));
+      grad.addColorStop(1, `rgba(255,255,255,${0.58 * envelope * lift})`);
+      ctx.beginPath();
+      ctx.moveTo(j.x - wBase, baseY);
+      ctx.quadraticCurveTo(midX - wBase * 0.72, midY, tipX - wTip, tipY + wTip * 0.6);
+      ctx.quadraticCurveTo(tipX, tipY - wTip * 1.15, tipX + wTip, tipY + wTip * 0.6);
+      ctx.quadraticCurveTo(midX + wBase * 0.72, midY, j.x + wBase, baseY);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+      /* 受光侧一道亮边，水膜的厚度感。 */
+      ctx.beginPath();
+      ctx.moveTo(j.x - wBase * 0.82, baseY - 1);
+      ctx.quadraticCurveTo(midX - wBase * 0.6, midY, tipX - wTip * 0.8, tipY + wTip * 0.5);
+      ctx.strokeStyle = `rgba(255,255,255,${0.72 * envelope * lift})`;
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+      for (const b of j.bits) {
+        const s = b.s * lift;
+        if (s <= 0.03) continue;
+        const bx = lerp(lerp(j.x, midX, s), lerp(midX, tipX, s), s)
+          + b.side * wBase * (1 - s * 0.55);
+        const by = lerp(lerp(baseY, midY, s), lerp(midY, tipY, s), s);
+        foamBit(bx, by, b.r, envelope * b.alpha * lift, false);
+      }
+    }
+
+    /* 中央沫堆：细气泡逐颗冒起，个别破裂成环，后段摊平。 */
+    for (const b of mound) {
+      const pop = easeOutBack((t - b.delay) / 175);
+      if (pop <= 0) continue;
+      const bob = Math.sin(t * 0.01 + b.phase) * 0.9 * (1 - settle);
+      const y = b.y + bob + settle * 5.5;
+      if (t > b.popAt) {
+        const ringF = (t - b.popAt) / 105;
+        if (ringF >= 1) continue;
+        ctx.beginPath();
+        ctx.arc(b.x, y, b.r * (1 + ringF * 0.85), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255,255,255,${0.7 * (1 - ringF) * envelope})`;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        continue;
+      }
+      foamBit(
+        b.x + settle * (b.x - CX) * 0.16, y,
+        b.r * pop * (1 + settle * 0.15),
+        envelope * b.alpha * (1 - settle * 0.18), b.ring,
+      );
+    }
+
+    /* 细雾在下、水滴在上，划弧落回沫面。 */
+    for (const d of mist) drawDrop(d, t, envelope, true);
+    for (const d of drops) drawDrop(d, t, envelope, false);
+
+    /* 气泡升起破裂：薄泡膜 + 弧形高光。 */
+    for (const b of bubbles) {
+      const age = t - b.born;
+      if (age < 0) continue;
+      const life = 320;
+      const x = b.x + Math.sin(t * 0.0085 + b.phase) * 2.2;
+      const y = b.y - easeOutCubic(age / life) * b.rise;
+      if (age > life) {
+        const ringF = (age - life) / 100;
+        if (ringF >= 1) continue;
+        ctx.beginPath();
+        ctx.arc(x, y, b.r * (1 + ringF * 0.8), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255,255,255,${0.65 * (1 - ringF) * envelope})`;
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+        continue;
+      }
+      const pop = easeOutBack(age / 115);
+      const r = b.r * pop * (1 + Math.sin(t * 0.012 + b.phase) * 0.05);
+      if (r <= 0.25) continue;
+      const a = envelope * clamp01(age / 55);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaC(pale, a * 0.22);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255,255,255,${a * 0.85})`;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.72, Math.PI * 1.05, Math.PI * 1.52);
+      ctx.strokeStyle = `rgba(255,255,255,${a * 0.95})`;
+      ctx.lineWidth = Math.max(0.65, r * 0.22);
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
+  };
+    runCanvasFx(draw, 300);
+  }
+
+  // 花开全屏的固定花形表：瓣数 / 半径 / 瓣长宽 / 角度偏移全是定数，
+  // 每次随机只在表里挑一形 + 换花瓣配色（不破坏花的结构）。
+  var BLOOM_SHAPES = [
+    { // ① 五瓣：圆润单层感，内层三瓣点缀
+      outN: 5, outR: 30, outW: 19, outH: 40, outRot: 0,
+      inN: 3, inR: 17, inW: 12, inH: 25, inRot: 36, inDelay: 70
+    },
+    { // ② 六瓣：对称饱满，内层三瓣插缝
+      outN: 6, outR: 30, outW: 18, outH: 38, outRot: 0,
+      inN: 3, inR: 18, inW: 12, inH: 24, inRot: 30, inDelay: 70
+    },
+    { // ③ 八瓣：满开，内层五瓣
+      outN: 8, outR: 29, outW: 15, outH: 35, outRot: 22.5,
+      inN: 5, inR: 17, inW: 11, inH: 22, inRot: 22.5, inDelay: 75
+    },
+    { // ④ 十二瓣细：重瓣山茶感，内层七瓣
+      outN: 10, outR: 28, outW: 12, outH: 31, outRot: 18,
+      inN: 6, inR: 16, inW: 9, inH: 20, inRot: 18, inDelay: 80
+    }
+  ];
+  var PRESS_FX_BUILD = {
+    ripple: function (layer, col) {
+      // 水环重数 2~3，水滴 4~7 颗，位置/大小/延迟均抖动
+      var rings = pfxRint(2, 3);
+      for (var r = 0; r < rings; r++) {
+        pfxAdd(layer, "pfx-ripple-ring", 36, 36, null, Math.round(r * pfxRnd(56, 82)),
+          { borderColor: r % 2 ? col.hi : col.mid });
+      }
+      var drops = pfxRint(4, 7);
+      for (var i = 0; i < drops; i++) {
+        var dir = PFX_DIRS[pfxRint(0, 7)];
+        var xy = pfxXY([dir[0] - 18 + pfxRnd(-10, 10), dir[1] * pfxRnd(.8, 1.15)], 0.85);
+        var ds = Math.round(pfxRnd(4, 8));
+        pfxAdd(layer, "pfx-drop", ds, ds,
+          { "--dx": xy[0] + "px", "--dy": Math.min(xy[1], 8) + "px" },
+          Math.round(pfxRnd(30, 170)), { background: i % 2 ? col.mid : col.hi });
+      }
+    },
+    bubble: function (layer, col) {
+      // 气泡 5~8 个，位置/大小/摆幅/延迟随机
+      var n = pfxRint(5, 8);
+      for (var i = 0; i < n; i++) {
+        var sz = Math.round(pfxRnd(6, 15));
+        pfxAdd(layer, "pfx-bubble", sz, sz,
+          { "--x": Math.round(pfxRnd(-28, 28)) + "px",
+            "--sway": (Math.round(pfxRnd(3, 7)) * (i % 2 ? -1 : 1)) + "px" },
+          Math.round(pfxRnd(0, 140)), { borderColor: i % 2 ? col.hi : col.mid });
+      }
+    },
+    starburst: function (layer, col) {
+      // 八向射线角度/长度抖动 + 中心星 + 3~5 颗随机星芒
+      for (var i = 0; i < 8; i++) {
+        pfxAdd(layer, "pfx-ray", Math.round(pfxRnd(24, 36)), 3,
+          { "--a": (i * 45 + pfxRnd(-7, 7)).toFixed(1) + "deg" }, 0,
+          { background: "linear-gradient(90deg," + col.hi + "," + col.mid + " 55%,transparent)" });
+      }
+      pfxGlyph(layer, "pfx-star-core", "✦", 24, null, 0, col.hi);
+      var sn = pfxRint(3, 5);
+      for (var k = 0; k < sn; k++) {
+        var xy = pfxXY([pfxRnd(0, 360), pfxRnd(26, 44)]);
+        pfxGlyph(layer, "pfx-star-mini", "✦", Math.round(pfxRnd(8, 14)),
+          { "--dx": xy[0] + "px", "--dy": xy[1] + "px" },
+          Math.round(pfxRnd(50, 160)), k % 2 ? col.mid : col.hi);
+      }
+    },
+    petal: function (layer, col) {
+      // 樱花 🌸：片数、角度、半径、大小、下落距、翻转矩、延迟全随机
+      var n = pfxRint(6, 9);
+      for (var i = 0; i < n; i++) {
+        var a = (i * 360 / n + pfxRnd(-14, 14)) * Math.PI / 180;
+        var r = pfxRnd(26, 44);
+        var dx = Math.round(Math.cos(a) * r);
+        var dy = Math.round(Math.sin(a) * r * pfxRnd(.62, .92));
+        var drop = Math.round(pfxRnd(26, 60));
+        var rot = (Math.random() < .5 ? -1 : 1) * Math.round(pfxRnd(120, 330));
+        var size = Math.round(pfxRnd(10, 19));
+        pfxGlyph(layer, "pfx-petal", "🌸", size,
+          { "--dx": dx + "px", "--dy": dy + "px",
+            "--drop": drop + "px", "--rot": rot + "deg" },
+          Math.round(i * 24 + pfxRnd(0, 14)), null);
+      }
+    },
+    flame: function (layer, col) {
+      // 火焰：纯燃烧本体（热红固定色）——余烬床 + 软边火舌（由大到小、舔动、逐渐熄灭）
+      var HOT = { hi: "#FF9B3D", mid: "#E0281C" };
+      var hot = { "--fx-hi": HOT.hi, "--fx-mid": HOT.mid };
+      pfxAdd(layer, "pfx-ember-bed", 66, 42, hot, 0, null);
+      var tn = pfxRint(5, 7);
+      for (var t = 0; t < tn; t++) {
+        var k = tn > 1 ? t / (tn - 1) : 0;               // 0 最大 → 1 最小
+        var w = Math.round(30 - k * 18 + pfxRnd(-3, 3));
+        var h = Math.round(46 - k * 23 + pfxRnd(-3, 4));
+        pfxAdd(layer, "pfx-burn", w, h,
+          { "--x": Math.round(pfxRnd(-16, 16)) + "px",
+            "--sway": (Math.round(pfxRnd(3, 6)) * (t % 2 ? -1 : 1)) + "px",
+            "--rise": Math.round(-22 - (1 - k) * 22 + pfxRnd(-3, 3)) + "px",
+            "--fx-hi": HOT.hi, "--fx-mid": HOT.mid },
+          Math.round(k * 260 + pfxRnd(0, 30)), null);
+      }
+    },
+    ember: function (layer, col) {
+      // 火花：机甲焐花（热红固定色）——下沿熔光 + 焊花火星 + 径向拉丝 + 上飘细火星
+      var HOT = { hi: "#FF9B3D", mid: "#E0281C" };
+      var hot = { "--fx-hi": HOT.hi, "--fx-mid": HOT.mid };
+      pfxAdd(layer, "pfx-ember-flash", 58, 54, hot, 0, null);
+      var en = pfxRint(6, 8);
+      for (var e = 0; e < en; e++) {
+        var es = Math.round(pfxRnd(3, 5));
+        pfxAdd(layer, "pfx-ember-dot", es, es,
+          { "--x": Math.round(pfxRnd(-24, 24)) + "px",
+            "--dx": Math.round(pfxRnd(-9, 9)) + "px",
+            "--rise": Math.round(pfxRnd(-34, -18)) + "px",
+            "--fx-hi": HOT.hi, "--fx-mid": HOT.mid },
+          Math.round(pfxRnd(0, 300)),
+          { background: e % 2 ? HOT.mid : HOT.hi });
+      }
+      for (var r = 0; r < 3; r++) {
+        var ang = Math.round(pfxRnd(-64, 64));
+        pfxAdd(layer, "pfx-ember-streak", 3, Math.round(pfxRnd(18, 26)),
+          { "--x": Math.round(pfxRnd(-16, 16)) + "px",
+            "--dx": Math.round(pfxRnd(-8, 8)) + "px",
+            "--rise": Math.round(pfxRnd(-46, -30)) + "px",
+            "--a": ang + "deg",
+            "--fx-hi": HOT.hi, "--fx-mid": HOT.mid },
+          Math.round(60 + r * pfxRnd(40, 90)), null);
+      }
+      var sn = pfxRint(3, 5);
+      for (var s2 = 0; s2 < sn; s2++) {
+        pfxAdd(layer, "pfx-ember-spark", 3, 3,
+          { "--x": Math.round(pfxRnd(-20, 22)) + "px",
+            "--rise": Math.round(pfxRnd(-56, -36)) + "px",
+            "--sway": (Math.round(pfxRnd(4, 7)) * (s2 % 2 ? 1 : -1)) + "px",
+            "--fx-hi": HOT.hi, "--fx-mid": HOT.mid },
+          Math.round(pfxRnd(140, 300)), { background: s2 % 2 ? HOT.mid : HOT.hi });
+      }
+    },
+    ink: function (layer, col) {
+      // 墨晕：墨团 4~6 团随机位置/大小/圆角/旋转 + 墨幕 + 墨点 3~6 颗
+      pfxAdd(layer, "pfx-ink-veil", 96, 90, null, 0, null);
+      var radii = ["58% 42% 55% 45%/48% 56% 44% 52%", "45% 55% 48% 52%/56% 44% 58% 42%",
+                   "52% 48% 42% 58%/44% 52% 48% 56%", "48% 52% 56% 44%/52% 48% 44% 56%",
+                   "50% 50% 46% 54%/52% 48% 44% 56%"];
+      var bn = pfxRint(4, 6);
+      for (var b = 0; b < bn; b++) {
+        var sz = Math.round((40 - b * 6) + pfxRnd(-3, 4));
+        var n = pfxAdd(layer, "pfx-ink-blob", sz, sz,
+          { "--x": Math.round(pfxRnd(-13, 13)) + "px",
+            "--y": Math.round(pfxRnd(-13, 13)) + "px",
+            "--rot": Math.round(pfxRnd(-24, 24)) + "deg" },
+          Math.round(b * 42 + pfxRnd(0, 24)), null);
+        n.style.borderRadius = radii[pfxRint(0, radii.length - 1)];
+      }
+      var dn = pfxRint(3, 6);
+      for (var i = 0; i < dn; i++) {
+        var dir = PFX_DIRS[pfxRint(1, 7)];
+        var xy = pfxXY(dir, pfxRnd(.9, 1.3));
+        var dsz = Math.round(pfxRnd(3, 6));
+        pfxAdd(layer, "pfx-ink-dot", dsz, dsz,
+          { "--dx": xy[0] + "px", "--dy": xy[1] + "px" },
+          Math.round(pfxRnd(80, 200)), { background: i % 2 ? col.hi : col.mid });
+      }
+    },
+    frost: function (layer, col) {
+      // 冰晶 5~7 支，角度均分后抖动，宽高随机；冰粒 4~7 颗
+      var n = pfxRint(5, 7);
+      for (var i = 0; i < n; i++) {
+        pfxAdd(layer, "pfx-crystal", Math.round(pfxRnd(5, 8)), Math.round(pfxRnd(26, 38)),
+          { "--a": (i * (360 / n) + pfxRnd(-8, 8)).toFixed(1) + "deg" },
+          Math.round(i * pfxRnd(14, 22)),
+          { background: "linear-gradient(180deg," + col.hi + "," + col.mid + ")" });
+      }
+      pfxGlyph(layer, "pfx-snow-core", "❄", Math.round(pfxRnd(17, 23)), null, 0, col.hi);
+      var dn = pfxRint(4, 7);
+      for (var j = 0; j < dn; j++) {
+        var xy = pfxXY([pfxRnd(0, 360), pfxRnd(26, 42)]);
+        var ds = Math.round(pfxRnd(3, 6));
+        pfxAdd(layer, "pfx-ice-dot", ds, ds,
+          { "--dx": xy[0] + "px", "--dy": xy[1] + "px" },
+          Math.round(pfxRnd(70, 190)), { background: col.hi });
+      }
+    },
+    heart: function (layer, col) {
+      // 大心大小随机，小心 4~7 颗随机位置/大小/摆幅
+      pfxGlyph(layer, "pfx-heart-core", "♥", Math.round(pfxRnd(22, 30)), null, 0, col.mid);
+      var n = pfxRint(4, 7);
+      for (var i = 0; i < n; i++) {
+        pfxGlyph(layer, "pfx-heart-mini", "♥", Math.round(pfxRnd(8, 16)),
+          { "--x": Math.round(pfxRnd(-26, 26)) + "px",
+            "--sway": (Math.round(pfxRnd(3, 7)) * (i % 2 ? -1 : 1)) + "px" },
+          Math.round(pfxRnd(30, 160)), i % 2 ? col.hi : col.mid);
+      }
+    },
+    note: function (layer, col) {
+      // 音符 4~7 个，符号随机 ♪ / ♫，大小位置随机
+      var n = pfxRint(4, 7);
+      for (var i = 0; i < n; i++) {
+        pfxGlyph(layer, "pfx-note", Math.random() < .5 ? "♪" : "♫", Math.round(pfxRnd(12, 21)),
+          { "--x": Math.round(pfxRnd(-26, 26)) + "px",
+            "--sway": (Math.round(pfxRnd(3, 7)) * (i % 2 ? -1 : 1)) + "px" },
+          Math.round(pfxRnd(0, 150)), i % 2 ? col.hi : col.mid);
+      }
+    },
+    bolt: function (layer, col) {
+      // 电光：一律自上向下劈的锯齿弯雷（从键顶劈到底部），分「轮」落：
+      // 每轮两三道一起劈，中间留空 → 一轮接一轮地砸下来。
+      // 轮次骨架固定，每道的拐折幅/半宽带 ±10% 抖动，电火花位置随机。
+      var ROUNDS = [0, 300, 600, 890];
+      ROUNDS.forEach(function (t, i) {
+        pfxAdd(layer, "pfx-bolt-flash", 44 - i * 5, 44 - i * 5, null, t, null);
+      });
+      var uid = "bg" + (++boltSeq);
+      // 把中心线 + 每点半宽 变成闭合填充多边形
+      function ribbon(pts, hw) {
+        var L = [], R = [], i;
+        for (i = 0; i < pts.length; i++) {
+          var pa = pts[Math.max(0, i - 1)], pb = pts[Math.min(pts.length - 1, i + 1)];
+          var dx = pb[0] - pa[0], dy = pb[1] - pa[1];
+          var m = Math.sqrt(dx * dx + dy * dy) || 1;
+          var nx = -dy / m, ny = dx / m, w = hw[i];
+          L.push([pts[i][0] + nx * w, pts[i][1] + ny * w]);
+          R.push([pts[i][0] - nx * w, pts[i][1] - ny * w]);
+        }
+        var d = "M" + L[0][0].toFixed(1) + "," + L[0][1].toFixed(1);
+        for (i = 1; i < L.length; i++) d += " L" + L[i][0].toFixed(1) + "," + L[i][1].toFixed(1);
+        for (i = R.length - 1; i >= 0; i--) d += " L" + R[i][0].toFixed(1) + "," + R[i][1].toFixed(1);
+        return d + " Z";
+      }
+      // 锯龄中线：从(x,y)向下劈 len。variant 选形态，每种雷形状都不一样：
+      //  0 = S 蛇形  1 = 大锯齿  2 = 直劈 + 尾钩  3 = 双折鼓包
+      function jagPts(x, y, len, amp, seed, variant) {
+        var pts = [[x, y]], n = 6, i, t, lat;
+        var v = (variant === undefined ? 0 : variant) % 4;
+        if (v === 0) {                       // S 蛇形：正弦左右摆
+          n = 7;
+          for (i = 1; i < n; i++) {
+            t = i / n;
+            lat = amp * Math.sin(seed * 1.1 + i * 1.9) * Math.sin(t * Math.PI);
+            pts.push([x + lat, y + len * t]);
+          }
+          pts.push([x + amp * 0.18, y + len]);
+        } else if (v === 1) {                // 大锯齿：节点少、幅大、硬折
+          n = 5;
+          for (i = 1; i < n; i++) {
+            t = i / n;
+            lat = amp * (i % 2 ? 1.15 : -1.0) * (0.6 + 0.4 * Math.sin(seed + i));
+            pts.push([x + lat, y + len * t]);
+          }
+          pts.push([x - amp * 0.35, y + len]);
+        } else if (v === 2) {                // 直劈 + 尾钩
+          n = 5;
+          for (i = 1; i < n - 1; i++) {
+            t = i / n;
+            lat = amp * 0.28 * Math.sin(seed + i * 2.4);
+            pts.push([x + lat, y + len * t]);
+          }
+          pts.push([x + amp * 1.35, y + len * 0.94]);
+          pts.push([x + amp * 1.15, y + len]);
+        } else {                             // 双折鼓包
+          n = 6;
+          for (i = 1; i < n; i++) {
+            t = i / n;
+            lat = amp * (t < 0.45 ? -1.0 : 1.15) * Math.abs(Math.sin(seed * 0.9 + i * 1.6));
+            pts.push([x + lat, y + len * t]);
+          }
+          pts.push([x + amp * 0.15, y + len]);
+        }
+        return pts;
+      }
+      // 半宽表：根部粗 → 尖端细
+      function taper(w, n) {
+        var a = [], i;
+        for (i = 0; i < n; i++) {
+          var t = i / (n - 1);
+          a.push(i === n - 1 ? 0.4 : w * Math.pow(1 - t, 0.7));
+        }
+        return a;
+      }
+      // 雷霆按轮分组：[顶点x, 顶点y, 长度, 半宽, 拐折幅, 轮内偏移ms, 形态]
+      var ROUND_BOLTS = [
+        [[22, 2, 78, 2.5, 6.2, 0, 0], [52, 0, 84, 2.7, 6.8, 45, 1], [78, 4, 74, 2.3, 5.6, 85, 3]],
+        [[32, 22, 58, 2.1, 5.0, 0, 2], [70, 20, 62, 2.2, 4.6, 42, 0]],
+        [[24, 26, 60, 2.0, 4.4, 0, 3], [57, 34, 52, 1.8, 3.9, 40, 1], [82, 30, 56, 1.9, 4.2, 78, 0]],
+        [[40, 52, 42, 1.6, 3.4, 0, 2], [66, 62, 32, 1.3, 2.8, 42, 3]]
+      ];
+      var subD = "";
+      ROUND_BOLTS.forEach(function (grp, ri) {
+        var base = ROUNDS[ri];
+        grp.forEach(function (f, gi) {
+          var x = f[0], y = f[1], len = f[2], w = f[3], amp = f[4], dl = base + f[5];
+          var pts = jagPts(x, y, len, amp, ri * 3 + gi + 1, f[6]);
+          var jit = pfxRnd(0.9, 1.1);
+          subD += '<path class="pfx-bolt-arc" d="' + ribbon(pts, taper(w * jit, pts.length)) +
+            '" style="transform-origin:' + x + 'px ' + y + 'px;animation-delay:' + dl + 'ms"/>';
+          if (gi === 0) {
+            var fk = jagPts(pts[3][0] + amp * 0.5, pts[3][1], len * 0.44, amp * 0.9, ri + 9, (f[6] || 0) + 1);
+            subD += '<path class="pfx-bolt-arc pfx-bolt-fork" d="' + ribbon(fk, taper(w * 0.62, fk.length)) +
+              '" style="transform-origin:' + fk[0][0] + 'px ' + fk[0][1] + 'px;animation-delay:' + (dl + 70) + 'ms"/>';
+          }
+        });
+      });
+      var inner =
+        '<defs>' +
+        '<radialGradient id="' + uid + '" cx="50%" cy="50%" r="50%">' +
+        '<stop offset="0%" stop-color="' + col.hi + '"/>' +
+        '<stop offset="55%" stop-color="' + col.hi + '" stop-opacity=".92"/>' +
+        '<stop offset="100%" stop-color="' + col.mid + '" stop-opacity=".38"/>' +
+        '</radialGradient>' +
+        '</defs>' +
+        '<g class="pfx-bolt-glow">' +
+        '<g fill="' + col.hi + '">' + subD + '</g>' +
+        '<g fill="#fff" opacity=".5">' + subD + '</g>' +
+        '</g>' +
+        '<g fill="url(#' + uid + ')">' + subD + '</g>';
+      pfxSvg(layer, "pfx-bolt-svg", inner);
+      // 电火花：每轮 1~2 颗，位置随机
+      ROUNDS.forEach(function (t, ri) {
+        var kn = pfxRint(1, 2);
+        for (var k = 0; k < kn; k++) {
+          var xy = pfxXY([pfxRnd(84, 112), pfxRnd(24, 32)], 1.04);
+          pfxAdd(layer, "pfx-spark", 4, 4,
+            { "--dx": xy[0] + "px", "--dy": xy[1] + "px",
+              "--jx": (Math.round(pfxRnd(3, 6)) * (k % 2 ? -1 : 1)) + "px" },
+            t + 20, { background: k % 2 ? col.mid : col.hi });
+        }
+      });
+    },
+    swirl: function (layer, col) {
+      // 光尘 6~10 点，角度均分后抖动，半径/大小/延迟随机
+      var n = pfxRint(6, 10);
+      for (var i = 0; i < n; i++) {
+        var ds = Math.round(pfxRnd(4, 8));
+        pfxAdd(layer, "pfx-swirl-dot", ds, ds,
+          { "--a": (i * (360 / n) + pfxRnd(-10, 10)).toFixed(1) + "deg",
+            "--r": Math.round(pfxRnd(22, 36)) + "px" },
+          Math.round(pfxRnd(0, 110)), { background: i % 2 ? col.hi : col.mid });
+      }
+      var cs = Math.round(pfxRnd(18, 26));
+      pfxAdd(layer, "pfx-swirl-core", cs, cs, null, 0, null);
+    },
+    slash: function (layer, col) {
+      // 主斩光痕长度/粗细随机 + 0.75 概率出副痕 + 碎光 4~7 片随机
+      pfxAdd(layer, "pfx-slash-blade", Math.round(pfxRnd(62, 74)), Math.round(pfxRnd(4, 6)),
+        { "--ox": "0px", "--oy": "0px" }, 0,
+        { background: "linear-gradient(90deg,transparent," + col.hi + " 32%,#fff 50%," + col.mid + " 74%,transparent)" });
+      if (Math.random() < 0.75) {
+        pfxAdd(layer, "pfx-slash-blade pfx-slash-blade2", Math.round(pfxRnd(44, 56)), 2,
+          { "--ox": Math.round(pfxRnd(-9, -5)) + "px", "--oy": Math.round(pfxRnd(7, 11)) + "px" },
+          Math.round(pfxRnd(50, 110)),
+          { background: "linear-gradient(90deg,transparent," + col.mid + " 40%," + col.hi + " 60%,transparent)" });
+      }
+      var n = pfxRint(4, 7);
+      for (var i = 0; i < n; i++) {
+        var dir = PFX_DIRS[pfxRint(0, 7)];
+        var xy = pfxXY([dir[0] - 38 + pfxRnd(-8, 8), dir[1] * pfxRnd(.75, 1.15)], 0.8);
+        pfxAdd(layer, "pfx-shard", Math.round(pfxRnd(5, 9)), Math.round(pfxRnd(2, 4)),
+          { "--dx": xy[0] + "px", "--dy": xy[1] + "px", "--rot": Math.round(pfxRnd(0, 340)) + "deg" },
+          Math.round(pfxRnd(50, 150)), { background: i % 2 ? col.mid : col.hi });
+      }
+    },
+    coin: function (layer, col) {
+      // 金币雨：固定金色。金币 5~8 枚，x / 尺寸 / 落距 / 圈数 / 延迟随机
+      var GOLD = { hi: "#FFE79A", mid: "#D9A018" };
+      var n = pfxRint(5, 8);
+      for (var i = 0; i < n; i++) {
+        var sz = Math.round(pfxRnd(9, 15));
+        pfxAdd(layer, "pfx-coin-fall", sz, sz,
+          { "--x": Math.round(pfxRnd(-28, 28)) + "px",
+            "--spin": (pfxRint(1, 2) * 360) + "deg",
+            "--fall": Math.round(pfxRnd(78, 102)) + "px",
+            "--drift": (Math.round(pfxRnd(3, 6)) * (i % 2 ? 1 : -1)) + "px",
+            "--turn": (i % 2 ? -1 : 1),
+            "--fx-hi": GOLD.hi, "--fx-mid": GOLD.mid },
+          Math.round(pfxRnd(0, 210)),
+          { background: "linear-gradient(102deg, " + GOLD.mid + " 0%, #FFF8DC 28%, " +
+              GOLD.hi + " 54%, #E8B921 76%, " + GOLD.mid + " 100%)",
+            boxShadow: "inset 0 0 0 1px #FFF8DC, inset 0 0 0 2.5px " + GOLD.hi +
+              ", 0 1px 0 rgba(0,0,0,.28)" });
+      }
+    },
+    collapse: function (layer, col) {
+      // 键面塌陷：键面虚影扭曲吸入黑洞，吸积盘旋绕，星光拉成光丝坠入，回弹余波环
+      var primary = col.primary, secondary = col.secondary, accent = col.accent, deep = col.deep;
+      pfxAdd(layer, "pfx2-warp", Math.round(pfxRnd(32, 42)), Math.round(pfxRnd(42, 52)), null, 0, {
+        background: "linear-gradient(160deg, " + accent + "66, " + primary + "40)",
+        border: "1.5px solid " + accent,
+        boxShadow: "0 0 12px " + primary + "80", borderRadius: "9px"
+      });
+      var nStreak = pfxRint(5, 9);
+      for (var si = 0; si < nStreak; si++) {
+        var sa = (si * (360 / nStreak) + pfxRnd(-14, 14)).toFixed(1);
+        pfxAdd(layer, "pfx2-streak", Math.round(pfxRnd(14, 24)), pfxRnd(2, 3.4).toFixed(1),
+          { "--a": sa + "deg" }, Math.round(pfxRnd(0, 90)), {
+            background: "linear-gradient(90deg, transparent, " + col.pick(si) + ")"
+          });
+      }
+      var acs = Math.round(pfxRnd(50, 66));
+      pfxAdd(layer, "pfx2-accretion", acs, acs, null, 0, {
+        borderWidth: "3px", borderStyle: "dashed", borderColor: secondary,
+        boxShadow: "0 0 10px " + primary
+      });
+      var hsz = Math.round(pfxRnd(24, 36));
+      pfxAdd(layer, "pfx2-hole", hsz, hsz, null, 0, {
+        background: "radial-gradient(circle, " + deep + " 0 42%, " + primary + " 68%, " + accent + "00 100%)",
+        boxShadow: "0 0 16px " + primary + ", inset 0 0 8px #000"
+      });
+      var rsz = Math.round(pfxRnd(38, 52));
+      pfxAdd(layer, "pfx2-rebound", rsz, rsz, null, Math.round(pfxRnd(340, 420)), {
+        border: "2px solid " + accent
+      });
+    },
+    rewind: function (layer, col) {
+      // 时间倒流重制：实体表盘（刻度/罗马数字/玻璃高光）+ 指针逐格逆跳带
+      // 回弹与拖尾残影 + 粒子沿弧线散开、悬停、再被吸回拉长
+      var primary = col.primary, secondary = col.secondary, accent = col.accent, deep = col.deep;
+      var ticks = "";
+      for (var ti = 0; ti < 12; ti++) {
+        var ta = ti * Math.PI / 6, tlong = ti % 3 === 0, r1 = tlong ? 23.5 : 25.5;
+        ticks += '<line x1="' + (31 + r1 * Math.sin(ta)) + '" y1="' + (31 - r1 * Math.cos(ta)) +
+          '" x2="' + (31 + 28 * Math.sin(ta)) + '" y2="' + (31 - 28 * Math.cos(ta)) +
+          '" stroke="' + deep + '" stroke-width="' + (tlong ? 2.4 : 1.3) +
+          '" stroke-linecap="round" opacity="' + (tlong ? 0.95 : 0.65) + '"/>';
+      }
+      var numerals = [["XII", 31, 15.5], ["III", 47.5, 34], ["VI", 31, 52], ["IX", 14.5, 34]]
+        .map(function (n) {
+          return '<text x="' + n[1] + '" y="' + n[2] + '" text-anchor="middle" ' +
+            'font-family="Georgia, \'Times New Roman\', serif" font-size="7.5" ' +
+            'font-weight="700" fill="' + deep + '">' + n[0] + "</text>";
+        }).join("");
+      function hand(w, h, angle, color, extra) {
+        var style = {
+          marginTop: (-h * 0.7) + "px",
+          background: "linear-gradient(180deg, " + lighten(color, 0.35) + ", " + color +
+            " 55%, " + darken(color, 0.3) + ")",
+          clipPath: "polygon(50% 0, 100% 72%, 64% 100%, 36% 100%, 0 72%)",
+          filter: "drop-shadow(0 1px 2px rgba(10,6,20,.55))"
+        };
+        var vars = { "--a": angle + "deg" };
+        if (extra) {
+          if (extra.filter) style.filter = extra.filter;
+          if (extra.ghost != null) vars["--ghost"] = String(extra.ghost);
+        }
+        return pfxAdd(layer, "pfx3-hand", w, h, vars, 0, style);
+      }
+      pfxAdd(layer, "pfx3-time-vignette", 124, 98, null, 0, {
+        background: "radial-gradient(ellipse, transparent 34%, " + deep + "59 72%, " + deep + "8C 100%)"
+      });
+      pfxSvgBox(layer, "pfx3-time-arcs", "0 0 88 88", 88, 88,
+        '<path d="M14 30 A34 34 0 0 1 44 10" fill="none" stroke="' + secondary +
+          '" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="46 14" opacity="0.85"/>' +
+        '<path d="M74 58 A34 34 0 0 1 44 78" fill="none" stroke="' + primary +
+          '" stroke-width="2" stroke-linecap="round" stroke-dasharray="38 16" opacity="0.7"/>' +
+        '<path d="M10 52 A36 36 0 0 0 30 76" fill="none" stroke="' + accent +
+          '" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="26 12" opacity="0.55"/>',
+        { overflow: "visible" });
+      var fsz = Math.round(pfxRnd(56, 68));
+      var face = pfxAdd(layer, "pfx3-clock-face", fsz, fsz, null, 0, {
+        background: "radial-gradient(circle at 34% 28%, #FFFFFFE6 0%, " + lighten(accent, 0.45) +
+          "B3 26%, " + accent + "8C 58%, " + darken(accent, 0.28) + "B3 100%)",
+        border: "2.5px solid " + deep,
+        boxShadow: "0 5px 16px rgba(12,8,28,.5), 0 0 18px " + primary +
+          "73, inset 0 0 0 1.5px #FFFFFF99, inset 0 -7px 12px " + darken(accent, 0.4) +
+          "80, inset 0 5px 9px #FFFFFF80"
+      });
+      var faceSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      faceSvg.setAttribute("viewBox", "0 0 62 62");
+      faceSvg.setAttribute("aria-hidden", "true");
+      faceSvg.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+      faceSvg.innerHTML =
+        '<circle cx="31" cy="31" r="21.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>' +
+        ticks + numerals;
+      face.appendChild(faceSvg);
+      var gloss = el("span");
+      gloss.setAttribute("aria-hidden", "true");
+      gloss.style.cssText = "position:absolute;left:14%;top:7%;width:52%;height:30%;" +
+        "border-radius:9999px;transform:rotate(-24deg);pointer-events:none;" +
+        "background:linear-gradient(180deg, rgba(255,255,255,.85), rgba(255,255,255,0));" +
+        "mix-blend-mode:screen";
+      face.appendChild(gloss);
+      // 指针起始角每次不同（每次转回的角度也不一样）
+      var baseA = Math.round(pfxRnd(0, 359));
+      var handL = Math.round(pfxRnd(24, 29));
+      var handW = pfxRnd(4.4, 5.6).toFixed(1);
+      // 分针拖尾残影（角度滞后两档）
+      hand(handW, handL, baseA + 26, primary, { filter: "blur(1.2px)", ghost: 0.34 });
+      hand(handW, handL, baseA + 52, primary, { filter: "blur(2px)", ghost: 0.16 });
+      hand(pfxRnd(7, 8.4).toFixed(1), Math.round(pfxRnd(17, 22)), baseA + 165, deep);
+      hand(handW, handL, baseA, primary);
+      pfxAdd(layer, "pfx3-clock-cap", 9, 9, null, 0, {
+        background: "radial-gradient(circle at 36% 30%, #FFFFFF, " + accent + " 45%, " + deep + " 100%)",
+        boxShadow: "0 1px 4px rgba(10,6,20,.6), 0 0 8px " + primary
+      });
+      var nMote = pfxRint(6, 12);
+      for (var mi = 0; mi < nMote; mi++) {
+        var ma = Math.round(mi * (360 / nMote) + pfxRnd(-12, 12));
+        var mr = Math.round(pfxRnd(30, 46));
+        var ms = Math.round(pfxRnd(3, 7));
+        pfxAdd(layer, "pfx3-time-mote", ms, ms,
+          { "--a": ma + "deg", "--r": mr + "px" }, Math.round(pfxRnd(0, 110)), {
+            background: "radial-gradient(circle at 36% 32%, #FFFFFF, " + col.pick(mi) + " 62%, " + primary + ")",
+            boxShadow: "0 0 8px " + primary + ", 0 0 3px #FFFFFF"
+          });
+      }
+      var irs = Math.round(pfxRnd(48, 66));
+      pfxAdd(layer, "pfx3-implode-ring", irs, irs, null, Math.round(pfxRnd(400, 460)), {
+        border: "2.5px solid " + accent,
+        boxShadow: "0 0 14px " + primary + ", inset 0 0 10px " + primary + "80"
+      });
+      var tcs = Math.round(pfxRnd(12, 19));
+      pfxAdd(layer, "pfx3-time-core", tcs, tcs, null, Math.round(pfxRnd(480, 530)), {
+        background: "radial-gradient(circle, #FFFFFF 0%, " + secondary + " 42%, " + primary + "00 78%)",
+        mixBlendMode: "screen"
+      });
+    },
+    shatter: function (layer, col) {
+      // 疑问满天画布动画（见 questionSkyFx）：大问号弹起，满天问号带景深漂浮摇摆翻面
+      questionSkyFx(layer, col);
+    },
+    dragonbreath: function (layer, col) {
+      // 龙息喷涌：龙头虚影自左上探出，张口喷三层光焰横贯键面，火星疾射
+      var primary = col.primary, accent = col.accent, deep = col.deep;
+      pfxAdd(layer, "pfx2-flame-cone", Math.round(pfxRnd(50, 66)), Math.round(pfxRnd(30, 42)), { "--ty": Math.round(pfxRnd(-2, 5)) + "px" }, Math.round(pfxRnd(120, 180)), {
+        background: "linear-gradient(90deg, #FFFFFF 0%, #FFFFFF 22%, " + accent +
+          " 48%, " + primary + " 78%, " + primary + "00)"
+      });
+      pfxAdd(layer, "pfx2-flame-cone", Math.round(pfxRnd(38, 54)), Math.round(pfxRnd(18, 28)), { "--ty": Math.round(pfxRnd(-11, -3)) + "px" }, Math.round(pfxRnd(180, 230)), {
+        background: "linear-gradient(90deg, #FFFFFF, " + lighten(accent, 0.3) + " 45%, " + primary + "00)"
+      });
+      pfxAdd(layer, "pfx2-flame-cone", Math.round(pfxRnd(34, 50)), Math.round(pfxRnd(14, 24)), { "--ty": Math.round(pfxRnd(7, 15)) + "px" }, Math.round(pfxRnd(210, 260)), {
+        background: "linear-gradient(90deg, " + accent + ", " + primary + " 55%, " + primary + "00)"
+      });
+      var nEm = pfxRint(3, 7);
+      for (var ei = 0; ei < nEm; ei++) {
+        var es = Math.round(pfxRnd(3, 7));
+        pfxAdd(layer, "pfx2-ember-fly", es, es,
+          { "--dx": Math.round(pfxRnd(40, 76)) + "px", "--dy": Math.round(pfxRnd(-22, 22)) + "px" },
+          Math.round(pfxRnd(170, 290)), {
+            background: col.pick(ei), boxShadow: "0 0 7px " + primary
+          });
+      }
+      pfxSvgBox(layer, "pfx2-dragon", "0 0 84 64", 84, 64,
+        '<path d="M8 2 L24 16 L12 12 L20 24 L6 24 L18 32 L8 44 L22 42 L16 56 L30 48 ' +
+          'C38 56 48 56 54 50 L70 54 L60 45 L80 42 L66 36 L78 30 L62 30 C64 20 58 13 48 12 ' +
+          'L46 2 L38 12 C28 7 16 4 8 2 Z" fill="' + lighten(primary, 0.12) +
+          '" fill-opacity="0.95" stroke="' + deep + '" stroke-width="1.4" stroke-linejoin="round"/>' +
+        '<path d="M24 22 C32 16 42 16 50 20 M20 42 C28 48 38 49 47 45" fill="none" stroke="' +
+          accent + '" stroke-width="2" stroke-linecap="round"/>' +
+        '<circle cx="48" cy="28" r="3.2" fill="#FFFFFF"/>' +
+        '<circle cx="49" cy="28" r="1.5" fill="' + deep + '"/>' +
+        '<path d="M62 44 L65 50 L69 44 L72 49 L74 43" fill="#FFFFFF"/>',
+        { overflow: "visible", filter: "drop-shadow(0 0 6px " + primary + ")" });
+    },
+    fullbloom: function (layer, col) {
+      // 花开全屏：从 4 个固定花形里随机抽一形，瓣数/半径/瓣形/角度都不变，
+      // 只随机花色（主色 / 辅色 / 双色 / 提亮）—— 花的结构每次都是完整的。
+      var primary = col.primary, accent = col.accent;
+      var sh = BLOOM_SHAPES[pfxRint(0, BLOOM_SHAPES.length - 1)];
+      // 花色方案（只影响颜色，不影响形态）
+      var pal = pfxRint(0, 3);
+      var outCols, inCols;
+      if (pal === 0) {          // 主色系：提亮主 -> 主
+        outCols = [lighten(primary, 0.45), primary];
+        inCols = ["#FFFFFF", lighten(primary, 0.3)];
+      } else if (pal === 1) {   // 辅色系
+        outCols = [lighten(accent, 0.45), accent];
+        inCols = ["#FFFFFF", lighten(accent, 0.3)];
+      } else if (pal === 2) {   // 主辅双色
+        outCols = [lighten(accent, 0.3), primary];
+        inCols = ["#FFFFFF", lighten(accent, 0.4)];
+      } else {                  // 深浅反置（花心更亮）
+        outCols = [lighten(primary, 0.6), accent];
+        inCols = ["#FFFFFF", primary];
+      }
+      var d0 = Math.round(pfxRnd(0, 30));
+      // ── 外层大瓣
+      for (var oi = 0; oi < sh.outN; oi++) {
+        pfxAdd(layer, "pfx2-bloom-petal", sh.outW, sh.outH,
+          { "--a": (oi * (360 / sh.outN) + sh.outRot) + "deg", "--r": sh.outR + "px" },
+          d0 + oi * 8, {
+            background: "linear-gradient(180deg, " + outCols[0] + ", " + outCols[1] + ")",
+            boxShadow: "0 0 8px " + primary + "66"
+          });
+      }
+      // ── 内层小瓣（角插外层瓣缝）
+      for (var ii = 0; ii < sh.inN; ii++) {
+        pfxAdd(layer, "pfx2-bloom-petal pfx2-bloom-in", sh.inW, sh.inH,
+          { "--a": (ii * (360 / sh.inN) + sh.inRot) + "deg", "--r": sh.inR + "px" },
+          d0 + sh.inDelay + ii * 8, {
+            background: "linear-gradient(180deg, " + inCols[0] + ", " + inCols[1] + ")",
+            boxShadow: "0 0 6px " + accent + "80"
+          });
+      }
+      // 花粉：围绕花心小圈飘散
+      var nPol = 6;
+      for (var pi = 0; pi < nPol; pi++) {
+        var pa = (pi / nPol) * Math.PI * 2;
+        pfxAdd(layer, "pfx2-pollen", 4.5, 4.5,
+          { "--dx": (Math.cos(pa) * 34).toFixed(1) + "px",
+            "--dy": (Math.sin(pa) * 34 - 14).toFixed(1) + "px" },
+          d0 + sh.inDelay + 40 + pi * 20, {
+            background: pi % 2 ? accent : primary, boxShadow: "0 0 6px " + accent
+          });
+      }
+      pfxAdd(layer, "pfx2-bloom-core", 16, 16, null, 0, {
+        background: "radial-gradient(circle at 38% 34%, #FFFFFF, " + accent + " 55%, " + primary + ")",
+        boxShadow: "0 0 12px " + primary
+      });
+    },
+    stormcloud: function (layer, col) {
+      // 雷云压顶重制：一整朵云剪影（浅灰蓝受光面到石板灰云底，后层同形
+      // 放大错位垫景深）聚拢下压蓄势、云内闷闪，分支闪电三层描边双击
+      // 落点，冲击光圈+火花+双层雨丝，云再抬升消散
+      var primary = col.primary, secondary = col.secondary, accent = col.accent, deep = col.deep;
+      var uid = ++pfxUidSeq;
+      var cloudPath =
+        "M26 52 C15 52 7 45 8 36 C9 28 15 23 22 23 C24 14 32 7 43 7 " +
+        "C48 2 58 0 66 4 C75 1 86 6 90 15 C99 15 107 21 108 30 " +
+        "C109 40 103 47 95 49 C90 53 82 54 75 52 C68 55 58 55 51 52 " +
+        "C44 55 34 55 26 52 Z";
+      var cloudTop = mixHex(primary, "#F2F5FC", 0.66);
+      var cloudMid = mixHex(primary, "#93A2C0", 0.4);
+      var cloudBot = mixHex(deep, "#55637F", 0.32);
+      var cloudBack = mixHex(deep, "#46536E", 0.38);
+      var boltMain = "M21 0 L12 23 L17.5 23 L10 45 L15 45 L7 64";
+      var boltBranches = [
+        "M13.5 27 L4 39 L7.5 40 L1.5 52",
+        "M11.5 43 L23 53 L19.5 54.5 L26 62",
+        "M16 14 L27 22 L23.5 23.5 L30 31"
+      ];
+      pfxAdd(layer, "pfx3-storm-dark", 118, 92, null, 0, {
+        background: "radial-gradient(ellipse at 50% 26%, " + deep + "59 0%, " + deep + "2E 52%, transparent 78%)"
+      });
+      pfxSvgBox(layer, "pfx3-cloud-back", "0 0 116 58", 128, 64,
+        '<path d="' + cloudPath + '" fill="' + cloudBack + '"/>',
+        { marginTop: "-58px", overflow: "visible", filter: "blur(2.2px)" });
+      pfxSvgBox(layer, "pfx3-cloud-front", "0 0 116 58", 116, 58,
+        "<defs>" +
+          '<linearGradient id="cloud-' + uid + '" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="' + cloudTop + '"/>' +
+            '<stop offset="52%" stop-color="' + cloudMid + '"/>' +
+            '<stop offset="100%" stop-color="' + cloudBot + '"/>' +
+          "</linearGradient>" +
+          '<clipPath id="cloudclip-' + uid + '"><path d="' + cloudPath + '"/></clipPath>' +
+        "</defs>" +
+        '<path d="' + cloudPath + '" fill="url(#cloud-' + uid + ')"/>' +
+        '<g clip-path="url(#cloudclip-' + uid + ')">' +
+          '<ellipse cx="46" cy="10" rx="34" ry="13" fill="#FFFFFF" fill-opacity="0.5" style="filter:blur(5px)"/>' +
+          '<ellipse cx="58" cy="56" rx="52" ry="14" fill="' + deep + '" fill-opacity="0.38" style="filter:blur(5px)"/>' +
+          '<ellipse cx="58" cy="34" rx="40" ry="17" fill="' + accent + '" class="pfx3-cloud-glow" ' +
+            'style="filter:blur(7px);mix-blend-mode:screen;animation-delay:118ms"/>' +
+        "</g>" +
+        '<path d="' + cloudPath + '" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1.4"/>',
+        { marginTop: "-50px", overflow: "visible",
+          filter: "drop-shadow(0 6px 10px rgba(20,26,46,.4)) drop-shadow(0 0 9px " + primary + "59)" });
+      pfxAdd(layer, "pfx3-cloud-shadow", 82, 20, null, 0, {
+        marginTop: "-12px",
+        background: "radial-gradient(ellipse, " + deep + "73 0%, " + deep + "00 72%)",
+        filter: "blur(3px)"
+      });
+      var boltInner = '<g fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="' + boltMain + '" stroke="' + primary + '" stroke-width="8" opacity="0.5" style="filter:blur(3px)"/>' +
+        boltBranches.map(function (d) {
+          return '<path d="' + d + '" stroke="' + primary + '" stroke-width="5" opacity="0.4" style="filter:blur(2.5px)"/>';
+        }).join("") +
+        '<path d="' + boltMain + '" stroke="' + secondary + '" stroke-width="3.8"/>' +
+        boltBranches.map(function (d) {
+          return '<path d="' + d + '" stroke="' + secondary + '" stroke-width="2.2" opacity="0.9"/>';
+        }).join("") +
+        '<path d="' + boltMain + '" stroke="#FFFFFF" stroke-width="1.7"/>' +
+        boltBranches.map(function (d) {
+          return '<path d="' + d + '" stroke="#FFFFFF" stroke-width="0.9" opacity="0.95"/>';
+        }).join("") + "</g>";
+      pfxSvgBox(layer, "pfx3-bolt", "0 0 34 64", Math.round(pfxRnd(28, 40)), Math.round(pfxRnd(58, 72)),
+        boltInner,
+        { marginTop: "-38px", overflow: "visible",
+          marginLeft: Math.round(pfxRnd(-20, -8)) + "px" }, Math.round(pfxRnd(270, 330)));
+      pfxAdd(layer, "pfx3-strike-flash", 62, 26, null, 322, {
+        marginTop: "12px",
+        background: "radial-gradient(ellipse, #FFFFFF 0%, " + accent + "B3 40%, " + primary + "00 74%)",
+        mixBlendMode: "screen"
+      });
+      pfxAdd(layer, "pfx3-strike-ring", 52, 22, null, 330, {
+        marginTop: "13px", border: "2.5px solid " + accent,
+        boxShadow: "0 0 12px " + primary
+      });
+      var nSpk = pfxRint(5, 11);
+      for (var ki = 0; ki < nSpk; ki++) {
+        var ks = pfxRnd(2.6, 5.8).toFixed(1);
+        pfxAdd(layer, "pfx3-spark", ks, ks,
+          { "--dx": Math.round(pfxRnd(-36, 36)) + "px",
+            "--dy": Math.round(pfxRnd(-28, -2)) + "px" },
+          Math.round(pfxRnd(310, 400)), {
+            marginTop: "24px",
+            background: "radial-gradient(circle at 40% 36%, #FFFFFF, " + col.pick(ki) + " 70%)",
+            boxShadow: "0 0 7px " + primary
+          });
+      }
+      var nRain = pfxRint(6, 11);
+      for (var ri = 0; ri < nRain; ri++) {
+        pfxAdd(layer, "pfx3-rain", pfxRnd(1.6, 2.8).toFixed(1), Math.round(pfxRnd(8, 17)),
+          { "--x": Math.round(pfxRnd(-36, 34)) + "px",
+            "--fall": Math.round(pfxRnd(26, 52)) + "px" },
+          Math.round(pfxRnd(320, 420)), {
+            background: "linear-gradient(180deg, transparent, " + col.pick(ri) + "E6)"
+          });
+      }
+      var nRb = pfxRint(2, 6);
+      for (var bi = 0; bi < nRb; bi++) {
+        pfxAdd(layer, "pfx3-rain pfx3-rain-back", pfxRnd(1.2, 2).toFixed(1), Math.round(pfxRnd(6, 11)),
+          { "--x": Math.round(pfxRnd(-32, 30)) + "px", "--fall": Math.round(pfxRnd(22, 38)) + "px" },
+          Math.round(pfxRnd(340, 430)), {
+            background: "linear-gradient(180deg, transparent, " + accent + "99)"
+          });
+      }
+    },
+    wavecrash: function (layer, col) {
+      // 浪花飞溅画布动画（见 foamSplashFx）：不要大浪、小一号，只聚焦
+      // 真实浪花——细密气泡沫层、水膜舌片与透明水滴
+      foamSplashFx(layer, col);
+    },
+    gostone: function (layer, col) {
+      // 棋盘落子：棋盘格扩散，黑白两子先后坠落砸键弹跳，影子随落点胀缩
+      var primary = col.primary, accent = col.accent, deep = col.deep;
+      var gridInner = [12, 32, 52, 72].map(function (v) {
+        return '<g stroke="' + primary + '" stroke-width="2" stroke-linecap="round" opacity="0.9">' +
+          '<path d="M' + v + ' 8 L' + v + ' 76" fill="none"/>' +
+          '<path d="M8 ' + v + ' L76 ' + v + '" fill="none"/></g>';
+      }).join("") + [[32,32],[52,52],[52,32],[32,52]].map(function (c) {
+        return '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="2.6" fill="' + accent + '"/>';
+      }).join("");
+      pfxSvgBox(layer, "pfx2-board", "0 0 84 84", 84, 84, gridInner, { overflow: "visible" });
+      var s1x = Math.round(pfxRnd(-24, -6)), s1y = Math.round(pfxRnd(-16, 0));
+      var s2x = Math.round(pfxRnd(6, 24)), s2y = Math.round(pfxRnd(4, 18));
+      var ssz = Math.round(pfxRnd(19, 28));
+      var s2d = Math.round(pfxRnd(130, 230));
+      pfxAdd(layer, "pfx2-stone-shadow", ssz, Math.round(ssz * 0.38), { "--x": s1x + "px", "--y": s1y + "px" }, 0, {
+        background: "rgba(8,10,20,.55)", filter: "blur(2px)"
+      });
+      pfxAdd(layer, "pfx2-stone-shadow", ssz, Math.round(ssz * 0.38), { "--x": s2x + "px", "--y": s2y + "px" }, s2d, {
+        background: "rgba(8,10,20,.55)", filter: "blur(2px)"
+      });
+      pfxAdd(layer, "pfx2-stone", ssz, ssz, { "--x": s1x + "px", "--y": s1y + "px" }, 0, {
+        background: "radial-gradient(circle at 35% 30%, " + lighten(deep, 0.42) + ", " +
+          deep + " 58%, " + darken(deep, 0.45) + ")",
+        boxShadow: "inset 0 0 0 1.5px " + accent + "CC, 0 0 9px " + primary + "80"
+      });
+      pfxAdd(layer, "pfx2-stone", ssz, ssz, { "--x": s2x + "px", "--y": s2y + "px" }, s2d, {
+        background: "radial-gradient(circle at 35% 30%, #FFFFFF, " + lighten(accent, 0.55) +
+          " 58%, " + lighten(accent, 0.18) + ")",
+        boxShadow: "inset 0 0 0 1.5px " + primary + "CC, 0 0 9px " + accent + "99"
+      });
+      var brs = Math.round(pfxRnd(38, 54));
+      pfxAdd(layer, "pfx2-board-ring", brs, brs, null, Math.round(pfxRnd(220, 300)), {
+        border: "2px solid " + accent
+      });
+      // 落子溅起的星屑：数量/位置/大小/延迟随机
+      var nChip = pfxRint(2, 5);
+      for (var ci = 0; ci < nChip; ci++) {
+        var cs = Math.round(pfxRnd(3, 6));
+        pfxAdd(layer, "pfx2-pollen", cs, cs,
+          { "--dx": Math.round(pfxRnd(-34, 34)) + "px",
+            "--dy": Math.round(pfxRnd(-30, -8)) + "px" },
+          s2d + Math.round(pfxRnd(0, 60)), {
+            background: ci % 2 ? accent : primary, boxShadow: "0 0 6px " + accent
+          });
+      }
+    },
+    spotlight: function (layer, col) {
+      // 舞台追光：暗场压下，追光锥横扫键面，光池随扫，星尘在光中浮起
+      var primary = col.primary, secondary = col.secondary, accent = col.accent, deep = col.deep;
+      pfxAdd(layer, "pfx2-stage-dark", 114, 94, null, 0, {
+        background: "radial-gradient(circle, " + deep + "00 0 27%, " + deep + "8C 60%, " + deep + "CC 100%)"
+      });
+      pfxAdd(layer, "pfx2-cone", Math.round(pfxRnd(46, 62)), Math.round(pfxRnd(62, 78)), null, Math.round(pfxRnd(0, 50)), {
+        background: "linear-gradient(180deg, rgba(255,255,255,.92), " + secondary + "B3 45%, " + primary + "59)",
+        filter: "drop-shadow(0 0 9px " + primary + "99)"
+      });
+      pfxAdd(layer, "pfx2-pool", Math.round(pfxRnd(44, 60)), Math.round(pfxRnd(16, 24)), null, 0, {
+        background: "radial-gradient(ellipse, #FFFFFFE6 0%, " + accent + "B3 46%, " + primary + "00 74%)"
+      });
+      var nDust = pfxRint(4, 9);
+      for (var di = 0; di < nDust; di++) {
+        var dsz = Math.round(pfxRnd(5, 11));
+        pfxAdd(layer, "pfx2-dust", dsz, dsz,
+          { "--dx": Math.round(pfxRnd(-26, 26)) + "px" }, Math.round(pfxRnd(50, 190)), {
+            background: col.pick(di), filter: "drop-shadow(0 0 5px " + accent + ")"
+          });
+      }
+    },
+    sunset: function (layer, col) {
+      // 夕阳余晖重制：羽化边缘的天幕交叉淡化，落日带光晕沉入山脊线后
+      // （触线压扁），水面倒影碎光闪烁；云带带受光上缘反向漂移遮日，
+      // 归鸟振翅掠过，暮色里星子亮起。天幕/落日/云带/山脊/归鸟全部按
+      // 各自主题 palette 派生，不再三套共用同一片橙紫天
+      var primary = col.primary, accent = col.accent, deep = col.deep;
+      var ac = hexRgb(accent), pr = hexRgb(primary);
+      var feather = "radial-gradient(ellipse 66% 62% at 50% 50%, #000 46%, transparent 96%)";
+      var bandFeather = "linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent)";
+      function bird(w, left, top, delay, opacity) {
+        var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 22 10");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "pfx3-bird");
+        svg.style.cssText = "left:" + left + "px;top:" + top + "px;width:" + w +
+          "px;height:" + (w * 0.45) + "px;opacity:" + opacity +
+          ";overflow:visible;animation-delay:" + delay + "ms";
+        svg.innerHTML = '<path d="M1 8 Q6 1.5 11 6.5 Q16 1.5 21 8" fill="none" stroke="' +
+          deep + '" stroke-width="2.1" stroke-linecap="round"/>';
+        return svg;
+      }
+      pfxAdd(layer, "pfx3-sky-gold", 122, 90, null, 0, {
+        borderRadius: "22px", maskImage: feather, WebkitMaskImage: feather,
+        background: "linear-gradient(180deg, " + lighten(accent, 0.62) + " 0%, " +
+          lighten(accent, 0.25) + " 34%, " + accent + " 62%, " + primary + " 100%)"
+      });
+      pfxAdd(layer, "pfx3-sky-dusk", 122, 90, null, 0, {
+        borderRadius: "22px", maskImage: feather, WebkitMaskImage: feather,
+        background: "linear-gradient(180deg, " + mixHex(deep, primary, 0.45) + " 0%, " +
+          primary + " 38%, " + mixHex(primary, accent, 0.55) + " 68%, " + accent + " 100%)"
+      });
+      var nStar = pfxRint(3, 8);
+      for (var sti = 0; sti < nStar; sti++) {
+        var stx = Math.round(pfxRnd(-48, 46)), sty = Math.round(pfxRnd(-40, -14));
+        var sts = pfxRnd(2.4, 5.2).toFixed(1);
+        pfxAdd(layer, "pfx3-dusk-star", sts, sts, null, Math.round(pfxRnd(380, 470)), {
+          marginLeft: (stx - sts / 2) + "px", marginTop: (sty - sts / 2) + "px",
+          background: lighten(accent, 0.65),
+          filter: "drop-shadow(0 0 4px " + accent + ")"
+        });
+      }
+      pfxAdd(layer, "pfx3-afterglow", 104, 12, null, 210, {
+        marginTop: "-26px", filter: "blur(4px)", mixBlendMode: "screen",
+        background: "linear-gradient(90deg, transparent, " + accent + "CC 30%, " + primary + "CC 62%, transparent)"
+      });
+      pfxAdd(layer, "pfx3-afterglow", 92, 10, null, 300, {
+        marginTop: "-10px", filter: "blur(4px)", mixBlendMode: "screen",
+        background: "linear-gradient(90deg, transparent, " + primary + "99 34%, " + accent + "99 66%, transparent)"
+      });
+      pfxAdd(layer, "pfx3-sun-halo", 78, 78, null, 0, {
+        background: "radial-gradient(circle, rgba(" + ac[0] + "," + ac[1] + "," + ac[2] +
+          ",.95) 0%, rgba(" + pr[0] + "," + pr[1] + "," + pr[2] + ",.55) 42%, rgba(" +
+          pr[0] + "," + pr[1] + "," + pr[2] + ",0) 72%)",
+        filter: "blur(5px)", mixBlendMode: "screen"
+      });
+      pfxAdd(layer, "pfx3-sun-disc", 39, 39, null, 0, {
+        background: "linear-gradient(180deg, " + lighten(accent, 0.72) + " 0%, " +
+          lighten(accent, 0.35) + " 30%, " + accent + " 62%, " + primary + " 100%)",
+        boxShadow: "0 0 22px rgba(" + pr[0] + "," + pr[1] + "," + pr[2] +
+          ",.9), inset 0 -6px 10px " + darken(primary, 0.25) + "8C"
+      });
+      pfxAdd(layer, "pfx3-cloud-band", Math.round(pfxRnd(56, 70)), Math.round(pfxRnd(8, 12)),
+        { "--from": Math.round(pfxRnd(-26, -16)) + "px", "--to": Math.round(pfxRnd(12, 22)) + "px" },
+        Math.round(pfxRnd(0, 40)), {
+        marginTop: "-30px",
+        background: "linear-gradient(180deg, " + lighten(accent, 0.5) + " 0%, " +
+          mixHex(accent, deep, 0.45) + " 34%, " + mixHex(deep, primary, 0.35) + " 100%)",
+        filter: "blur(2.2px)", maskImage: bandFeather, WebkitMaskImage: bandFeather
+      });
+      pfxAdd(layer, "pfx3-cloud-band", Math.round(pfxRnd(42, 54)), pfxRnd(7.5, 9.5).toFixed(1),
+        { "--from": Math.round(pfxRnd(18, 30)) + "px", "--to": Math.round(pfxRnd(-24, -14)) + "px" },
+        Math.round(pfxRnd(20, 70)), {
+        marginTop: "-13px",
+        background: "linear-gradient(180deg, " + lighten(accent, 0.42) + " 0%, " +
+          mixHex(primary, deep, 0.4) + " 38%, " + deep + " 100%)",
+        filter: "blur(2.2px)", maskImage: bandFeather, WebkitMaskImage: bandFeather
+      });
+      pfxAdd(layer, "pfx3-cloud-band", Math.round(pfxRnd(66, 82)), Math.round(pfxRnd(10, 13)),
+        { "--from": Math.round(pfxRnd(-32, -22)) + "px", "--to": Math.round(pfxRnd(16, 26)) + "px" },
+        Math.round(pfxRnd(50, 110)), {
+        marginTop: "2px",
+        background: "linear-gradient(180deg, " + lighten(accent, 0.35) + " 0%, " +
+          mixHex(primary, deep, 0.5) + " 40%, " + darken(deep, 0.15) + " 100%)",
+        filter: "blur(2.2px)", maskImage: bandFeather, WebkitMaskImage: bandFeather
+      });
+      pfxAdd(layer, "pfx3-horizon-hill", 112, 22, null, 0, {
+        marginTop: "13px",
+        borderRadius: "50% 50% 14px 14px / 100% 100% 14px 14px",
+        background: "linear-gradient(180deg, " + accent + " 0%, " + mixHex(primary, deep, 0.45) +
+          " 16%, " + mixHex(deep, primary, 0.3) + " 52%, " + deep + " 100%)",
+        maskImage: "linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent)",
+        WebkitMaskImage: "linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent)"
+      });
+      pfxAdd(layer, "pfx3-sun-reflect", 22, 30, null, 286, {
+        marginTop: "17px",
+        background: "repeating-linear-gradient(180deg, rgba(" + ac[0] + "," + ac[1] + "," + ac[2] +
+          ",.95) 0 2.5px, rgba(" + pr[0] + "," + pr[1] + "," + pr[2] + ",.25) 2.5px 5.5px)",
+        maskImage: "linear-gradient(180deg, #000, transparent 92%)",
+        WebkitMaskImage: "linear-gradient(180deg, #000, transparent 92%)",
+        filter: "blur(.7px)", mixBlendMode: "screen"
+      });
+      var flock = pfxAdd(layer, "pfx3-bird-flock", Math.round(pfxRnd(52, 66)), Math.round(pfxRnd(22, 30)), null, 0, null);
+      var nBird = pfxRint(2, 4);
+      for (var bdi = 0; bdi < nBird; bdi++) {
+        var bw = Math.round(pfxRnd(9, 21));
+        flock.appendChild(bird(bw, Math.round(pfxRnd(0, 44)), Math.round(pfxRnd(0, 14)),
+          Math.round(pfxRnd(0, 120)), pfxRnd(0.6, 0.98).toFixed(2)));
+      }
+      pfxAdd(layer, "pfx3-dusk-vignette", 122, 90, null, 0, {
+        borderRadius: "22px", maskImage: feather, WebkitMaskImage: feather,
+        background: "radial-gradient(ellipse at 50% 58%, transparent 42%, " + deep + "8C 100%)"
+      });
+    }
+  };
+
+  // ---------- 演示页 ----------
+  var palette = { mid: "#8a5fe8", hi: "#cbb6ff" };
+  var PRESETS = [
+    ["紫", "#8a5fe8", "#cbb6ff"],
+    ["蓝", "#3e7cc4", "#a9d1ff"],
+    ["粉", "#e86a9c", "#ffc2d8"],
+    ["金", "#c9a227", "#ffe9a8"],
+    ["绿", "#3ea86b", "#a9f0c4"],
+    ["红", "#d93a2b", "#ffb9a8"],
+    ["青", "#2fa8a0", "#a8f0ec"],
+    ["白", "#8e8e9c", "#f2f2ff"]
+  ];
+  var layers = {};
+  var grid = document.getElementById("grid");
+
+  function toRgba(hex, a) {
+    var h = hex.replace("#", "");
+    var r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return "rgba(" + r + "," + g + "," + b + "," + a + ")";
+  }
+
+  function play(card) {
+    var family = card.dataset.family;
+    var key = card.querySelector(".key");
+    // 已有层：卸掉重新建，保证可连点重放（同站逻辑：每键最多 3 层，这里直接重放）
+    var old = key.querySelector(".fx-layer");
+    if (old) old.remove();
+    var layer = el("span", "fx-layer kb-press-fx pfx-" + family);
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.setProperty("--fx-mid", toRgba(palette.mid, 0.95));
+    layer.style.setProperty("--fx-hi", toRgba(palette.hi, 0.95));
+    var col = { mid: toRgba(palette.mid, 0.95), hi: toRgba(palette.hi, 0.95) };
+    // 十种新形态按调色板色阶取色（primary/accent/deep/pick）
+    if (NEW_PRESS_SHAPES[family]) {
+      col = newShapeColors({ palette: { main: palette.mid, sub: palette.hi, deep: palette.mid } });
+    }
+    PRESS_FX_BUILD[family](layer, col);
+    key.appendChild(layer);
+    key.classList.add("down");
+    setTimeout(function () { key.classList.remove("down"); }, 120);
+    setTimeout(function () { if (layer.parentNode) layer.remove(); }, PRESS_TTL_DEMO_CLEANUP);
+  }
+
+  Array.prototype.forEach.call(grid.querySelectorAll(".card"), function (card) {
+    card.querySelector(".key").addEventListener("click", function () { play(card); });
+    card.querySelector(".key").addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); play(card); }
+    });
+    card.querySelector(".again").addEventListener("click", function () { play(card); });
+  });
+
+  document.getElementById("play-all").addEventListener("click", function () {
+    var cs = grid.querySelectorAll(".card");
+    Array.prototype.forEach.call(cs, function (c, i) { setTimeout(function () { play(c); }, i * 90); });
+  });
+
+  var presetsBox = document.getElementById("presets");
+  PRESETS.forEach(function (p) {
+    var dot = document.createElement("i");
+    dot.style.background = "linear-gradient(140deg," + p[2] + "," + p[1] + ")";
+    dot.title = p[0] + " " + p[1];
+    dot.addEventListener("click", function () {
+      palette.mid = p[1]; palette.hi = p[2];
+      document.getElementById("pick-mid").value = p[1];
+      document.getElementById("pick-hi").value = p[2];
+      document.documentElement.style.setProperty("--bar-accent", p[1]);
+    });
+    presetsBox.appendChild(dot);
+  });
+  document.getElementById("pick-mid").addEventListener("input", function () { palette.mid = this.value; });
+  document.getElementById("pick-hi").addEventListener("input", function () { palette.hi = this.value; });
+
+  // ---------- 长按家族层（与站点 assets/app.js makeLongFxLayer 同一套） ----------
+  // 光池（720ms 扩散 + 1.5s 呼吸）+ 扩散环（620ms）+ 纹样 paths 描绘（780ms）
+  // 或 sheen 光带（900ms）+ 粒子（确定性布局 FX_PARTICLES）
+  function buildLongLayer(l) {
+    var layer = el("span", "fx-layer kb-fx kb-fx-long");
+    layer.setAttribute("aria-hidden", "true");
+    var mid = l.st || "#8a5fe8";
+    var hi = (l.pc && l.pc.length) ? l.pc[0] : mid;
+    layer.style.setProperty("--fx-mid", mid);
+    layer.style.setProperty("--fx-hi", hi);
+    layer.appendChild(el("i", "kb-fx-pool"));
+    layer.appendChild(el("i", "kb-fx-ring"));
+    var paths = l.pa || [];
+    if (paths.length) {
+      var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 100 100");
+      svg.setAttribute("class", "kb-fx-draw");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", l.st || mid);
+      svg.setAttribute("stroke-width", "2.4");
+      svg.setAttribute("stroke-linecap", "round");
+      paths.forEach(function (d, i) {
+        var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("d", d);
+        p.style.animationDelay = [0, 80, 150, 220, 290, 340, 390][i] + "ms";
+        svg.appendChild(p);
+      });
+      layer.appendChild(svg);
+    } else if (l.sh && l.sh.length) {
+      var sh = el("i", "kb-fx-sheen");
+      sh.style.animationDuration = "900ms";
+      sh.style.animationIterationCount = "infinite";
+      var stops = l.sh.map(function (v) {
+        var i = v.indexOf(":");
+        if (i <= 0) return null;
+        var hex = v.slice(i + 1).replace("#", "");
+        var col = hex.length === 8
+          ? "rgba(" + parseInt(hex.slice(2, 4), 16) + "," + parseInt(hex.slice(4, 6), 16) + "," +
+            parseInt(hex.slice(6, 8), 16) + "," + (parseInt(hex.slice(0, 2), 16) / 255).toFixed(3) + ")"
+          : v.slice(i + 1);
+        return col + " " + (Number(v.slice(0, i)) * 100) + "%";
+      }).filter(Boolean);
+      if (stops.length) sh.style.background = "linear-gradient(90deg, transparent, " + stops.join(", ") + ", transparent)";
+      layer.appendChild(sh);
+    }
+    var kind = l.pt || "star";
+    var cols = l.pc || [mid];
+    for (var i = 0; i < 7; i++) {
+      var pt = FX_PARTICLES[i];
+      var sp = el("span", "kb-fx-particle kb-fx-" + kind, FX_GLYPH[kind] || FX_GLYPH.star);
+      sp.style.left = pt[0] + "%";
+      sp.style.top = pt[1] + "%";
+      sp.style.animationDelay = pt[2] + "ms";
+      sp.style.fontSize = (pt[3] + 3) + "px";
+      sp.style.setProperty("--drift", pt[4] + "px");
+      sp.style.color = i % 2 ? (cols[i % cols.length] || mid) : (cols[0] || mid);
+      layer.appendChild(sp);
+    }
+    return layer;
+  }
+  // ---------- 全部主题（108 个）：每个主题两套动画 ----------
+  // 数据与 themes.json 同步：
+  //   pe  = effects[pressEffect].pressShape（按压 13 形态之一）
+  //   m   = effects[pressEffect].mid（按压主色）
+  //   l   = effects[longPressEffect] 的 stroke / pcolors / particle / paths / sheen
+  var THEME_FX = [{"id":1,"n":"雷姆","pe":"heart","m":"#6FB1E8","l":{"st":"#4A90D9","pc":["#F2A7C3","#E87FA5","#A8D4F5"],"pt":"heart","pa":["M50 48 C40 34 26 28 17 36 C9 43 14 56 27 56 C37 56 45 53 50 48","M50 48 C60 34 74 28 83 36 C91 43 86 56 73 56 C63 56 55 53 50 48","M50 52 C45 63 41 72 35 80","M50 52 C55 63 59 72 65 80","M14 24 C22 15 30 23 38 16 C45 10 52 17 59 12 C67 6 75 13 84 8","M16 88 C24 80 32 88 40 82 C48 76 55 83 63 78 C71 73 79 80 86 75"],"sh":["0.36:#6B6FB1E8","0.52:#D9FFFFFF","0.66:#66F2A7C3"]},"tt":{"heart":1080}},{"id":2,"n":"DS鲸鱼娘","pe":"ripple wavecrash","m":"#4D6BFE","l":{"st":"#7DD3FC","pc":["#7DD3FC","#FFFFFF","#38BDF8"],"pt":"bubble","pa":["M6 22 C18 12 30 32 42 22 C54 12 66 32 78 22 C85 16 90 17 94 22","M6 84 C18 74 30 94 42 84 C54 74 66 94 78 84 C85 78 90 79 94 84","M50 64 C44 52 34 46 24 48 C30 54 32 58 31 64 C38 62 45 63 50 64 C55 63 62 62 69 64 C68 58 70 54 76 48 C66 46 56 52 50 64","M50 46 C48 38 44 34 38 32","M50 46 C52 38 56 34 62 32","M50 46 C50 38 50 32 50 26"],"sh":["0.34:#734D6BFE","0.52:#A638E1FF","0.60:#D9FFFFFF","0.74:#6638BDF8"]},"pal":{"main":"#4D6BFE","sub":"#38E1FF","deep":"#061A38"},"tt":{"ripple":1080,"wavecrash":710}},{"id":3,"n":"ChatGPT龙娘","pe":"swirl dragonbreath","m":"#7A68B8","l":{"st":"#7A68B8","pc":["#7A68B8","#E3DCF2","#FFFFFF"],"pt":"star","pa":["M50 46 C38 34 24 28 10 30 C16 38 18 46 16 54 C26 52 38 50 50 46","M50 46 C62 34 76 28 90 30 C84 38 82 46 84 54 C74 52 62 50 50 46","M50 52 C40 62 28 68 16 68 C24 74 34 76 44 72","M50 52 C60 62 72 68 84 68 C76 74 66 76 56 72","M50 30 L63 38 L63 54 L50 62 L37 54 L37 38 Z","M50 20 C46 14 40 11 34 12","M50 20 C54 14 60 11 66 12"],"sh":["0.36:#6B7A68B8","0.52:#E6F7F4FC","0.68:#66B8A8E0"]},"pal":{"main":"#7A68B8","sub":"#C4B8E0","deep":"#463A6B"},"tt":{"swirl":1150,"dragonbreath":730}},{"id":4,"n":"Claude大小姐","pe":"petal","m":"#D97757","l":{"st":"#C25E3A","pc":["#D97757","#C9984A","#FFFFFF"],"pt":"star","pa":["M50 50 L50 16","M50 50 L74 26","M50 50 L84 50","M50 50 L74 74","M50 50 L50 84","M50 50 L26 74","M50 50 L16 50","M50 50 L26 26","M14 36 C14 18 30 9 50 9 C70 9 86 18 86 36","M12 90 C18 82 26 82 32 90 C38 82 46 82 52 90 C58 82 66 82 72 90 C78 82 84 82 88 88"],"sh":["0.36:#6BD97757","0.52:#E6FFF6EA","0.68:#66C9984A"]},"tt":{"petal":1450}},{"id":5,"n":"洛天依","pe":"note spotlight","m":"#4FC3E8","l":{"st":"#1B8AB8","pc":["#1B8AB8","#7ED3E8","#FFFFFF"],"pt":"star","pa":["M8 30 C24 18 40 42 56 30 C70 20 84 26 94 32","M8 74 C24 62 40 86 56 74 C70 64 84 70 94 76","M30 58 L30 34 M30 34 C36 30 42 32 44 38","M70 66 L70 42 M70 42 C76 38 82 40 84 46"],"sh":[]},"pal":{"main":"#1B8AB8","sub":"#7ED3E8","deep":"#0E4A66"},"tt":{"note":1120,"spotlight":720}},{"id":6,"n":"Miku","pe":"note spotlight","m":"#39C5BB","l":{"st":"#12857A","pc":["#39C5BB","#8FE3DA","#FFFFFF"],"pt":"star","pa":["M22 6 C14 30 30 48 20 72 C16 82 20 90 26 96","M78 6 C86 30 70 48 80 72 C84 82 80 90 74 96","M38 22 C44 14 56 14 62 22","M14 50 C24 44 32 46 38 52 M86 50 C76 44 68 46 62 52"],"sh":[]},"pal":{"main":"#12857A","sub":"#8FE3DA","deep":"#0A4A42"},"tt":{"note":1120,"spotlight":720}},{"id":7,"n":"拉姆","pe":"heart","m":"#E87FA5","l":{"st":"#C44E74","pc":["#E87FA5","#F6B8CD","#FFFFFF"],"pt":"heart","pa":["M12 26 C18 16 26 16 32 26 C38 16 46 16 52 26 C58 16 66 16 72 26","M50 52 C40 38 26 34 18 42 C11 49 16 60 28 59 C38 59 46 57 50 52","M50 52 C60 38 74 34 82 42 C89 49 84 60 72 59 C62 59 54 57 50 52","M14 86 C22 78 30 86 38 80 C46 74 54 82 62 76 C70 70 78 78 86 72"],"sh":[]},"tt":{"heart":1080}},{"id":8,"n":"刻晴","pe":"bolt stormcloud","m":"#A87FE8","l":{"st":"#7A4FD0","pc":["#A87FE8","#D9A83C","#FFFFFF"],"pt":"star","pa":["M50 8 L34 44 L48 44 L38 78 L68 38 L53 38 L64 8","M18 22 L10 40 L18 40 L13 56","M82 22 L90 40 L82 40 L87 56","M14 88 C28 80 42 88 56 82 C68 77 80 82 90 86"],"sh":[]},"pal":{"main":"#6A3FBF","sub":"#D9A83C","deep":"#38245E"},"tt":{"bolt":1600,"stormcloud":700}},{"id":9,"n":"雷电将军","pe":"bolt stormcloud","m":"#A87FE8","l":{"st":"#C4A8FF","pc":["#A87FE8","#E87FA5","#FFFFFF"],"pt":"star","pa":["M50 22 C66 22 78 34 78 50 C78 66 66 78 50 78 C34 78 22 66 22 50 C22 34 34 22 50 22","M50 22 C58 30 58 42 50 50 C42 58 42 70 50 78","M50 36 C55 36 58 40 58 44 C58 48 55 50 50 50 C45 50 42 48 42 44 C42 40 45 36 50 36","M12 14 L22 30 M88 14 L78 30"],"sh":[]},"pal":{"main":"#8A5FE8","sub":"#E87FA5","deep":"#2A1E4E"},"tt":{"bolt":1600,"stormcloud":700}},{"id":10,"n":"Doro","pe":"heart","m":"#C49AE0","l":{"st":"#E87FA5","pc":["#F2A7C3","#9B7ED9","#FFFFFF"],"pt":"heart","pa":["M50 82 C30 66 18 54 18 40 C18 28 28 20 39 24 C45 26 49 31 50 36 C51 31 55 26 61 24 C72 20 82 28 82 40 C82 54 70 66 50 82","M24 14 C18 8 10 10 10 16 C10 22 18 24 24 18 M76 14 C82 8 90 10 90 16 C90 22 82 24 76 18"],"sh":[]},"tt":{"heart":1080}},{"id":11,"n":"海绵宝宝和派大星","pe":"bubble","m":"#4FC3E8","l":{"st":"#1B8AB8","pc":["#7ED3E8","#FFFFFF"],"pt":"bubble","pa":["M28 34 C36 34 42 40 42 48 C42 56 36 62 28 62 C20 62 14 56 14 48 C14 40 20 34 28 34","M72 22 C78 22 83 27 83 33 C83 39 78 44 72 44 C66 44 61 39 61 33 C61 27 66 22 72 22","M8 84 C20 74 32 94 44 84 C56 74 68 94 80 84 C86 79 91 80 95 84","M50 58 L56 70 L69 71 L59 79 L62 92 L50 85 L38 92 L41 79 L31 71 L44 70 Z"],"sh":[]},"tt":{"bubble":1120}},{"id":12,"n":"黑魔导女孩和黑魔导","pe":"starburst","m":"#F2A7C3","l":{"st":"#F2A7C3","pc":["#F2A7C3","#F5C93D","#FFFFFF"],"pt":"star","pa":["M50 16 C69 16 84 31 84 50 C84 69 69 84 50 84 C31 84 16 69 16 50 C16 31 31 16 50 16","M50 28 L68 62 L32 62 Z","M50 40 L54 48 L62 48 L56 53 L58 61 L50 56 L42 61 L44 53 L38 48 L46 48 Z"],"sh":[]},"tt":{"starburst":980}},{"id":13,"n":"青眼白龙","pe":"bolt dragonbreath","m":"#5B8CC9","l":{"st":"#2A63B8","pc":["#5B8CC9","#A9CBE8","#FFFFFF"],"pt":"star","pa":["M50 52 C36 36 20 28 6 30 C12 38 14 46 12 54 C24 52 38 52 50 52","M50 52 C64 36 80 28 94 30 C88 38 86 46 88 54 C76 52 62 52 50 52","M14 84 C22 76 30 84 38 78 C46 72 54 80 62 74 C70 68 78 76 86 70","M50 62 L58 74 L50 88 L42 74 Z"],"sh":[]},"pal":{"main":"#2A63B8","sub":"#A9CBE8","deep":"#16386B"},"tt":{"bolt":1600,"dragonbreath":730}},{"id":14,"n":"芙莉莲","pe":"petal","m":"#8FBC8F","l":{"st":"#5E8A52","pc":["#FFFFFF","#F2D492","#C4E2B8"],"pt":"petal","pa":["M50 30 C56 22 66 24 68 32 C70 40 62 46 54 44","M50 30 C44 22 34 24 32 32 C30 40 38 46 46 44","M50 46 L50 78","M24 84 C30 76 38 84 44 78 M56 78 C62 84 70 76 76 84","M18 58 C12 50 14 42 20 38 M82 58 C88 50 86 42 80 38"],"sh":[]},"tt":{"petal":1450}},{"id":15,"n":"橘雪莉","pe":"starburst","m":"#5B9BD8","l":{"st":"#7AB8E8","pc":["#5B9BD8","#F2994A","#FFFFFF"],"pt":"star","pa":["M22 14 L22 86 M16 14 L28 14 M16 86 L28 86","M78 14 L78 86 M72 14 L84 14 M72 86 L84 86","M50 34 C59 34 66 41 66 50 C66 59 59 66 50 66 C41 66 34 59 34 50 C34 41 41 34 50 34","M62 62 L78 78"],"sh":[]},"tt":{"starburst":980}},{"id":16,"n":"新型战斗机","pe":"ember","m":"#5FD4E8","l":{"st":"#5FD4E8","pc":["#F2997A","#F5C93D","#5FD4E8"],"pt":"ember","pa":["M50 18 C68 18 82 32 82 50 C82 68 68 82 50 82 C32 82 18 68 18 50 C18 32 32 18 50 18","M50 8 L50 24 M50 76 L50 92 M8 50 L24 50 M76 50 L92 50","M14 88 C30 76 44 80 54 68 M86 12 C70 24 56 20 46 32"],"sh":[]},"tt":{"ember":1550}},{"id":17,"n":"哆啦A梦","pe":"starburst","m":"#4AB3E8","l":{"st":"#1B8AB8","pc":["#4AB3E8","#F5C93D","#FFFFFF"],"pt":"star","pa":["M34 20 L66 20 L66 84 L34 84 Z","M58 52 C58 55 55 57 52 57 C49 57 47 55 47 52 C47 49 49 47 52 47 C55 47 58 49 58 52","M20 92 C28 84 36 92 44 86 C52 80 60 88 68 82 C74 77 80 81 86 84","M16 30 L20 20 L24 30 L34 34 L24 38 L20 48 L16 38 L6 34 Z"],"sh":[]},"tt":{"starburst":980}},{"id":18,"n":"远坂凛","pe":"starburst","m":"#E87F7F","l":{"st":"#E87F7F","pc":["#E87F7F","#F2B8A8","#FFFFFF"],"pt":"star","pa":["M50 14 C70 14 86 30 86 50 C86 70 70 86 50 86 C30 86 14 70 14 50 C14 30 30 14 50 14","M50 26 L72 68 L28 68 Z","M50 40 L58 54 L50 68 L42 54 Z"],"sh":[]},"tt":{"starburst":980}},{"id":19,"n":"银河","pe":"starburst collapse","m":"#A87FE8","l":{"st":"#B79CED","pc":["#C4A8FF","#7ED3E8","#FFFFFF"],"pt":"star","pa":["M50 50 C58 42 70 44 76 54 C82 65 76 78 64 82","M50 50 C42 58 30 56 24 46 C18 35 24 22 36 18","M36 18 C50 10 68 16 76 30","M64 82 C50 90 32 84 24 70","M50 44 C54 44 56 47 56 50 C56 53 54 56 50 56 C46 56 44 53 44 50 C44 47 46 44 50 44"],"sh":[]},"pal":{"main":"#7A4FD0","sub":"#7ED3E8","deep":"#1E1844"},"tt":{"starburst":980,"collapse":730}},{"id":20,"n":"焰灵姬","pe":"ember sunset","m":"#E87A4E","l":{"st":"#F2997A","pc":["#F2997A","#D9A83C","#FFE9B8"],"pt":"ember","pa":["M50 12 C58 26 68 34 68 50 C68 66 60 78 50 84 C40 78 32 66 32 50 C32 36 42 28 46 18 C48 28 54 32 58 36 C56 26 54 18 50 12","M20 88 C26 76 34 72 36 60 M80 88 C74 76 66 72 64 60","M14 40 C20 34 26 36 28 42 M86 40 C80 34 74 36 72 42"],"sh":[]},"pal":{"main":"#C43A24","sub":"#E8A83C","deep":"#2E1414"},"tt":{"ember":1550,"sunset":720}},{"id":21,"n":"清宵剑仙","pe":"slash","m":"#5FB8E8","l":{"st":"#2E7FB8","pc":["#5FB8E8","#A7D8F2","#FFFFFF"],"pt":"star","pa":["M14 86 C34 64 58 40 84 14","M62 26 L76 40 M70 18 L84 32","M20 30 C30 24 40 28 44 36","M78 78 L86 66 L92 78 L80 84 Z"],"sh":[]},"tt":{"slash":950}},{"id":22,"n":"东方Project","pe":"starburst","m":"#E87F9A","l":{"st":"#C43A4E","pc":["#E87F9A","#F2B9C7","#FFFFFF"],"pt":"petal","pa":["M50 50 C36 34 20 30 12 40 C5 49 12 62 26 61 C38 60 46 56 50 50","M50 50 C64 34 80 30 88 40 C95 49 88 62 74 61 C62 60 54 56 50 50","M14 24 C24 14 36 22 46 14 C56 6 66 14 78 8","M18 88 C28 80 38 88 48 82 C58 76 68 84 80 78"],"sh":[]},"tt":{"starburst":980}},{"id":23,"n":"莲华","pe":"ink","m":"#B79CED","l":{"st":"#7A3FBF","pc":["#B79CED","#D7C9F5","#FFFFFF"],"pt":"star","pa":["M50 52 C38 36 22 30 14 40 C7 49 14 60 27 59 C38 58 46 56 50 52","M50 52 C62 36 78 30 86 40 C93 49 86 60 73 59 C62 58 54 56 50 52","M50 44 C44 34 36 28 28 28","M50 44 C56 34 64 28 72 28"],"sh":[]},"tt":{"ink":1250}},{"id":24,"n":"阎魔爱","pe":"ink","m":"#E87F8A","l":{"st":"#B83A4E","pc":["#E87F8A","#F2B9BF","#FFFFFF"],"pt":"ember","pa":["M50 84 C48 64 48 44 50 24","M50 60 C38 54 28 44 26 30","M50 60 C62 54 72 44 74 30","M18 88 C30 80 42 88 54 82 C66 76 78 84 90 78"],"sh":[]},"tt":{"ink":1250}},{"id":25,"n":"丽塔","pe":"petal","m":"#C47A8A","l":{"st":"#8E3A4E","pc":["#C47A8A","#DFB6BF","#FFFFFF"],"pt":"petal","pa":["M50 50 C58 42 70 46 72 56 C74 68 62 76 52 72 C40 67 38 52 46 44","M50 50 C44 44 36 46 36 54 C36 62 44 66 50 62","M16 86 C28 76 40 86 52 78 C64 70 76 80 88 72","M14 24 C24 16 34 22 42 16"],"sh":[]},"tt":{"petal":1450}},{"id":26,"n":"金克丝","pe":"ember","m":"#5FB8E8","l":{"st":"#D94E9E","pc":["#5FB8E8","#A7D8F2","#FFFFFF"],"pt":"star","pa":["M50 16 L58 34 L76 30 L66 44 L80 56 L62 58 L64 76 L50 64 L36 76 L38 58 L20 56 L34 44 L24 30 L42 34 Z","M50 40 C56 40 60 45 60 50 C60 55 56 60 50 60 C44 60 40 55 40 50 C40 45 44 40 50 40"],"sh":[]},"tt":{"ember":1550}},{"id":27,"n":"碧瑶","pe":"slash gostone","m":"#7ED9B8","l":{"st":"#2E9E7A","pc":["#7ED9B8","#B8EAD8","#FFFFFF"],"pt":"star","pa":["M50 14 C62 14 72 26 72 42 L72 62 L28 62 L28 42 C28 26 38 14 50 14","M22 72 L78 72","M50 72 C50 80 46 84 50 90 C54 84 50 80 50 72","M16 34 C22 28 28 30 32 36 M84 34 C78 28 72 30 68 36"],"sh":[]},"pal":{"main":"#2E9E7A","sub":"#7ED9B8","deep":"#1E3833"},"tt":{"slash":950,"gostone":740}},{"id":28,"n":"星野梦美","pe":"starburst collapse","m":"#F2C94C","l":{"st":"#3E63C4","pc":["#F2C94C","#F8E19D","#FFFFFF"],"pt":"star","pa":["M50 10 L56 38 L84 38 L62 55 L70 84 L50 66 L30 84 L38 55 L16 38 L44 38 Z","M18 18 L22 28 L32 28 L24 34 L27 44 L18 37 L9 44 L12 34 L4 28 L14 28 Z"],"sh":[]},"pal":{"main":"#3E63C4","sub":"#F2C94C","deep":"#141E42"},"tt":{"starburst":980,"collapse":730}},{"id":29,"n":"楪祈","pe":"note","m":"#F2A7B8","l":{"st":"#C44E6B","pc":["#F2A7B8","#F8CFD8","#FFFFFF"],"pt":"petal","pa":["M50 12 L74 40 L62 86 L38 86 L26 40 Z","M26 40 L74 40 M50 12 L50 86 M38 86 L50 40 L62 86"],"sh":[]},"tt":{"note":1120}},{"id":30,"n":"春日野穹","pe":"heart","m":"#A8D4F2","l":{"st":"#5E9BD8","pc":["#A8D4F2","#CFE7F8","#FFFFFF"],"pt":"heart","pa":["M36 44 C30 28 30 14 38 10 C46 14 46 30 42 44","M64 44 C70 28 70 14 62 10 C54 14 54 30 58 44","M50 88 C36 76 28 64 28 54 C28 44 38 38 50 44 C62 38 72 44 72 54 C72 64 64 76 50 88"],"sh":[]},"tt":{"heart":1080}},{"id":31,"n":"大乔","pe":"ripple wavecrash","m":"#F2994A","l":{"st":"#D94E26","pc":["#F2994A","#7ED3E8","#FFFFFF"],"pt":"bubble","pa":["M6 30 C18 20 30 40 42 30 C54 20 66 40 78 30 C85 24 90 25 94 30","M6 56 C18 46 30 66 42 56 C54 46 66 66 78 56 C85 50 90 51 94 56","M6 82 C18 72 30 92 42 82 C54 72 66 92 78 82 C85 76 90 77 94 82"],"sh":[]},"pal":{"main":"#2E7FA8","sub":"#F2994A","deep":"#16304E"},"tt":{"ripple":1080,"wavecrash":710}},{"id":32,"n":"秦始皇","pe":"coin gostone","m":"#E8C47A","l":{"st":"#B8862A","pc":["#E8C47A","#F2DFB6","#FFFFFF"],"pt":"ember","pa":["M24 24 L76 24 L76 76 L24 76 Z","M36 38 L64 38 M50 30 L50 64 M36 62 L64 62","M14 88 C28 80 42 88 56 82 C68 77 80 82 90 86"],"sh":[]},"pal":{"main":"#B8862A","sub":"#E8C47A","deep":"#1C1710"},"tt":{"coin":1200,"gostone":740}},{"id":33,"n":"FX久留美","pe":"coin","m":"#F28CA8","l":{"st":"#1E9E6B","pc":["#F28CA8","#F2C94C","#FFFFFF"],"pt":"star","pa":["M10 84 L34 58 L48 68 L72 34 L90 14","M76 12 L92 12 L92 28","M18 90 L18 66 M40 90 L40 74 M62 90 L62 52","M50 30 C42 20 30 18 26 26 C22 34 32 40 50 34 C68 40 78 34 74 26 C70 18 58 20 50 30"],"sh":[]},"tt":{"coin":1200}},{"id":34,"n":"空门苍","pe":"ripple","m":"#8FA8F2","l":{"st":"#8FD8F7","pc":["#F299B8","#AEE6FF","#FFFFFF"],"pt":"star","pa":["M50 52 C38 36 22 30 14 40 C7 49 14 60 27 59 C38 58 46 56 50 52","M50 52 C62 36 78 30 86 40 C93 49 86 60 73 59 C62 58 54 56 50 52","M50 44 C44 34 36 28 28 28","M50 44 C56 34 64 28 72 28"],"sh":[]},"tt":{"ripple":1080}},{"id":35,"n":"鸣濑白羽","pe":"ripple","m":"#A8D4EE","l":{"st":"#1E7FB8","pc":["#A8D4EE","#F2B8CD","#FFFFFF"],"pt":"bubble","pa":["M50 78 C30 70 16 54 18 36 C20 20 34 12 50 12 C66 12 80 20 82 36 C84 54 70 70 50 78","M50 78 L50 14 M50 78 L28 24 M50 78 L72 24"],"sh":[]},"tt":{"ripple":1080}},{"id":36,"n":"神山识","pe":"petal","m":"#F299B8","l":{"st":"#C43A4E","pc":["#F299B8","#FBD3DF","#FFFFFF"],"pt":"petal","pa":["M12 22 L88 22 M20 40 L80 40","M30 22 L30 88 M70 22 L70 88","M50 22 L50 40","M8 92 C20 84 32 92 44 86 C56 80 68 88 80 82 C86 79 91 81 95 84"],"sh":[]},"tt":{"petal":1450}},{"id":37,"n":"火烧赤壁","pe":"ember sunset","m":"#F2994A","l":{"st":"#D94E1E","pc":["#F2994A","#F8C79B","#FFFFFF"],"pt":"ember","pa":["M50 10 C60 26 72 36 72 54 C72 70 62 82 50 86 C38 82 28 70 28 54 C28 40 40 32 45 20 C48 30 54 35 58 40 C56 28 54 18 50 10","M18 90 C26 78 34 74 36 62 M82 90 C74 78 66 74 64 62"],"sh":[]},"pal":{"main":"#D94E1E","sub":"#F5B277","deep":"#261C2A"},"tt":{"ember":1550,"sunset":720}},{"id":38,"n":"贵妃醉酒","pe":"petal","m":"#E8A7B8","l":{"st":"#C43A4E","pc":["#E8A7B8","#F2CFD8","#FFFFFF"],"pt":"petal","pa":["M50 30 C58 20 72 24 74 36 C76 48 64 56 54 52","M50 30 C42 20 28 24 26 36 C24 48 36 56 46 52","M50 54 L50 86","M24 84 C32 76 42 84 50 78 C58 84 68 76 76 84"],"sh":[]},"tt":{"petal":1450}},{"id":39,"n":"诗仙李白","pe":"ink","m":"#C4D9F2","l":{"st":"#3E63A8","pc":["#C4D9F2","#DFEAF8","#FFFFFF"],"pt":"star","pa":["M64 14 C46 20 34 36 34 54 C34 72 46 86 64 90 C50 96 32 90 22 74 C12 58 16 36 32 24 C42 16 54 12 64 14","M78 22 L81 31 L90 31 L83 37 L85 46 L78 40 L71 46 L73 37 L66 31 L75 31 Z"],"sh":[]},"tt":{"ink":1250}},{"id":40,"n":"霸王别姬","pe":"ember","m":"#E8C47A","l":{"st":"#A83A3A","pc":["#E8C47A","#F2DFB6","#FFFFFF"],"pt":"ember","pa":["M22 88 C40 64 58 40 78 16","M62 22 L86 14 L80 38","M18 34 C26 26 36 28 42 36","M60 86 C70 78 80 84 90 76"],"sh":[]},"tt":{"ember":1550}},{"id":41,"n":"清明上河图","pe":"ink","m":"#B8C48A","l":{"st":"#7A8A4E","pc":["#B8C48A","#D8DFBF","#FFFFFF"],"pt":"petal","pa":["M8 62 C28 30 72 30 92 62","M8 62 L92 62","M26 62 L26 48 M50 62 L50 40 M74 62 L74 48","M8 86 C20 78 32 86 44 80 C56 74 68 82 80 76 C86 73 91 75 95 78"],"sh":[]},"tt":{"ink":1250}},{"id":42,"n":"时崎狂三","pe":"swirl rewind","m":"#E8C47A","l":{"st":"#B83A4E","pc":["#E8C47A","#F2DFB6","#FFFFFF"],"pt":"star","pa":["M50 14 C70 14 86 30 86 50 C86 70 70 86 50 86 C30 86 14 70 14 50 C14 30 30 14 50 14","M50 50 L50 28 M50 50 L66 60","M50 14 L50 22 M86 50 L78 50 M50 86 L50 78 M14 50 L22 50"],"sh":[]},"pal":{"main":"#B83A4E","sub":"#E8C47A","deep":"#2A141E"},"tt":{"swirl":1150,"rewind":720}},{"id":43,"n":"白色相簿2","pe":"frost","m":"#B8CCE0","l":{"st":"#3E6E9E","pc":["#FFFFFF","#F2B8CD","#B8CCE0"],"pt":"petal","pa":["M38 78 L38 26 C48 20 60 22 68 28 L68 66","M38 78 C30 78 24 72 26 66 C28 60 36 60 38 66","M68 66 C60 66 54 60 56 54 C58 48 66 48 68 54"],"sh":[]},"tt":{"frost":1120}},{"id":44,"n":"琥珀与琉璃","pe":"petal","m":"#F2C47A","l":{"st":"#D98A2E","pc":["#F2C47A","#F8DFB6","#FFFFFF"],"pt":"petal","pa":["M18 82 C36 60 56 36 80 14","M28 62 L44 78","M16 30 C24 22 34 24 40 32","M62 88 C72 80 82 86 92 78"],"sh":[]},"tt":{"petal":1450}},{"id":45,"n":"西瓜","pe":"petal","m":"#F2997A","l":{"st":"#4E9E42","pc":["#F2997A","#F8C7B6","#FFFFFF"],"pt":"star","pa":["M16 44 C16 70 32 86 50 86 C68 86 84 70 84 44","M16 44 L84 44","M50 44 C50 34 56 26 66 22","M34 62 L34 68 M50 66 L50 72 M66 62 L66 68"],"sh":[]},"tt":{"petal":1450}},{"id":46,"n":"石神千空","pe":"bolt","m":"#7ED9A8","l":{"st":"#2E9E5E","pc":["#7ED9A8","#B8EACF","#FFFFFF"],"pt":"star","pa":["M42 12 L58 12 L58 34 L78 80 C79 85 75 88 70 88 L30 88 C25 88 21 85 22 80 L42 34 Z","M32 62 L68 62","M42 74 C42 70 46 68 48 71 M58 78 C58 74 62 72 64 75"],"sh":[]},"tt":{"bolt":1600}},{"id":47,"n":"安达与岛村","pe":"heart","m":"#E8C49A","l":{"st":"#C48A4E","pc":["#E8C49A","#F2DFC7","#FFFFFF"],"pt":"heart","pa":["M42 14 C60 14 72 28 70 44 C68 58 56 66 44 64 C30 62 20 50 22 36 C24 23 31 14 42 14","M58 58 L82 84","M80 24 C86 24 90 28 90 34 C90 40 86 44 80 44 C74 44 70 40 70 34 C70 28 74 24 80 24"],"sh":[]},"tt":{"heart":1080}},{"id":48,"n":"英梨梨与诗羽","pe":"heart","m":"#E8A78A","l":{"st":"#C45E4E","pc":["#E8A78A","#F2CFBF","#FFFFFF"],"pt":"star","pa":["M18 82 L26 58 L68 16 L84 32 L42 74 Z","M62 22 L78 38","M18 82 L34 74 L26 58"],"sh":[]},"tt":{"heart":1080}},{"id":49,"n":"加藤惠","pe":"petal fullbloom","m":"#F2B8C9","l":{"st":"#D96B8A","pc":["#F2B8C9","#F8D8E1","#FFFFFF"],"pt":"petal","pa":["M50 16 C56 26 56 38 50 46 C44 38 44 26 50 16","M82 38 C72 44 60 44 52 38 C60 32 72 32 82 38","M70 78 C60 72 54 62 56 52 C66 56 72 66 70 78","M30 78 C40 72 46 62 44 52 C34 56 28 66 30 78","M18 38 C28 44 40 44 48 38 C40 32 28 32 18 38"],"sh":[]},"pal":{"main":"#C95E7E","sub":"#F8D8E1","deep":"#5E3A42"},"tt":{"petal":1450,"fullbloom":730}},{"id":50,"n":"2233娘","pe":"note","m":"#F2994A","l":{"st":"#2E9BD8","pc":["#F2994A","#F8C79B","#FFFFFF"],"pt":"star","pa":["M20 34 L80 34 C86 34 90 38 90 44 L90 74 C90 80 86 84 80 84 L20 84 C14 84 10 80 10 74 L10 44 C10 38 14 34 20 34","M42 48 L42 70 L62 59 Z","M34 34 L22 14 M66 34 L78 14"],"sh":[]},"tt":{"note":1120}},{"id":51,"n":"缪斯","pe":"starburst","m":"#5FE8D9","l":{"st":"#8A5FE8","pc":["#5FE8D9","#A7F2EA","#FFFFFF"],"pt":"star","pa":["M8 34 C26 20 42 44 60 30 C74 19 86 24 94 30","M8 58 C26 44 42 68 60 54 C74 43 86 48 94 54","M8 82 C26 68 42 92 60 78 C74 67 86 72 94 78"],"sh":[]},"tt":{"starburst":980}},{"id":53,"n":"崇宫澪","pe":"heart","m":"#A8D4F2","l":{"st":"#5E9BD8","pc":["#A8D4F2","#DCEBF8","#FFFFFF"],"pt":"petal","pa":["M50 30 C58 20 72 24 74 36 C76 48 64 56 54 52","M50 30 C42 20 28 24 26 36 C24 48 36 56 46 52","M50 54 L50 86","M24 84 C32 76 42 84 50 78 C58 84 68 76 76 84"],"sh":[]},"tt":{"heart":1080}},{"id":54,"n":"Gemini猫娘","pe":"starburst collapse","m":"#F2A7C3","l":{"st":"#7A5FE8","pc":["#F2A7C3","#F5C86B","#DCD6FA"],"pt":"star","pa":["M50 10 L56 38 L84 38 L62 55 L70 84 L50 66 L30 84 L38 55 L16 38 L44 38 Z","M18 18 L22 28 L32 28 L24 34 L27 44 L18 37 L9 44 L12 34 L4 28 L14 28 Z"],"sh":[]},"pal":{"main":"#E86FA8","sub":"#F5C86B","deep":"#2A2660"},"tt":{"starburst":980,"collapse":730}},{"id":55,"n":"水原千鹤","pe":"heart","m":"#F2C4A7","l":{"st":"#D98A4E","pc":["#F2C4A7","#F8E4D2","#FFFFFF"],"pt":"petal","pa":["M50 30 C58 20 72 24 74 36 C76 48 64 56 54 52","M50 30 C42 20 28 24 26 36 C24 48 36 56 46 52","M50 54 L50 86","M24 84 C32 76 42 84 50 78 C58 84 68 76 76 84"],"sh":[]},"tt":{"heart":1080}},{"id":56,"n":"丰川祥子","pe":"note shatter","m":"#A8C4E8","l":{"st":"#4E7FC4","pc":["#A8C4E8","#D2E0F2","#FFFFFF"],"pt":"star","pa":["M64 14 C46 20 34 36 34 54 C34 72 46 86 64 90 C50 96 32 90 22 74 C12 58 16 36 32 24 C42 16 54 12 64 14","M78 22 L81 31 L90 31 L83 37 L85 46 L78 40 L71 46 L73 37 L66 31 L75 31 Z"],"sh":[]},"pal":{"main":"#4E7FC4","sub":"#BDD2ED","deep":"#1B2342"},"tt":{"note":1120,"shatter":710}},{"id":57,"n":"椎名真由理","pe":"heart rewind","m":"#A8DFF7","l":{"st":"#3E9BD8","pc":["#A8DFF7","#D6EEFA","#FFFFFF"],"pt":"bubble","pa":["M50 10 L56 38 L84 38 L62 55 L70 84 L50 66 L30 84 L38 55 L16 38 L44 38 Z","M18 18 L22 28 L32 28 L24 34 L27 44 L18 37 L9 44 L12 34 L4 28 L14 28 Z"],"sh":[]},"pal":{"main":"#3E9BD8","sub":"#F5D679","deep":"#24506B"},"tt":{"heart":1080,"rewind":720}},{"id":58,"n":"冰之女皇","pe":"frost","m":"#BFE6FF","l":{"st":"#5E9BD8","pc":["#BFE6FF","#D9EEFC","#FFFFFF"],"pt":"star","pa":["M50 12 L50 88 M18 30 L82 70 M82 30 L18 70","M50 12 L40 24 M50 12 L60 24 M50 88 L40 76 M50 88 L60 76"],"sh":[]},"tt":{"frost":1120}},{"id":59,"n":"知更鸟","pe":"note spotlight","m":"#C4B2F5","l":{"st":"#8A6FE8","pc":["#C4B2F5","#E2DAFA","#FFFFFF"],"pt":"star","pa":["M72 12 C50 22 34 44 30 74 C28 84 30 90 34 92 C44 76 62 52 76 30 C80 23 78 15 72 12","M34 88 C44 64 58 42 72 22"],"sh":[]},"pal":{"main":"#8A6FE8","sub":"#F2C47A","deep":"#3A2E6B"},"tt":{"note":1120,"spotlight":720}},{"id":60,"n":"小林家的龙","pe":"ember dragonbreath","m":"#A8E0BC","l":{"st":"#3EA86B","pc":["#A8E0BC","#D6F2E0","#FFFFFF"],"pt":"heart","pa":["M50 82 C30 66 18 54 18 40 C18 28 28 20 39 24 C45 26 49 31 50 36 C51 31 55 26 61 24 C72 20 82 28 82 40 C82 54 70 66 50 82"],"sh":[]},"pal":{"main":"#3EA86B","sub":"#F5D679","deep":"#24543A"},"tt":{"ember":1550,"dragonbreath":730}},{"id":61,"n":"夜神月与L","pe":"ink gostone","m":"#C4C9D9","l":{"st":"#8E2E3A","pc":["#C4C9D9","#E2E4EC","#FFFFFF"],"pt":"ember","pa":["M24 24 L76 24 L76 76 L24 76 Z","M36 38 L64 38 M50 30 L50 64 M36 62 L64 62"],"sh":[]},"pal":{"main":"#8E2E3A","sub":"#C4C9D9","deep":"#1E1E28"},"tt":{"ink":1250,"gostone":740}},{"id":62,"n":"弥海砂","pe":"heart","m":"#F2A7BC","l":{"st":"#C43A5E","pc":["#F2A7BC","#F8D6E0","#FFFFFF"],"pt":"heart","pa":["M50 14 L50 86 M28 36 L72 36","M18 88 C28 80 40 88 52 82 C64 76 76 84 88 76"],"sh":[]},"tt":{"heart":1080}},{"id":63,"n":"幼刀丛雨","pe":"slash","m":"#A8E0CC","l":{"st":"#B83A3A","pc":["#F2B8C6","#D6F2E8","#FFFFFF"],"pt":"petal","pa":["M18 82 C36 60 56 36 80 14","M28 62 L44 78","M16 30 C24 22 34 24 40 32"],"sh":[]},"tt":{"slash":950}},{"id":64,"n":"樋口圆香","pe":"note sunset","m":"#E8A88A","l":{"st":"#C43A3A","pc":["#E8A88A","#F2C4B2","#FFFFFF"],"pt":"star","pa":["M50 10 L56 38 L84 38 L62 55 L70 84 L50 66 L30 84 L38 55 L16 38 L44 38 Z","M18 18 L22 28 L32 28 L24 34 L27 44 L18 37 L9 44 L12 34 L4 28 L14 28 Z"],"sh":[]},"pal":{"main":"#B84A5E","sub":"#E8A88A","deep":"#232027"},"tt":{"note":1120,"sunset":720}},{"id":65,"n":"茵蒂克丝","pe":"starburst","m":"#F2D492","l":{"st":"#D9A83C","pc":["#F2D492","#F8ECD2","#FFFFFF"],"pt":"star","pa":["M26 18 L74 18 L74 82 L26 82 Z","M50 18 L50 82","M34 34 L44 34 M56 34 L66 34 M34 48 L44 48 M56 48 L66 48"],"sh":[]},"tt":{"starburst":980}},{"id":66,"n":"御坂美琴","pe":"bolt stormcloud","m":"#8FD4F7","l":{"st":"#3E7FC4","pc":["#8FD4F7","#D6E6FA","#FFFFFF"],"pt":"star","pa":["M54 8 L32 48 L47 48 L40 80 L70 38 L54 38 L64 8","M16 26 L10 42 L17 42 L13 58 M84 26 L90 42 L83 42 L87 58"],"sh":[]},"pal":{"main":"#3E7FC4","sub":"#F5A83C","deep":"#243E66"},"tt":{"bolt":1600,"stormcloud":700}},{"id":67,"n":"雪未来","pe":"frost","m":"#BFEAF7","l":{"st":"#5EB8D8","pc":["#BFEAF7","#DFF2FA","#FFFFFF"],"pt":"star","pa":["M50 12 L50 88 M18 30 L82 70 M82 30 L18 70","M50 12 L40 24 M50 12 L60 24 M50 88 L40 76 M50 88 L60 76"],"sh":[]},"tt":{"frost":1120}},{"id":68,"n":"五更琉璃","pe":"swirl","m":"#C4A8F5","l":{"st":"#8E44C8","pc":["#F299B8","#C4A8F5","#FFFFFF"],"pt":"petal","pa":["M50 58 C38 58 28 66 28 76 C28 84 36 88 44 86 C48 85 52 85 56 86 C64 88 72 84 72 76 C72 66 62 58 50 58","M24 44 C20 38 24 30 30 32 C36 34 36 44 30 47 C27 48 25 47 24 44 M76 44 C80 38 76 30 70 32 C64 34 64 44 70 47 C73 48 75 47 76 44","M42 30 C40 23 45 17 50 20 C55 17 60 23 58 30 C56 36 44 36 42 30"],"sh":[]},"tt":{"swirl":1150}},{"id":69,"n":"新海天","pe":"heart","m":"#A8D4F2","l":{"st":"#3E8FC4","pc":["#A8D4F2","#F2B8CD","#FFFFFF"],"pt":"heart","pa":["M50 82 C30 66 18 54 18 40 C18 28 28 20 39 24 C45 26 49 31 50 36 C51 31 55 26 61 24 C72 20 82 28 82 40 C82 54 70 66 50 82"],"sh":[]},"tt":{"heart":1080}},{"id":70,"n":"森亚露露卡","pe":"swirl shatter","m":"#E8C47A","l":{"st":"#B8862A","pc":["#E8C47A","#F2A7C3","#FFFFFF"],"pt":"star","pa":["M64 14 C46 20 34 36 34 54 C34 72 46 86 64 90 C50 96 32 90 22 74 C12 58 16 36 32 24 C42 16 54 12 64 14","M78 22 L81 31 L90 31 L83 37 L85 46 L78 40 L71 46 L73 37 L66 31 L75 31 Z"],"sh":[]},"pal":{"main":"#B8862A","sub":"#F2A7C3","deep":"#1E1628"},"tt":{"swirl":1150,"shatter":710}},{"id":71,"n":"我妻由乃","pe":"heart shatter","m":"#E87FC8","l":{"st":"#C43A7E","pc":["#F299C8","#B86FE8","#FFFFFF"],"pt":"heart","pa":["M50 82 C30 66 18 54 18 40 C18 28 28 20 39 24 C45 26 49 31 50 36 C51 31 55 26 61 24 C72 20 82 28 82 40 C82 54 70 66 50 82"],"sh":[]},"pal":{"main":"#C43A7E","sub":"#B86FE8","deep":"#2A1438"},"tt":{"heart":1080,"shatter":710}},{"id":72,"n":"米浴","pe":"heart","m":"#A8BCE8","l":{"st":"#4E6BC4","pc":["#A8BCE8","#DCE4FA","#FFFFFF"],"pt":"petal","pa":["M50 30 C58 20 72 24 74 36 C76 48 64 56 54 52","M50 30 C42 20 28 24 26 36 C24 48 36 56 46 52","M50 54 L50 86","M24 84 C32 76 42 84 50 78 C58 84 68 76 76 84"],"sh":[]},"tt":{"heart":1080}},{"id":73,"n":"雅儿贝德","pe":"swirl","m":"#E8C47A","l":{"st":"#B8862A","pc":["#E8C47A","#F2E8D2","#FFFFFF"],"pt":"petal","pa":["M72 12 C50 22 34 44 30 74 C28 84 30 90 34 92 C44 76 62 52 76 30 C80 23 78 15 72 12","M34 88 C44 64 58 42 72 22"],"sh":[]},"tt":{"swirl":1150}},{"id":74,"n":"Saber","pe":"slash","m":"#F2D492","l":{"st":"#3E7FC4","pc":["#F2D492","#DCEBF8","#FFFFFF"],"pt":"star","pa":["M18 82 C36 60 56 36 80 14","M28 62 L44 78","M16 30 C24 22 34 24 40 32"],"sh":[]},"tt":{"slash":950}},{"id":75,"n":"遐蝶","pe":"frost","m":"#CDB2F5","l":{"st":"#9E6FE8","pc":["#CDB2F5","#E8DCFA","#FFFFFF"],"pt":"petal","pa":["M50 52 C38 36 22 30 14 40 C7 49 14 60 27 59 C38 58 46 56 50 52","M50 52 C62 36 78 30 86 40 C93 49 86 60 73 59 C62 58 54 56 50 52","M50 44 C44 34 36 28 28 28","M50 44 C56 34 64 28 72 28"],"sh":[]},"tt":{"frost":1120}},{"id":76,"n":"牧濑红莉栖","pe":"bolt rewind","m":"#F2B8A7","l":{"st":"#C45E4E","pc":["#F2B8A7","#F8E0D6","#FFFFFF"],"pt":"star","pa":["M50 24 C65 24 76 36 76 50 C76 64 65 76 50 76 C35 76 24 64 24 50 C24 36 35 24 50 24","M50 10 L50 22 M50 78 L50 90 M10 50 L22 50 M78 50 L90 50 M22 22 L30 30 M70 70 L78 78 M78 22 L70 30 M30 70 L22 78","M50 42 C55 42 58 45 58 50 C58 55 55 58 50 58 C45 58 42 55 42 50 C42 45 45 42 50 42"],"sh":[]},"pal":{"main":"#C45E4E","sub":"#F0C8A8","deep":"#5E322A"},"tt":{"bolt":1600,"rewind":720}},{"id":77,"n":"猫和老鼠","pe":"starburst","m":"#F8D492","l":{"st":"#E8A83C","pc":["#F8D492","#FAEACC","#FFFFFF"],"pt":"star","pa":["M50 58 C38 58 28 66 28 76 C28 84 36 88 44 86 C48 85 52 85 56 86 C64 88 72 84 72 76 C72 66 62 58 50 58","M24 44 C20 38 24 30 30 32 C36 34 36 44 30 47 C27 48 25 47 24 44 M76 44 C80 38 76 30 70 32 C64 34 64 44 70 47 C73 48 75 47 76 44","M42 30 C40 23 45 17 50 20 C55 17 60 23 58 30 C56 36 44 36 42 30"],"sh":[]},"tt":{"starburst":980}},{"id":78,"n":"洗衣女仆小蓝","pe":"bubble","m":"#C4B2F5","l":{"st":"#7A4FD0","pc":["#C4B2F5","#EAE2FA","#FFFFFF"],"pt":"bubble","pa":["M30 36 C38 36 44 42 44 50 C44 58 38 64 30 64 C22 64 16 58 16 50 C16 42 22 36 30 36","M70 24 C77 24 82 29 82 36 C82 43 77 48 70 48 C63 48 58 43 58 36 C58 29 63 24 70 24","M8 86 C20 76 32 96 44 86 C56 76 68 96 80 86"],"sh":[]},"tt":{"bubble":1120}},{"id":79,"n":"香坂春风","pe":"heart","m":"#D2C2F5","l":{"st":"#8A6FE0","pc":["#F2B8CD","#D2C2F5","#FFFFFF"],"pt":"petal","pa":["M50 30 C58 20 72 24 74 36 C76 48 64 56 54 52","M50 30 C42 20 28 24 26 36 C24 48 36 56 46 52","M50 54 L50 86","M24 84 C32 76 42 84 50 78 C58 84 68 76 76 84"],"sh":[]},"tt":{"heart":1080}},{"id":80,"n":"结城希亚","pe":"heart","m":"#7ED8A8","l":{"st":"#1E9E6B","pc":["#7ED8A8","#F299B8","#FFFFFF"],"pt":"heart","pa":["M50 58 C38 58 28 66 28 76 C28 84 36 88 44 86 C48 85 52 85 56 86 C64 88 72 84 72 76 C72 66 62 58 50 58","M24 44 C20 38 24 30 30 32 C36 34 36 44 30 47 C27 48 25 47 24 44 M76 44 C80 38 76 30 70 32 C64 34 64 44 70 47 C73 48 75 47 76 44","M42 30 C40 23 45 17 50 20 C55 17 60 23 58 30 C56 36 44 36 42 30"],"sh":[]},"tt":{"heart":1080}},{"id":81,"n":"诗歌剧","pe":"note","m":"#B8E0A7","l":{"st":"#5EA84E","pc":["#B8E0A7","#E2F2D6","#FFFFFF"],"pt":"star","pa":["M38 38 C30 30 30 18 38 16 C44 15 48 20 50 26 C52 20 56 15 62 16 C70 18 70 30 62 38 C70 46 70 58 62 60 C56 61 52 56 50 50 C48 56 44 61 38 60 C30 58 30 46 38 38","M50 62 C50 74 46 82 40 90"],"sh":[]},"tt":{"note":1120}},{"id":82,"n":"毛利兰与灰原哀","pe":"starburst","m":"#F2B8A7","l":{"st":"#4E7FC4","pc":["#F2B8A7","#DCE8F8","#FFFFFF"],"pt":"star","pa":["M28 34 L72 34 L66 78 L34 78 Z","M72 44 C84 44 88 52 84 60 C80 67 72 66 68 62","M42 22 C40 16 44 12 42 6 M58 22 C56 16 60 12 58 6"],"sh":[]},"tt":{"starburst":980}},{"id":83,"n":"夏乌拉","pe":"starburst","m":"#F8C48A","l":{"st":"#E87A2E","pc":["#F8C48A","#FAE2C7","#FFFFFF"],"pt":"ember","pa":["M28 78 C24 52 36 30 60 22 C74 17 86 24 88 36","M88 36 L76 34 L84 46","M40 82 L30 90 M54 84 L48 94 M68 80 L66 92"],"sh":[]},"tt":{"starburst":980}},{"id":84,"n":"爱蜜莉雅","pe":"frost","m":"#CFC2F5","l":{"st":"#8A7FE8","pc":["#CFC2F5","#E6E0FA","#FFFFFF"],"pt":"star","pa":["M50 12 L50 88 M18 30 L82 70 M82 30 L18 70","M50 12 L40 24 M50 12 L60 24 M50 88 L40 76 M50 88 L60 76"],"sh":[]},"tt":{"frost":1120}},{"id":85,"n":"亚托莉","pe":"bubble","m":"#A8E6F7","l":{"st":"#2EA8D8","pc":["#A8E6F7","#D2EFFA","#FFFFFF"],"pt":"bubble","pa":["M6 34 C18 24 30 44 42 34 C54 24 66 44 78 34 C85 28 90 29 94 34","M6 60 C18 50 30 70 42 60 C54 50 66 70 78 60 C85 54 90 55 94 60","M6 84 C18 74 30 94 42 84 C54 74 66 94 78 84"],"sh":[]},"tt":{"bubble":1120}},{"id":86,"n":"白银城的拉比林斯","pe":"ember","m":"#C4CEE4","l":{"st":"#5E6E96","pc":["#C4CEE4","#DFE4F0","#FFFFFF"],"pt":"star","pa":["M50 14 L50 86 M50 14 L38 30 M50 14 L62 30","M28 62 C28 44 40 34 50 34 C60 34 72 44 72 62","M22 86 L78 86"],"sh":[]},"tt":{"ember":1550}},{"id":87,"n":"藤田琴音","pe":"note","m":"#F8B8D2","l":{"st":"#E85E96","pc":["#F8B8D2","#FBD8E6","#FFFFFF"],"pt":"heart","pa":["M50 10 L56 38 L84 38 L62 55 L70 84 L50 66 L30 84 L38 55 L16 38 L44 38 Z","M50 84 C30 68 18 56 18 42 C18 30 28 22 39 26 C45 28 49 33 50 38 C51 33 55 28 61 26 C72 22 82 30 82 42 C82 56 70 68 50 84"],"sh":[]},"tt":{"note":1120}},{"id":88,"n":"中野三玖","pe":"heart fullbloom","m":"#A8C4E8","l":{"st":"#4E7FC4","pc":["#A8C4E8","#CFDFF2","#FFFFFF"],"pt":"bubble","pa":["M24 58 C24 34 36 20 50 20 C64 20 76 34 76 58","M24 58 L24 74 C24 80 30 84 36 82 L36 54 C30 52 24 54 24 58","M76 58 L76 74 C76 80 70 84 64 82 L64 54 C70 52 76 54 76 58"],"sh":[]},"pal":{"main":"#4E7FC4","sub":"#A8C4E8","deep":"#2E4466"},"tt":{"heart":1080,"fullbloom":730}},{"id":89,"n":"三月七","pe":"frost","m":"#F2B8D8","l":{"st":"#D86EA8","pc":["#F2B8D8","#F8D8EA","#FFFFFF"],"pt":"star","pa":["M18 34 L82 34 L82 78 L18 78 Z","M50 44 C60 44 66 50 66 58 C66 66 60 72 50 72 C40 72 34 66 34 58 C34 50 40 44 50 44","M38 34 L44 24 L56 24 L62 34"],"sh":[]},"tt":{"frost":1120}},{"id":90,"n":"本间芽衣子","pe":"petal","m":"#B8DCA7","l":{"st":"#6FA85E","pc":["#B8DCA7","#D8ECCF","#FFFFFF"],"pt":"petal","pa":["M50 30 C58 20 72 24 74 36 C76 48 64 56 54 52","M50 30 C42 20 28 24 26 36 C24 48 36 56 46 52","M50 54 L50 86","M24 84 C32 76 42 84 50 78 C58 84 68 76 76 84"],"sh":[]},"tt":{"petal":1450}},{"id":91,"n":"鸢一折纸","pe":"petal","m":"#A8BEE8","l":{"st":"#3E5FA8","pc":["#A8BEE8","#CFDBF2","#FFFFFF"],"pt":"star","pa":["M14 66 L50 30 L58 66 Z","M56 66 L88 40 L70 72 Z","M20 82 L84 82","M50 30 L50 66"],"sh":[]},"tt":{"petal":1450}},{"id":92,"n":"乌贼娘","pe":"bubble wavecrash","m":"#A8DFF7","l":{"st":"#3E9BD8","pc":["#A8DFF7","#CFEDFB","#FFFFFF"],"pt":"bubble","pa":["M30 20 C16 34 16 52 30 60 C42 67 54 58 50 46 C47 37 36 36 33 44","M70 20 C84 34 84 52 70 60 C58 67 46 58 50 46","M22 84 C34 76 44 84 56 78 C66 73 76 78 84 84"],"sh":[]},"pal":{"main":"#3E9BD8","sub":"#F299C8","deep":"#24506B"},"tt":{"bubble":1120,"wavecrash":710}},{"id":93,"n":"女仆格温","pe":"slash","m":"#A8BEE0","l":{"st":"#46648C","pc":["#A8BEE0","#CFDBEE","#FFFFFF"],"pt":"star","pa":["M26 22 L62 62 M74 22 L38 62","M26 22 C18 14 8 20 12 30 C15 38 24 36 26 30","M74 22 C82 14 92 20 88 30 C85 38 76 36 74 30","M20 86 C36 76 52 88 68 80 C76 76 82 80 88 84"],"sh":[]},"tt":{"slash":950}},{"id":94,"n":"伊藤诚","pe":"ink","m":"#F2B88A","l":{"st":"#C46A3E","pc":["#F2B88A","#F8D8BF","#FFFFFF"],"pt":"ember","pa":["M50 26 C62 26 70 36 70 48 C70 60 62 70 50 70 C38 70 30 60 30 48 C30 36 38 26 50 26","M14 84 L86 84","M50 10 L50 18 M22 22 L28 28 M78 22 L72 28"],"sh":[]},"tt":{"ink":1250}},{"id":95,"n":"沙奈朵","pe":"swirl","m":"#B8DCA7","l":{"st":"#5E9E4E","pc":["#B8DCA7","#D8ECCF","#FFFFFF"],"pt":"star","pa":["M50 12 L58 42 L88 50 L58 58 L50 88 L42 58 L12 50 L42 42 Z","M50 34 L56 50 L50 66 L44 50 Z"],"sh":[]},"tt":{"swirl":1150}},{"id":96,"n":"爱丽丝与洛琪希","pe":"frost","m":"#F2B8A7","l":{"st":"#B85E4E","pc":["#F2B8A7","#F8D8CF","#FFFFFF"],"pt":"star","pa":["M30 86 L66 22 M58 16 L70 28 M62 30 L72 20","M76 86 L76 30","M76 14 C84 14 88 20 88 26 C88 32 84 36 76 36 C68 36 64 32 64 26 C64 20 68 14 76 14"],"sh":[]},"tt":{"frost":1120}},{"id":97,"n":"佐藤雅妮子","pe":"heart","m":"#A8C4A8","l":{"st":"#5E8A6E","pc":["#A8C4A8","#DCE8D4","#FFFFFF"],"pt":"heart","pa":["M28 34 L22 14 L42 24","M72 34 L78 14 L58 24","M50 84 C30 68 18 56 18 42 C18 30 28 22 39 26 C45 28 49 33 50 38 C51 33 55 28 61 26 C72 22 82 30 82 42 C82 56 70 68 50 84"],"sh":[]},"tt":{"heart":1080}},{"id":98,"n":"大鱼海棠","pe":"ripple","m":"#F2A7A7","l":{"st":"#B83A3A","pc":["#F2A7A7","#F8CFCF","#FFFFFF"],"pt":"petal","pa":["M16 58 C30 38 56 32 74 44 L88 32 L84 54 L88 76 L72 64 C54 76 30 74 16 58 Z","M34 50 C38 46 44 46 47 50","M18 86 C32 78 44 86 58 80 C68 76 78 80 86 84"],"sh":[]},"tt":{"ripple":1080}},{"id":99,"n":"碧翠丝","pe":"starburst","m":"#F2A7B8","l":{"st":"#A83A4E","pc":["#F2A7B8","#F8CFD8","#FFFFFF"],"pt":"star","pa":["M22 62 L22 34 L38 48 L50 28 L62 48 L78 34 L78 62 Z","M22 72 L78 72","M50 82 L50 90"],"sh":[]},"tt":{"starburst":980}},{"id":100,"n":"玛丽萝丝","pe":"heart","m":"#E8D2A7","l":{"st":"#8C6E3E","pc":["#E8D2A7","#F2E6CF","#FFFFFF"],"pt":"petal","pa":["M50 24 C62 24 70 34 70 46 C70 58 62 66 50 66 C38 66 30 58 30 46 C30 34 38 24 50 24","M50 36 C56 36 60 40 60 46 C60 52 56 55 50 55 C44 55 40 52 40 46 C40 40 44 36 50 36","M50 66 C48 76 46 82 42 88"],"sh":[]},"tt":{"heart":1080}},{"id":101,"n":"青花瓷","pe":"ink","m":"#3E7CC4","l":{"st":"#1E56A8","pc":["#3E7CC4"],"pt":"none","pa":["M50 52 C40 44 34 38 26 36 C18 34 14 26 20 21 C25 17 31 21 29 27","M50 52 C60 42 68 36 76 34 C84 32 88 24 82 19 C77 15 71 19 73 25","M50 54 C40 60 32 62 24 60 C16 58 12 66 17 71 C21 75 27 72 26 66","M50 54 C61 61 69 63 77 61 C85 59 89 67 84 72 C80 76 74 73 75 67","M50 50 C48 40 48 30 52 22 C55 15 63 14 65 20 C67 25 61 28 58 24"],"sh":["0.38:#613E7CC4","0.55:#BFFFFFFF","0.72:#4D1E56A8"]},"tt":{"ink":1250}},{"id":102,"n":"烈焰机甲","pe":"flame ember","m":"#FF7A1A","l":{"st":"#FFB347","pc":["#FFB347","#FF7A1A","#FFE9B8","#F5B83D"],"pt":"ember","pa":["M50 98 C46 80 55 70 48 55 C43 44 46 32 40 18","M50 98 C57 82 65 73 73 61 C80 51 79 38 85 27","M50 98 C42 86 34 79 26 68 C19 59 20 47 14 38","M48 55 C40 51 34 45 30 36","M73 61 C81 57 87 51 91 42","M40 18 C36 12 37 7 41 3"],"sh":["0.34:#73D92B12","0.50:#A6FF7A1A","0.60:#D9FFE9B8","0.74:#66F5B83D"]},"tt":{"flame":1750,"ember":1550}},{"id":103,"n":"奶油纸","pe":"coin","m":"#F5B83D","l":{"st":"#F5B83D","pc":["#F5B83D","#FFE9B8","#FFFFFF"],"pt":"star","pa":[],"sh":["0.36:#66B8862A","0.52:#B3F5B83D","0.60:#E6FFF6D6","0.74:#61D4A03C"]},"tt":{"coin":1200}},{"id":104,"n":"深蓝夜","pe":"frost","m":"#8CD2FF","l":{"st":"#DFF4FF","pc":["#E3F6FF","#8FD4F2"],"pt":"star","pa":["M50 54 L50 12","M50 54 L83 31","M50 54 L17 31","M50 54 L79 76","M50 54 L21 76","M50 32 L40 21 M50 32 L60 21","M67 42 L76 34 M67 42 L78 47"],"sh":["0.38:#6678C8F5","0.55:#D9FFFFFF","0.72:#59A0DCFF"]},"tt":{"frost":1120}},{"id":105,"n":"鼠尾草","pe":"swirl","m":"#3E9C6E","l":{"st":"#3E9C6E","pc":["#79C79E"],"pt":"none","pa":[],"sh":["0.38:#662EA078","0.55:#CCE6FFF4","0.72:#595AC8A0"]},"tt":{"swirl":1150}},{"id":106,"n":"纸纹植物","pe":"swirl","m":"#3E9C6E","l":{"st":"#3E9C6E","pc":["#79C79E"],"pt":"none","pa":[],"sh":["0.38:#662EA078","0.55:#CCE6FFF4","0.72:#595AC8A0"]},"tt":{"swirl":1150}},{"id":107,"n":"夜空远山","pe":"starburst","m":"#7C54DC","l":{"st":"#BE9FF7","pc":["#C4A8FF","#FFFFFF","#B794F6"],"pt":"star","pa":[],"sh":["0.38:#737C54DC","0.55:#CCF0EAFF","0.72:#61AA82FF"]},"tt":{"starburst":980}},{"id":108,"n":"樱花粉","pe":"petal fullbloom","m":"#FF96B9","l":{"st":"#D96B96","pc":["#FFB7CE","#FFD3E2","#FF9DBE"],"pt":"petal","pa":[],"sh":["0.38:#6BFF96B9","0.55:#D9FFF0F6","0.72:#59FFAAC8"]},"pal":{"main":"#FF8FB4","sub":"#FFE3EE","deep":"#A83A5A"},"tt":{"petal":1450,"fullbloom":730}},{"id":109,"n":"青花瓷","pe":"ink","m":"#3E7CC4","l":{"st":"#1E56A8","pc":["#3E7CC4"],"pt":"none","pa":["M50 52 C40 44 34 38 26 36 C18 34 14 26 20 21 C25 17 31 21 29 27","M50 52 C60 42 68 36 76 34 C84 32 88 24 82 19 C77 15 71 19 73 25","M50 54 C40 60 32 62 24 60 C16 58 12 66 17 71 C21 75 27 72 26 66","M50 54 C61 61 69 63 77 61 C85 59 89 67 84 72 C80 76 74 73 75 67","M50 50 C48 40 48 30 52 22 C55 15 63 14 65 20 C67 25 61 28 58 24"],"sh":["0.38:#613E7CC4","0.55:#BFFFFFFF","0.72:#4D1E56A8"]},"tt":{"ink":1250}}]
+  var SHAPE_CN = {
+    ripple: "涟漪", bubble: "气泡", starburst: "星芒", petal: "花瓣", ember: "火星",
+    flame: "火焰", ink: "墨晕", frost: "冰晶", heart: "爱心", note: "音符", bolt: "电光",
+    swirl: "旋涡", slash: "剑光", coin: "金光",
+    collapse: "键面塌陷", rewind: "时间倒流", shatter: "疑问满天", dragonbreath: "龙息喷涌",
+    fullbloom: "花开全屏", stormcloud: "雷云压顶", wavecrash: "浪花飞溅", gostone: "棋盘落子",
+    spotlight: "舞台追光", sunset: "夕阳余晖"
+  };
+  function hexToRgb(h) {
+    h = (h || "").replace("#", "");
+    if (h.length !== 6) return [138, 95, 232];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  function lightenRgb(rgb, k) {
+    return rgb.map(function (v) { return Math.round(v + (255 - v) * k); });
+  }
+  // pressShape 可含多个形态（"flame ember"，空格或逗号分隔）= **可选方案**，
+  // 一次只用一套、可切换（例：烈焰机甲 = 火焰 / 火花 二选一）。默认第一套。
+  function pressShapes(pe) {
+    var list = String(pe || "").split(/[\s,]+/).filter(function (v) { return !!v && !!PRESS_FX_BUILD[v]; });
+    return list.length ? list : ["starburst"];
+  }
+  function playPress(key, t, pick) {
+    var shapes = pressShapes(t.pe);
+    var shape = (pick && shapes.indexOf(pick) >= 0) ? pick : shapes[0];
+    var mid = hexToRgb(t.m);
+    var col = { mid: rgba(mid, 0.95), hi: rgba(lightenRgb(mid, 0.55), 0.95) };
+    // 新形态走主题 palette（main/sub/deep），与原 13 形态的 mid/hi 并存
+    var pal = t.pal;
+    if (pal && NEW_PRESS_SHAPES[shape]) {
+      var def = { palette: pal };
+      col = newShapeColors(def);
+    }
+    var old = key.querySelector(".kb-press-fx");
+    if (old) old.remove();
+    var layer = el("span", "fx-layer kb-press-fx pfx-" + shape);
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.setProperty("--fx-mid", col.mid);
+    layer.style.setProperty("--fx-hi", col.hi);
+    PRESS_FX_BUILD[shape](layer, col);
+    key.appendChild(layer);
+    key.classList.add("down");
+    setTimeout(function () { key.classList.remove("down"); }, 110);
+    setTimeout(function () { if (layer.parentNode) layer.remove(); }, pressTtlOf(shape, t.tt) + 80);
+  }
+  function playLong(key, t) {
+    var old = key.querySelector(".kb-fx-long");
+    if (old) old.remove();
+    var layer = buildLongLayer(t.l);
+    key.appendChild(layer);
+    key.classList.add("down");
+    setTimeout(function () { key.classList.remove("down"); }, 160);
+    setTimeout(function () { if (layer.parentNode) layer.remove(); }, 2600);
+  }
+  var tgrid = document.getElementById("theme-grid");
+  var tcount = document.getElementById("tcount");
+  if (tcount) tcount.textContent = "共 " + THEME_FX.length + " 个主题；每个主题两套动画：点键帽 = 按压形态，点「长按」= 家族动画（光池/环/纹样/粒子）";
+  THEME_FX.forEach(function (t) {
+    var shapes = pressShapes(t.pe);
+    var picked = shapes[0];                       // 当前选用的那一套（默认第一套）
+    var card = el("div", "tcard");
+    var nm = el("div", "tname", t.n); nm.title = t.n + "  #" + t.id;
+    card.appendChild(nm);
+    var key = el("div", "tkey"); key.setAttribute("role", "button"); key.setAttribute("tabindex", "0");
+    var dot = el("i");
+    dot.style.background = "linear-gradient(140deg," + t.m + "," + toRgba(t.m, .35) + ")";
+    key.appendChild(dot);
+    card.appendChild(key);
+    var bd = el("div", "tbadge");
+    card.appendChild(bd);
+    // 多形态主题：卡片上放一排切换按钮，点了就换那套（不叠加）
+    if (shapes.length > 1) {
+      var sw = el("div", "tsw");
+      shapes.forEach(function (f) {
+        var b = el("button", "tswb", SHAPE_CN[f] || f);
+        b.type = "button";
+        b.dataset.shape = f;
+        b.addEventListener("click", function (e) {
+          e.stopPropagation();
+          picked = f;
+          syncShapes();
+          playPress(key, t, picked);
+        });
+        sw.appendChild(b);
+      });
+      card.appendChild(sw);
+      var swBtns = sw.querySelectorAll(".tswb");
+      function syncShapes() {
+        Array.prototype.forEach.call(swBtns, function (b) {
+          b.classList.toggle("on", b.dataset.shape === picked);
+        });
+        bd.textContent = (SHAPE_CN[picked] || picked) + (shapes.length > 1 ? "（" + shapes.length + " 套可选）" : "");
+        key.title = "按压 · " + picked + "（可选：" + shapes.join(" / ") + "）";
+      }
+      syncShapes();
+    } else {
+      bd.textContent = (SHAPE_CN[picked] || picked);
+      key.title = "按压 · " + picked;
+    }
+    var lg = el("button", "tlong", "长按");
+    lg.type = "button";
+    lg.title = "长按家族动画（纹样 " + (t.l.pa ? t.l.pa.length : 0) + " 条" +
+      (t.l.sh && t.l.sh.length ? " / 光带" : "") + " / 粒子 " + t.l.pt + "）";
+    card.appendChild(lg);
+    key.addEventListener("click", function () { playPress(key, t, picked); });
+    key.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); playPress(key, t, picked); }
+    });
+    lg.addEventListener("click", function () { playLong(key, t); });
+    tgrid.appendChild(card);
+  });
+})();
+</script>
+</body>
+</html>
