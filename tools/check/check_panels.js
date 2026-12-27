@@ -14,7 +14,7 @@ var fs = require('fs');
 var path = require('path');
 
 var ROOT = path.join(__dirname, '..', '..', 'src');
-var readLibSource = require('./lib_source').readLibSource;
+var readLibSource = require('./librt').libSource;
 // meng 仓库与 plugin-packages 同级（工作区布局）
 var MENG_ROOT = path.join(__dirname, '..', '..', '..', 'meng');
 var LIB_SRC = readLibSource(MENG_ROOT);
