@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>梦键盘主题</title>
-<meta name="description" content="108 套输入法主题展示、试用与下载">
+<meta name="description" content="108 套输入法主题：在线看、在线试、一套一个 .meng 下载。">
+<meta name="theme-color" content="#0e0e13">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%238a5fe8'/%3E%3Crect x='7' y='9' width='5' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='13.5' y='9' width='5' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='20' y='9' width='5' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='7' y='18' width='11' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='20' y='18' width='5' height='5' rx='1.5' fill='%23cfc2ff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -34,8 +36,60 @@
   <p id="empty" class="empty" hidden>没有匹配的主题</p>
 </main>
 
-<footer class="site-footer"><p id="footer-text"></p></footer>
+<footer class="site-footer"><p id="footer-text"></p>
+  <p class="footer-links">
+    <a href="fx-lab.html">按键特效</a>
+    <span class="footer-dot" aria-hidden="true">·</span>
+    <a href="https://github.com/zuimengcf/meng-plugins/issues" target="_blank" rel="noopener">留言反馈 · GitHub Issues</a>
+  </p>
+</footer>
 
+<button id="notice-fab" class="notice-fab" type="button" aria-label="告示" title="告示">
+  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+  <span class="notice-fab-label">告示</span>
+</button>
+
+<div id="notice" class="notice-modal" hidden>
+  <div class="notice-backdrop" data-close="1"></div>
+  <div class="notice-card notice-sheet" role="dialog" aria-modal="true" aria-labelledby="notice-title">
+    <div class="notice-head">
+      <h2 id="notice-title">告示</h2>
+      <button id="notice-close" class="notice-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="notice-body">
+      <div class="notice-block">
+        <h3><span class="notice-dot"></span>版本要求</h3>
+        <p>本站主题包（<code>.meng</code>）需 <b>梦输入法 1.0.0 及以上</b> 版本才支持导入与使用，更低版本无法识别主题包内的新字段。</p>
+      </div>
+      <div class="notice-block">
+        <h3><span class="notice-dot"></span>下载与导入</h3>
+        <ol>
+          <li>在主题墙挑一套，点进详情页，点「下载 .meng」保存到手机。</li>
+          <li>打开梦输入法 →「主题」→「主题库 / 更多」→「安装主题包」。</li>
+          <li>在文件选择器里选刚下载的 <code>.meng</code> 文件，安装完成后会自动应用。</li>
+          <li>也可以直接用应用内的「云主题」，勾选即可安装，无需手动下载。</li>
+        </ol>
+      </div>
+      <div class="notice-block notice-copy">
+        <h3><span class="notice-dot"></span>版权声明</h3>
+        <ul>
+          <li>本站主题中出现的<b>角色形象、插画、标识（含大量同人二次创作）</b>，著作权均归其原作者、原作品及其版权方所有，本站不主张任何权利。</li>
+          <li>本站仅提供「键盘外观」的主题文件，用于个人非商业的展示与试用；<b>不构成任何商业授权</b>，也不代表与原作品、版权方或官方存在关联、合作或背书关系。</li>
+          <li>所有同人主题均为爱好者自发的二次演绎，<b>非官方商品</b>，不得用于销售、付费分发、广告或任何商业用途；如需转载、二次分发或再创作，请先取得权利人许可。</li>
+          <li>本站对同人内容采取<b>保守处理</b>：仅限自用欣赏，不提供商用授权，不对形象做商业性包装；如权利人认为某项内容不宜展示，请联系我们，<b>核实后将第一时间下线</b>。</li>
+        </ul>
+      </div>
+      <div class="notice-block notice-feedback">
+        <h3><span class="notice-dot"></span>留言与反馈</h3>
+        <p>发现主题显示异常、版本不兼容，或想提建议，请到 GitHub Issue 留言；也欢迎对主题内容和版权处理提出意见。</p>
+        <a class="notice-feedback-btn" href="https://github.com/zuimengcf/meng-plugins/issues" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+          <span>前往 GitHub Issues 留言</span>
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="detail" class="detail" hidden>
   <div class="detail-scroll">
     <div class="detail-inner">
@@ -51,6 +105,31 @@
           <a id="detail-download" class="btn btn-primary" download>下载 .meng</a>
         </div>
       </div>
+
+      <section class="panel info-card" id="detail-info" hidden>
+        <div class="info-head">
+          <div class="info-author">
+            <span class="info-avatar" aria-hidden="true"><span class="info-avatar-fallback" id="detail-avatar-fallback">官</span><img id="detail-avatar" alt="" width="44" height="44"></span>
+            <div class="info-author-text">
+              <span class="info-label">作者</span>
+              <span class="info-author-name" id="detail-author"></span>
+            </div>
+          </div>
+          <span class="info-chip" id="detail-themeid"></span>
+        </div>
+        <p class="info-desc" id="detail-desc"></p>
+        <dl class="info-meta" id="detail-meta-list"></dl>
+        <div class="info-actions">
+          <a class="info-source-btn" id="detail-source" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M14 3h7v7h-2V6.41l-8.29 8.3-1.42-1.42L17.59 5H14V3zM5 5h6v2H7v10h10v-4h2v6H5V5z"/></svg>
+            <span>在主题展示站查看</span>
+          </a>
+          <a class="info-feedback-btn" id="detail-feedback" target="_blank" rel="noopener" href="https://github.com/zuimengcf/meng-plugins/issues">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+            <span>留言反馈</span>
+          </a>
+        </div>
+      </section>
 
       <section class="panel">
         <h3>背景图</h3>

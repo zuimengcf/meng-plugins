@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>梦输入法 · 按键特效展示（独立页）</title>
+<title>梦键盘主题 · 按键特效</title>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -82,11 +82,9 @@ h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .5px; }
 }
 .tkey.down { transform: translateY(2px); box-shadow: 0 1px 0 #211f33, 0 4px 9px rgba(0,0,0,.3); }
 .tkey > i { width: 10px; height: 10px; border-radius: 50%; display: block; opacity: .85; }
-.tlong {
-  width: 100%; border: 1px solid #322f47; background: #1b1926;
-  color: #a9a5c4; border-radius: 7px; padding: 4px 0; font-size: 11px; cursor: pointer;
-}
-.tlong:hover { color: #dcd9ee; border-color: #4c4670; background: #221f31; }
+/* 长按中（按住 160ms 后）：键帽提亮，与站点 .k.kb-holding 同义 */
+.key.kb-holding, .tkey.kb-holding { filter: brightness(1.14); }
+.key.kb-holding .key-label { color: #fff; }
 /* 多形态主题的切换按钮 */
 .tsw { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 5px; }
 .tswb {
@@ -96,7 +94,6 @@ h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .5px; }
 .tswb:hover { color: #dcd9ee; border-color: #4c4670; }
 .tswb.on { border-color: #6f66a8; background: #2b2740; color: #f2efff; }
 
-.tlong:active { transform: translateY(1px); }
 /* ===== 长按家族层：光池 + 扩散环 + 纹样描绘 + 粒子（站点同一套 CSS）===== */
 .kb-fx { position: absolute; inset: -14px; z-index: 5; pointer-events: none; container-type: size; }
 /* 光池必须是正圆：旧版用 inset:18% + border-radius:50% —— 键帽是矩形，
@@ -995,11 +992,12 @@ h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .5px; }
 </head>
 <body>
 <div class="wrap">
-  <h1>梦输入法 · 按键特效展示（24 种按压形态）</h1>
+  <h1>梦键盘主题 · 按键特效</h1>
   <p class="sub">
-    与主题展示站 / app 完全同一套 CSS 与 JS（直接取自 <code>assets/style.css</code> 与 <code>assets/app.js</code>）。
-    点键帽或「再来一次」重放；颜色取主题的 <code>mid</code> / <code>hi</code>，可切换预设色板看不同主题下的观感。<br>下方「全部主题」区：每个主题两套动画均可看 —— 点键帽＝按压形态（14 种之一），点「长按」＝该主题的家族动画（光池 / 扩散环 / 纹样描绘 / 光带 / 粒子）。若一个主题带多套按压形态（如烈焰机甲：火焰 / 火花），卡上会出现切换按钮，一次只播一套。<br>
-    哪里不行告诉我「哪个形态 + 什么感觉」，我直接改源文件后同步过来。
+    这里是主题里的那两套按键动画：<b>按下</b>的按压形态，和<b>按住</b>的长按形态。
+    怎么玩都一样——<b>按住键帽</b>：按下瞬间出按压形态，按住满 160ms 出长按动画，松手即收；连点会叠加，每键最多 3 层。
+    点「再来一次」只重放按压那一层。颜色可以挑下面的预设色板，也可以自己调。<br>
+    上半部分把 <b>24 种按压形态</b>摆出来逐个试（键帽上的点是当前配色）；下面的<b>全部主题</b>换成每套主题自己的特效与配色，有多个形态的会在卡上出切换按钮，一次只播一套。
   </p>
   <div class="bar">
     <button id="play-all" type="button">全部播放</button>
@@ -2903,8 +2901,6 @@ function pressFxColors(colors, def) {
     var family = card.dataset.family;
     var key = card.querySelector(".key");
     // 已有层：卸掉重新建，保证可连点重放（同站逻辑：每键最多 3 层，这里直接重放）
-    var old = key.querySelector(".fx-layer");
-    if (old) old.remove();
     var layer = el("span", "fx-layer kb-press-fx pfx-" + family);
     layer.setAttribute("aria-hidden", "true");
     layer.style.setProperty("--fx-mid", toRgba(palette.mid, 0.95));
@@ -2915,17 +2911,76 @@ function pressFxColors(colors, def) {
       col = newShapeColors({ palette: { main: palette.mid, sub: palette.hi, deep: palette.mid } });
     }
     PRESS_FX_BUILD[family](layer, col);
+    key.__seq = (key.__seq || 0) + 1;
+    layer.style.transform = "rotate(" + ((key.__seq % 3) - 1) * 5 +
+      "deg) scale(" + (0.96 + (key.__seq % 3) * 0.04) + ")";
+    var list = key.__press || (key.__press = []);
+    while (list.length >= 3) { var dead = list.shift(); if (dead.parentNode) dead.remove(); }
+    list.push(layer);
     key.appendChild(layer);
     key.classList.add("down");
     setTimeout(function () { key.classList.remove("down"); }, 120);
-    setTimeout(function () { if (layer.parentNode) layer.remove(); }, PRESS_TTL_DEMO_CLEANUP);
+    setTimeout(function () {
+      if (layer.parentNode) layer.remove();
+      var i = list.indexOf(layer);
+      if (i !== -1) list.splice(i, 1);
+    }, PRESS_TTL_DEMO_CLEANUP);
   }
 
+  // 演示卡的「长按家族层」参数：形态卡不带主题数据，用当前色板拼一份同构的家族层
+  // （光池 + 扩散环 + 纹样描绘 + 粒子，与站点 buildLongLayer 同构）。
+  function demoLongDef() {
+    return {
+      st: palette.mid,
+      pc: [palette.hi, palette.mid, palette.hi],
+      pt: "star",
+      pa: [
+        "M22 62 C30 42 44 44 50 60 C56 44 70 42 78 62",
+        "M50 14 C54 26 54 38 50 46 C46 38 46 26 50 14",
+        "M18 82 C30 74 42 82 54 76 C64 71 74 76 84 82"
+      ],
+      sh: ["0.36:" + palette.mid, "0.52:" + palette.hi, "0.66:" + palette.mid]
+    };
+  }
+  var HOLD_MS = 160;   // 与站点一致：按住 160ms 出长按动画
+  function endDemoHold(key) {
+    if (key.__holdTimer) { clearTimeout(key.__holdTimer); key.__holdTimer = null; }
+    if (key.__long) { key.__long.remove(); key.__long = null; }
+    key.classList.remove("kb-holding");
+  }
   Array.prototype.forEach.call(grid.querySelectorAll(".card"), function (card) {
-    card.querySelector(".key").addEventListener("click", function () { play(card); });
-    card.querySelector(".key").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); play(card); }
+    var key = card.querySelector(".key");
+    key.addEventListener("pointerdown", function () {
+      play(card);                                  // 按下瞬间就出按压形态
+      endDemoHold(key);
+      key.__holdTimer = setTimeout(function () {
+        var layer = buildLongLayer(demoLongDef());
+        key.appendChild(layer);
+        key.__long = layer;
+        key.classList.add("kb-holding");
+      }, HOLD_MS);
     });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
+      key.addEventListener(ev, function () { endDemoHold(key); });
+    });
+    key.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    key.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      if (e.repeat) return;
+      play(card);
+      endDemoHold(key);
+      key.__holdTimer = setTimeout(function () {
+        var l = buildLongLayer(demoLongDef());
+        key.appendChild(l);
+        key.__long = l;
+        key.classList.add("kb-holding");
+      }, HOLD_MS);
+    });
+    key.addEventListener("keyup", function (e) {
+      if (e.key === "Enter" || e.key === " ") endDemoHold(key);
+    });
+    key.addEventListener("blur", function () { endDemoHold(key); });
     card.querySelector(".again").addEventListener("click", function () { play(card); });
   });
 
@@ -3050,30 +3105,45 @@ function pressFxColors(colors, def) {
       var def = { palette: pal };
       col = newShapeColors(def);
     }
-    var old = key.querySelector(".kb-press-fx");
-    if (old) old.remove();
+    // 与站点一致：按下瞬间触发、连点可叠加（每键最多 3 层，超限只摘最旧一层）
     var layer = el("span", "fx-layer kb-press-fx pfx-" + shape);
     layer.setAttribute("aria-hidden", "true");
     layer.style.setProperty("--fx-mid", col.mid);
     layer.style.setProperty("--fx-hi", col.hi);
     PRESS_FX_BUILD[shape](layer, col);
+    key.__seq = (key.__seq || 0) + 1;
+    layer.style.transform = "rotate(" + ((key.__seq % 3) - 1) * 5 +
+      "deg) scale(" + (0.96 + (key.__seq % 3) * 0.04) + ")";
+    var list = key.__press || (key.__press = []);
+    while (list.length >= 3) { var dead = list.shift(); if (dead.parentNode) dead.remove(); }
+    list.push(layer);
     key.appendChild(layer);
     key.classList.add("down");
     setTimeout(function () { key.classList.remove("down"); }, 110);
-    setTimeout(function () { if (layer.parentNode) layer.remove(); }, pressTtlOf(shape, t.tt) + 80);
+    setTimeout(function () {
+      if (layer.parentNode) layer.remove();
+      var i = list.indexOf(layer);
+      if (i !== -1) list.splice(i, 1);
+    }, pressTtlOf(shape, t.tt) + 80);
   }
-  function playLong(key, t) {
-    var old = key.querySelector(".kb-fx-long");
-    if (old) old.remove();
+  // 长按家族层：与站点一致 —— 按住 160ms 出现，松手即收（不是定时自动消失）
+  function startLong(key, t) {
+    if (key.__long) key.__long.remove();
     var layer = buildLongLayer(t.l);
+    layer.setAttribute("aria-hidden", "true");
     key.appendChild(layer);
-    key.classList.add("down");
-    setTimeout(function () { key.classList.remove("down"); }, 160);
-    setTimeout(function () { if (layer.parentNode) layer.remove(); }, 2600);
+    key.__long = layer;
+    key.classList.add("kb-holding");
+    return layer;
+  }
+  function endLong(key) {
+    if (key.__holdTimer) { clearTimeout(key.__holdTimer); key.__holdTimer = null; }
+    if (key.__long) { key.__long.remove(); key.__long = null; }
+    key.classList.remove("kb-holding");
   }
   var tgrid = document.getElementById("theme-grid");
   var tcount = document.getElementById("tcount");
-  if (tcount) tcount.textContent = "共 " + THEME_FX.length + " 个主题；每个主题两套动画：点键帽 = 按压形态，点「长按」= 家族动画（光池/环/纹样/粒子）";
+  if (tcount) tcount.textContent = "共 " + THEME_FX.length + " 个主题；按住键帽 160ms 出长按家族动画（光池/环/纹样/粒子），松手即收";
   THEME_FX.forEach(function (t) {
     var shapes = pressShapes(t.pe);
     var picked = shapes[0];                       // 当前选用的那一套（默认第一套）
@@ -3116,16 +3186,29 @@ function pressFxColors(colors, def) {
       bd.textContent = (SHAPE_CN[picked] || picked);
       key.title = "按压 · " + picked;
     }
-    var lg = el("button", "tlong", "长按");
-    lg.type = "button";
-    lg.title = "长按家族动画（纹样 " + (t.l.pa ? t.l.pa.length : 0) + " 条" +
+    card.title = "按住键帽看长按（家族：纹样 " + (t.l.pa ? t.l.pa.length : 0) + " 条" +
       (t.l.sh && t.l.sh.length ? " / 光带" : "") + " / 粒子 " + t.l.pt + "）";
-    card.appendChild(lg);
-    key.addEventListener("click", function () { playPress(key, t, picked); });
-    key.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); playPress(key, t, picked); }
+    key.addEventListener("pointerdown", function () {
+      playPress(key, t, picked);                    // 按下瞬间：按压形态
+      endLong(key);
+      key.__holdTimer = setTimeout(function () { startLong(key, t); }, HOLD_MS);
     });
-    lg.addEventListener("click", function () { playLong(key, t); });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
+      key.addEventListener(ev, function () { endLong(key); });
+    });
+    key.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    key.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      if (e.repeat) return;
+      playPress(key, t, picked);
+      endLong(key);
+      key.__holdTimer = setTimeout(function () { startLong(key, t); }, HOLD_MS);
+    });
+    key.addEventListener("keyup", function (e) {
+      if (e.key === "Enter" || e.key === " ") { endLong(key); key.classList.remove("down"); }
+    });
+    key.addEventListener("blur", function () { endLong(key); });
     tgrid.appendChild(card);
   });
 })();

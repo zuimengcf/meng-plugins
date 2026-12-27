@@ -205,6 +205,23 @@
   bgMain.addEventListener("click", function () { setBg(false); });
   bgSecond.addEventListener("click", function () { setBg(true); });
   document.getElementById("detail-back").addEventListener("click", function () { location.hash = "#/"; });
+
+  // 告示：右上角图标 → 弹窗
+  (function () {
+    var modal = document.getElementById("notice");
+    var fab = document.getElementById("notice-fab");
+    if (!modal || !fab) return;
+    function open() { modal.hidden = false; }
+    function close() { modal.hidden = true; }
+    fab.addEventListener("click", open);
+    modal.addEventListener("click", function (e) {
+      if (e.target === modal || e.target.getAttribute("data-close")) close();
+    });
+    document.getElementById("notice-close").addEventListener("click", close);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !modal.hidden) close();
+    });
+  })();
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !detail.hidden) location.hash = "#/";
   });
@@ -228,6 +245,81 @@
     dl.textContent = "下载 .meng" + (t.downloadSize ? "（" + fmtSize(t.downloadSize) + "）" : "");
     var heatText = document.getElementById("detail-heat");
     heatText.textContent = String(heatOf(t));
+    // 主题信息卡（作者 / 简介 / 版本等），数据来自 themes.json 的 info 块
+    var info = t.info || null;
+    var infoBox = document.getElementById("detail-info");
+    var authorEl = document.getElementById("detail-author");
+    var descEl = document.getElementById("detail-desc");
+    var srcEl = document.getElementById("detail-source");
+    var chipEl = document.getElementById("detail-themeid");
+    var avatarEl = document.getElementById("detail-avatar-fallback");
+    var avatarImg = document.getElementById("detail-avatar");
+    var metaList = document.getElementById("detail-meta-list");
+    var fbEl = document.getElementById("detail-feedback");
+    if (info && (info.author || info.description || info.sourceUrl || info.version)) {
+      var author = info.author || "官方";
+      authorEl.textContent = author;
+      if (avatarEl) avatarEl.textContent = author.slice(0, 1);
+      if (avatarImg) {
+        var avatarBox = avatarEl ? avatarEl.parentNode : infoBox.querySelector(".info-avatar");
+        avatarImg.onload = function () { if (avatarBox) avatarBox.classList.add("has-img"); };
+        avatarImg.onerror = function () {
+          if (avatarBox) avatarBox.classList.remove("has-img");
+          avatarImg.removeAttribute("src");
+        };
+        if (info.authorAvatar) {
+          avatarImg.src = info.authorAvatar;
+          avatarImg.alt = author + " 头像";
+          if (info.authorUrl) {
+            avatarImg.style.cursor = "pointer";
+            avatarImg.onclick = function () { window.open(info.authorUrl, "_blank", "noopener"); };
+          }
+        } else {
+          avatarImg.removeAttribute("src");
+          if (avatarBox) avatarBox.classList.remove("has-img");
+        }
+      }
+      descEl.textContent = info.description || "";
+      descEl.hidden = !info.description;
+      chipEl.textContent = "No." + (info.themeId || t.id);
+      if (info.sourceUrl) {
+        srcEl.href = info.sourceUrl;
+        srcEl.hidden = false;
+      } else {
+        srcEl.removeAttribute("href");
+        srcEl.hidden = true;
+      }
+      if (fbEl) {
+        if (info.feedbackUrl) { fbEl.href = info.feedbackUrl; fbEl.hidden = false; }
+        else fbEl.hidden = true;
+      }
+      // 版本 / 最低版本 / 备注 / 许可 / 更新日期
+      metaList.textContent = "";
+      function addMeta(label, value, isLink) {
+        if (!value) return;
+        var row = document.createElement("div");
+        var dt = document.createElement("dt");
+        dt.textContent = label;
+        var dd = document.createElement("dd");
+        if (isLink) {
+          var a = document.createElement("a");
+          a.href = value; a.target = "_blank"; a.rel = "noopener"; a.textContent = value;
+          dd.appendChild(a);
+        } else {
+          dd.textContent = value;
+        }
+        row.appendChild(dt); row.appendChild(dd);
+        metaList.appendChild(row);
+      }
+      addMeta("版本", info.version);
+      addMeta("要求", info.minAppVersion ? "梦输入法 " + info.minAppVersion + " 及以上" : "");
+      addMeta("许可", info.license);
+      addMeta("备注", info.note || info.remark);
+      addMeta("更新", info.updatedAt);
+      infoBox.hidden = false;
+    } else {
+      infoBox.hidden = true;
+    }
     bgSecond.hidden = !t.backgroundSecond;
     detailBg.alt = t.name;
 
@@ -269,8 +361,20 @@
     setBg(false, true);
   }
 
+  // ---- 随机抽一套（给 README 的链接用：/ 站 + #/random）----
+  // 只负责“打开时抽一套并跳详情”，不往页面里再加任何区块。
+  function pickRandomTheme() {
+    if (!themes.length) return;
+    var pool = themes.filter(function (t) { return t.id !== lastRandomId; });
+    var pick = pool[Math.floor(Math.random() * pool.length)] || themes[0];
+    lastRandomId = pick.id;
+    location.replace("#/theme/" + pick.id);
+  }
   function route() {
+    if (location.hash === "#/random") { pickRandomTheme(); return; }
     var m = location.hash.match(/^#\/theme\/(\d+)$/);
+    var fab = document.getElementById("notice-fab");
+    if (fab) fab.hidden = !!(m && byId[m[1]]);
     if (m && byId[m[1]]) openDetail(byId[m[1]]);
     else if (!detail.hidden) {
       detail.classList.remove("opening"); detail.classList.add("closing");
@@ -2394,7 +2498,7 @@
         tabs.appendChild(b);
       });
       applyFilter();
-      route();
+      route();   // #/random 在 route() 里就地抽一套并改写 hash
     })
     .catch(function () {
       empty.hidden = false;
