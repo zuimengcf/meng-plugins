@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src')
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.join(REPO_ROOT, 'src')
 
 CASES = [
     ('music-keyboard', '默认26键', '', {'settings': {}}),
@@ -133,12 +134,32 @@ CASES = [
 
 HARNESS = r'''
 const fs = require('fs');
+const pathMod = require('path');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const ctx = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const query = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
+// 与宿主 ScriptPlugin.buildSource 一致：先把插件公共库拼在前面，再拼插件源码。
+// 缺了这一步，插件里第一句 meng.invoke = ... 就直接 ReferenceError（meng is not defined）——
+// 不是插件坏了，是 harness 少做了宿主那一半。公共库从 Kotlin 源码现抽，不抄副本。
+let LIB = '';
+try {
+    LIB = require(pathMod.join(process.argv[5], 'tools', 'check', 'librt.js')).libSource();
+} catch (e) {
+    console.log(JSON.stringify({ok:false, err:'取不到插件公共库: '+e.message}));
+    process.exit(0);
+}
+// 数据头：与宿主一致（rules.json / pinyin.json / data.json）
+const dir0 = pathMod.dirname(process.argv[2]);
+let dataHead = '';
+['rules.json','pinyin.json','data.json'].forEach(function (f, i) {
+    var gv = ['__RULES__','__PINYIN__','__DATA__'][i];
+    var fp = pathMod.join(dir0, f);
+    if (fs.existsSync(fp)) dataHead += 'var ' + gv + '=' + fs.readFileSync(fp, 'utf8') + ';\n';
+});
 let mod;
 try {
-    mod = new Function(src + '\n;return {rp: typeof renderPanel!=="undefined"?renderPanel:null,' +
+    mod = new Function(LIB + '\n' + dataHead + src +
+        '\n;return {invoke: (typeof meng!=="undefined" && meng && typeof meng.invoke==="function") ? meng.invoke : null,' +
         'ks: typeof keySounds!=="undefined"?keySounds:null};')();
 } catch (e) {
     console.log(JSON.stringify({ok:false, err:'语法错误: '+e.message}));
@@ -146,8 +167,8 @@ try {
 }
 // 非面板插件（音乐键盘等）：宿主只调 keySounds 取映射表，没有面板入口，
 // 所以验收点也不一样——要有映射、且每个键指向的文件真的在插件目录里。
-if (!mod.rp) {
-    if (!mod.ks) { console.log(JSON.stringify({ok:false, err:'无 renderPanel 也无 keySounds'})); process.exit(0); }
+if (!mod.invoke) {
+    if (!mod.ks) { console.log(JSON.stringify({ok:false, err:'无 meng.invoke 也无 keySounds'})); process.exit(0); }
     try {
         let out = mod.ks(ctx);
         // 宿主契约：keySounds 返回 JSON 字符串（沙箱 call 只认字符串返回值）。
@@ -172,15 +193,25 @@ if (!mod.rp) {
     process.exit(0);
 }
 try {
-    const out = mod.rp(query, ctx);
+    // 统一入口（插件接口 v5）：宿主只调 meng.invoke(payload)
+    const out = mod.invoke({ action: 'panel', query: query, text: query, ctx: ctx });
     if (out === undefined || out === null) { console.log(JSON.stringify({ok:false, err:'返回空'})); process.exit(0); }
-    const s = JSON.stringify(out);
-    const t = out.type || 'label';
-    if (['label','grid','tabs','net'].indexOf(t) < 0) {
-        console.log(JSON.stringify({ok:false, err:'未知节点类型 '+t}));
-        process.exit(0);
+    var o = out;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { /* 保持字符串 */ } }
+    if (o && typeof o === 'object') {
+        const t = o.type || 'label';
+        if (['label','grid','tabs','net'].indexOf(t) < 0) {
+            console.log(JSON.stringify({ok:false, err:'未知节点类型 '+t}));
+            process.exit(0);
+        }
+        if ((o.text || '').indexOf('面板错误') === 0) {
+            console.log(JSON.stringify({ok:false, err:'插件自报: '+o.text}));
+            process.exit(0);
+        }
+        console.log(JSON.stringify({ok:true, type:t, len:JSON.stringify(o).length}));
+    } else {
+        console.log(JSON.stringify({ok:true, type:'label', len:String(out).length}));
     }
-    console.log(JSON.stringify({ok:true, type:t, len:s.length}));
 } catch (e) {
     console.log(JSON.stringify({ok:false, err:'运行时异常: '+e.message}));
 }
@@ -197,7 +228,7 @@ def run_case(plugin_dir, name, query, ctx):
     io.open(hp, 'w', encoding='utf-8').write(HARNESS)
     io.open(cp, 'w', encoding='utf-8').write(json.dumps(ctx))
     io.open(qp, 'w', encoding='utf-8').write(json.dumps(query))
-    r = subprocess.run(['node', hp, path, cp, qp], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(['node', hp, path, cp, qp, REPO_ROOT], capture_output=True, text=True, timeout=60)
     lines = (r.stdout or '').strip().splitlines()
     if not lines:
         return False, 'node 无输出: ' + (r.stderr or '')[:200]

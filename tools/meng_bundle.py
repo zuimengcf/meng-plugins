@@ -23,6 +23,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import zipfile
 
@@ -90,8 +91,113 @@ def repack_fingerprint(src_dir: str) -> str:
         return content_fingerprint_of_zip(zf)
 
 
+NESTED_TOP = {"assets", "data", "dict"}
+NESTED_EXT = {
+    "assets": {"png", "jpg", "jpeg", "webp", "gif", "tgs", "mp3", "wav", "ogg", "m4a"},
+    "data": {"json", "txt", "csv", "tsv", "md", "lua", "yaml", "yml"},
+    "dict": {"txt"},
+}
+MAX_NESTED_PATH = 200
+# 与 MengPackage.PATH_SEGMENT 同义：首字符不能是点（挡 .. 与 .hidden）
+PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+
+
+def nested_violation(name: str) -> str | None:
+    """多级条目是否符合宿主规则。符合返回 None，否则返回原因（给作者看的话）。
+
+    只判「带斜杠」的条目：根目录平铺名走另一套白名单，不在这里管。
+    """
+    if "/" not in name:
+        return None
+    if len(name) > MAX_NESTED_PATH:
+        return "路径过长（上限 %d）" % MAX_NESTED_PATH
+    parts = name.rstrip("/").split("/")
+    top = parts[0]
+    if top not in NESTED_TOP:
+        return "顶层目录只能是 assets/ data/ dict/，这里是 %s/" % top
+    if len(parts) > 4:
+        return "层级过深（最多 3 层目录 + 文件名）"
+    for seg in parts:
+        if not PATH_SEGMENT.match(seg):
+            return "路径段 %r 含非法字符（不能以点开头，也不允许 ..）" % seg
+    if name.endswith("/"):
+        return None  # 目录项，不校验扩展名
+    ext = parts[-1].rsplit(".", 1)[-1].lower() if "." in parts[-1] else ""
+    if ext not in NESTED_EXT[top]:
+        return "%s/ 下不允许 .%s（只收 %s）" % (
+            top, ext, " ".join(sorted(NESTED_EXT[top])))
+    return None
+
+
+def check_nested(name: str) -> int:
+    with zipfile.ZipFile(os.path.join(DIST, name)) as zf:
+        bad = []
+        for entry in zf.namelist():
+            why = nested_violation(entry)
+            if why:
+                bad.append((entry, why))
+    if not bad:
+        return 0
+    for entry, why in bad:
+        print("[FAIL] %-30s 多级条目不合规：%s —— %s" % (name, entry, why))
+    return len(bad)
+
+
+# 宿主原生实现（内置）的插件 id —— 见 meng/.../plugin/native/NativePlugins.kt。
+#
+# 【为什么要过滤】宿主装载规则是「id 已存在即跳过，先注册者胜出」，而 NativeSource
+# 先于 ExternalSource 注册 → 同 id 的 .meng 装了也会被静默跳过。把它们打进批量安装
+# zip 只会让用户看到「装完没变化」，误以为包坏了。
+#
+# 与 meng/.../plugin/native/ 下各 def 的 manifest id 保持同步；新增内置插件时把 id
+# 加到这里（当前：tuck-box / clip-images / repeater / auto-pair / tts-voice / ai-assistant）。
+BUILTIN_IDS = {
+    "tuck-box",       # 收纳（一开始就是原生）
+    "clip-images",    # 图片剪贴板（原生）
+    "repeater",       # 复读
+    "auto-pair",      # 成对输入
+    "tts-voice",      # 语音参数
+    "ai-assistant",   # AI 助手（3.x 原生智能体版）
+}
+
+
+def builtin_id_of(path: str) -> str:
+    """读 .meng 的 manifest id；读不出来返回空串。"""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if "manifest.json" not in zf.namelist():
+                return ""
+            return str(json.loads(zf.read("manifest.json").decode("utf-8")).get("id", ""))
+    except Exception:
+        return ""
+
+
 def dist_packages() -> list[str]:
-    return sorted(f for f in os.listdir(DIST) if f.endswith(".meng"))
+    """dist/ 里的**插件**包（不含数据包 / 主题包）。
+
+    【为什么必须在这里过滤而不是在循环里跳过】`.meng` 现在承载三类东西，
+    数据包/主题包的清单文件是 pack.json，包里根本没有 manifest.json。
+    不过滤的话 manifest_of() 会直接抛 KeyError——校验脚本从「报告问题」
+    变成「自己崩掉」，而崩掉的输出看起来像是包坏了。
+
+    判据取「有 pack.json 且没有 manifest.json」：插件包也可以带 pack.json
+    （将来若要给插件加版本清单），那时它仍有 manifest.json，必须继续参与校验。
+    """
+    out = []
+    for f in sorted(os.listdir(DIST)):
+        if not f.endswith(".meng"):
+            continue
+        p = os.path.join(DIST, f)
+        try:
+            with zipfile.ZipFile(p) as zf:
+                names = set(zf.namelist())
+        except Exception:
+            # 坏包交给校验流程去报，不在这里吞掉
+            out.append(f)
+            continue
+        if "manifest.json" in names or "pack.json" not in names:
+            out.append(f)
+    return out
 
 
 def manifest_of(path: str) -> dict:
@@ -227,6 +333,8 @@ def verify() -> int:
         else:
             print("[FAIL] %-30s dist=%s src=%s" % (name, want[:16], got[:16]))
             problems += 1
+        # 多级路径：与宿主同规则先查一遍（见 nested_violation 的注释）
+        problems += check_nested(name)
     # 反向：src 里有插件但 dist 没有
     for pid, pdir in sorted(idx.items()):
         if pid in seen:
@@ -245,9 +353,21 @@ def verify() -> int:
 
 
 def bundle(out_path: str) -> int:
-    members = dist_packages()
+    all_pkgs = dist_packages()
+    # 过滤掉已内置（宿主原生实现）的插件：装不进去，打进来只会误导。
+    members, skipped = [], []
+    for name in all_pkgs:
+        pid = builtin_id_of(os.path.join(DIST, name))
+        if pid in BUILTIN_IDS:
+            skipped.append((name, pid))
+        else:
+            members.append(name)
+    if skipped:
+        print("[skip] 已内置（宿主原生实现），不打包：")
+        for name, pid in skipped:
+            print("       %-28s id=%s" % (name, pid))
     if not members:
-        print("[fatal] dist/ 下没有 .meng")
+        print("[fatal] dist/ 下没有可打包的 .meng（全部被内置过滤掉了）")
         return 1
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as z:

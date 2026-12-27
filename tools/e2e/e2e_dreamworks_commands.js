@@ -26,7 +26,7 @@ var js = fs.readFileSync(path.join(DIR, 'plugin.js'), 'utf8');
 var dataJs = fs.readFileSync(path.join(DIR, 'data.json'), 'utf8');
 // CMD_ALIAS 在渲染函数外层，一起求值才能读到：把整个脚本当函数体跑一遍。
 var api = new Function(
-  'var __DATA__=' + dataJs + ';\n' + js +
+  'var meng={};var __DATA__=' + dataJs + ';\n' + js +
   '\nreturn { renderPanel: renderPanel, CMD_ALIAS: CMD_ALIAS, cmdTarget: cmdTarget };'
 )();
 var renderPanel = api.renderPanel;
@@ -49,14 +49,22 @@ function ok(name, cond, extra) {
  *     ——用户连「命令存在」都不知道。
  * 两种都难从界面上看出来，所以必须机器查。
  */
+/* 命令表已从 manifest.commands 迁到 commands.json；这里读它来比等价。 */
+var commandsJson = JSON.parse(fs.readFileSync(path.join(DIR, 'commands.json'), 'utf8'));
+var cmdList = commandsJson.commands || [];
 (function () {
-  var inManifest = manifest.commands.map(function (s) { return s.trim().toLowerCase(); });
+  var inManifest = [];
+  cmdList.forEach(function (c) {
+    [c.name].concat(c.aliases || []).forEach(function (s) {
+      inManifest.push(String(s).trim().toLowerCase());
+    });
+  });
   var inCode = Object.keys(CMD_ALIAS).map(function (s) { return s.trim().toLowerCase(); });
   var onlyManifest = inManifest.filter(function (c) { return inCode.indexOf(c) < 0; });
   var onlyCode = inCode.filter(function (c) { return inManifest.indexOf(c) < 0; });
-  ok('词表：manifest 没有插件翻不出的命令', onlyManifest.length === 0, onlyManifest.join(','));
+  ok('词表：commands.json 没有插件翻不出的命令', onlyManifest.length === 0, onlyManifest.join(','));
   ok('词表：代码没有宿主路由不到的别名', onlyCode.length === 0, onlyCode.join(','));
-  ok('词表：manifest 内部无重复',
+  ok('词表：commands.json 内部无重复',
     new Set(inManifest).size === inManifest.length,
     inManifest.filter(function (c, i) { return inManifest.indexOf(c) !== i; }).join(','));
 })();

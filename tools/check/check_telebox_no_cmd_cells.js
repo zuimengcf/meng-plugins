@@ -14,6 +14,9 @@ const data = JSON.parse(fs.readFileSync(D + '/data.json', 'utf8'));
 const ctxObj = {};
 vm.createContext(ctxObj);
 vm.runInContext('var __DATA__=' + JSON.stringify(data) + ';', ctxObj);
+// 目录下的 plugin.js 末尾有 meng.invoke 赋值，必须先把公共库注入全局，
+// 否则 eval 会在那一行 ReferenceError（与宿主装载顺序一致：库在源码之前）。
+vm.runInContext(require('./librt').libSource(), ctxObj, { filename: 'lib' });
 vm.runInContext(src + ';globalThis.__rp=renderPanel;', ctxObj);
 const rp = ctxObj.__rp;
 

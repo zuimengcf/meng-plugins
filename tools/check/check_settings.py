@@ -19,7 +19,7 @@ FIELD_TYPES = {'text', 'secret', 'select', 'multiline', 'datetime'}
 # 宿主已实现的动作白名单（对应 PluginSettingPrefs.SUPPORTED_ACTIONS）。
 # 与宿主那份必须一致：这里拦的是「插件请求了宿主没实现的动作」——
 # 那种设置项点下去只会弹「不支持」，与其装完才发现，不如打包时就报错。
-KNOWN_ACTIONS = {'ttsPreview'}
+KNOWN_ACTIONS = {'ttsPreview', 'webviewLogin'}
 
 # st.xxx 里 x 是数组/字符串方法，不是设置键。
 JS_BUILTIN = set('''
@@ -52,7 +52,12 @@ HOST_CONSUMED = {
                   'clearAfterSend',
                   # mtts 通道：宿主 TtsAudioCommit / MttsTtsClient 直接读这 5 个键，
                   # 插件不参与（settings 型无脚本逻辑），所以只能登记在宿主侧。
+                  # ttsEngine 的取值：system / mtts / plugin:<id>（第三方 TTS 插件，
+                  # 由宿主在设置页动态追加进选项，manifest 里不需要声明）。
                   'ttsEngine', 'mttsUrl', 'mttsEngine', 'mttsVoice', 'mttsToken',
+                  # 系统音色：宿主 TtsAudioCommit.loadSystemVoice 读，PluginSettingPrefs
+                  # 的 showSystemVoiceSetting 会用现拉的 getVoices() 列表渲染选择框。
+                  'systemVoice',
                   # 试听:previewText 是试听文本，preview 是动作项本身（不存值、
                   # 不注入沙箱），两者都由 PluginSettingPrefs.runAction 直接读。
                   'previewText', 'preview'},
@@ -62,8 +67,18 @@ HOST_CONSUMED = {
     'dreamworks': {'shareFallback',
                    # 分享/直插时把说明文字写进剪贴板，由宿主 PluginPanelWindow
                    # 的 copyCaptionForShare 直接读（插件脚本不参与）。
-                   'autoCopyCaption'},
+                   'autoCopyCaption',
+                   # 复制纯链接后台自动解析：宿主 ClipboardHook 读这个开关，插件不读
+                   'autoParseClipboard',
+                   # action 型设置：宿主 PluginSettingPrefs 的 webviewLogin 分支读
+                   # defaultValue（登录 URL），插件脚本本身不读这两个键
+                   'pixivLogin', 'pixivR18Setting'},
     'text-to-file': {'shareFallback'},
+    # 「点图/分享时顺手把说明文字写进剪贴板」开关：三处触发点
+    # （点图直插、单图分享、多图分享）全部收口到 PluginHost.autoCopyCaptionEnabled，
+    # 插件脚本不参与，只能登记在宿主侧。
+    'telebox': {'autoCopyCaption'},
+    'api-console': {'autoCopyCaption'},
     # link-tools 的短链展开开关由宿主 Kotlin 直接读（ShortLinkResolver.SETTING_TOGGLE），
     # 插件脚本不参与——展开逻辑整个在宿主侧，插件只是声明 shortLink:true 并提供设置项。
     'link-tools': {'expandShortLink'},
@@ -132,7 +147,7 @@ def check_manifest(path):
     pid = m.get('id') or m.get('name') or rel
     here = '%s[%s]' % (rel, pid)
     api = m.get('apiVersion', 1)
-    if api not in (1, 2, 3, 4):
+    if api not in (1, 2, 3, 4, 5):
         err(here, 'apiVersion=%r 宿主不认识' % api)
     seen = set()
     # 全部声明的键（含位置在后面的）：动态选项的占位可能引用后声明的项，
@@ -254,6 +269,10 @@ def main():
     for n in names:
         p = os.path.join(ROOT, n, 'plugin', 'manifest.json')
         if os.path.exists(p): check_manifest(p)
+    # test/ 下的自检套件不进 zip，但设置声明同样要被审计
+    test_mf = os.path.join(ROOT, '..', 'test', 'plugin-selftest', 'plugin', 'manifest.json')
+    if os.path.exists(test_mf):
+        check_manifest(test_mf); names.append('test/plugin-selftest')
     print('扫描 %d 个插件，%d 条设置声明' % (len(names), checked))
     if errors:
         print('\n=== 错误 %d ===' % len(errors))

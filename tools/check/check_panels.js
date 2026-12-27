@@ -14,6 +14,10 @@ var fs = require('fs');
 var path = require('path');
 
 var ROOT = path.join(__dirname, '..', '..', 'src');
+var readLibSource = require('./lib_source').readLibSource;
+// meng 仓库与 plugin-packages 同级（工作区布局）
+var MENG_ROOT = path.join(__dirname, '..', '..', '..', 'meng');
+var LIB_SRC = readLibSource(MENG_ROOT);
 var SETTINGS = '\uE003SETTING\uE003';
 var ACTION = '\uE002ACTION\uE002';
 // 宿主认的 commit 前缀全集（PluginPanelWindow.Companion + PluginPanelRenderer）。
@@ -35,11 +39,24 @@ var PREFIXES = [
   '\uE00DASSET\uE00D',    // 素材导入
   '\uE00ESOUND\uE00E',    // 音效
   '\uE00FOPENURL\uE00F',  // 外链
-  '\uE011TODOFORM\uE011'  // 表单小窗
+  '\uE011TODOFORM\uE011', // 表单小窗
+  //  写剪贴板：把前缀之后的原文进系统剪贴板，不上屏。
+  // 宿主侧定义在 PluginPanelWindow.Companion.CLIPBOARD_PREFIX，
+  // 加这条前缀的同时必须同步那边的码位表，否则真机上点不动。
+  '\uE016CLIP\uE016'
 ];
 // 插件内部附加字段：宿主忽略未知字段，所以这些不会出毛病，列出以免误报。
 // sig = art-symbols 用来判断「同一个模板套不同名字」，只在插件自己内部传。
 var PLUGIN_EXTRA_FIELDS = new Set(['sig']);
+// 节点类型以 schema/panel.json 为唯一来源，避免这里与宿主渲染器各写一份。
+// 读不到 schema 时退回内置列表：校验脚本本身不该因为缺文件而整体失效。
+var SCHEMA_PATH = path.join(__dirname, '..', '..', 'schema', 'panel.json');
+var NODE_TYPES = (function () {
+  try {
+    var sc = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+    return new Set(sc.definitions.node.properties.type.enum);
+  } catch (e) { return new Set(['label', 'grid', 'tabs', 'image']); }
+})();
 var MAX_STATES = 120;      // 每个插件最多探多少个状态（防爆炸）
 var MAX_DEPTH = 3;         // BFS 深度
 
@@ -49,6 +66,7 @@ function err(w, m) { errs.push(w + ': ' + m); }
 function warn(w, m) { warns.push(w + ': ' + m); }
 
 var CELL_FIELDS = new Set(['text', 'commit', 'span', 'color', 'image', 'imageHeight',
+  'imageRef', 'copyText',
   'imageUrl', 'imageData', 'imageExt', 'webviewUrl', 'webviewHeight']);
 
 function settingKeys(manifest) {
@@ -66,13 +84,15 @@ function auditPanel(panel, where, allowedKeys) {
     if (!Array.isArray(panel.tabs) || !panel.tabs.length) { err(where, 'type=tabs 但 tabs 为空'); return; }
     panel.tabs.forEach(function (tab, i) {
       if (!tab || typeof tab !== 'object') { err(where, 'tabs[' + i + '] 不是对象'); return; }
-      if (!tab.label) err(where, 'tabs[' + i + '] 缺 label（标签页会是空白）');
+      if (!tab.title && !tab.label) err(where, 'tabs[' + i + '] 缺 title（渲染器按 title 认标签页，缺了会空白）');
       if (!tab.body) err(where, 'tabs[' + i + '] 缺 body');
       else auditBody(tab.body, where + ' tabs[' + i + ']', allowedKeys);
     });
     if (panel.activeTab != null && typeof panel.activeTab !== 'string') {
       err(where, 'activeTab 应为字符串（渲染器按 label 匹配）');
     }
+  } else if (t === 'image') {
+    auditImageNode(panel, where);
   } else if (t === 'grid') {
     auditBody(panel, where, allowedKeys);
   } else if (t === 'net') {
@@ -83,11 +103,37 @@ function auditPanel(panel, where, allowedKeys) {
   }
 }
 
+/**
+ * 校验统一图片节点 {type:'image', src:{kind,value}, imageHeight}。
+ *
+ * 【为什么单独校验】src 是唯一一处「数据从哪来」的声明，kind 写错
+ * （比如 'base64' 而非 'data'）宿主会静默走 ref 分支，去插件目录找一个
+ * 不存在的文件名，表现为图片格永远空白且没有任何报错。
+ */
+function auditImageNode(node, where) {
+  var src = node.src;
+  if (!src || typeof src !== 'object') {
+    err(where, 'type=image 但缺 src（应为 {kind, value}）');
+    return;
+  }
+  var KINDS = ['ref', 'data', 'url', 'share'];
+  if (KINDS.indexOf(src.kind) < 0) {
+    err(where, 'src.kind=' + JSON.stringify(src.kind) + ' 不认识，应为 ' + KINDS.join('/'));
+  }
+  if (typeof src.value !== 'string' || !src.value) {
+    err(where, 'src.value 必须是非空字符串');
+  }
+  if (node.imageHeight != null && !(Number(node.imageHeight) >= 1)) {
+    err(where, 'imageHeight 必须 >= 1');
+  }
+}
+
 function auditBody(body, where, allowedKeys) {
   if (!body || typeof body !== 'object') { err(where, 'body 不是对象'); return; }
   var t = body.type || 'label';
   if (t === 'label') { if (body.text == null) err(where, 'label 缺 text'); return; }
   if (t === 'tabs') { auditPanel({ type: 'tabs', tabs: body.tabs }, where, allowedKeys); return; }
+  if (t === 'image') { auditImageNode(body, where); return; }
   if (t !== 'grid') { err(where, 'body type=' + JSON.stringify(t) + ' 渲染器不认识'); return; }
   var cols = body.cols == null ? 6 : Number(body.cols);
   if (!(cols >= 1 && cols <= 12)) err(where, 'grid.cols=' + body.cols + ' 超出渲染器范围 1~12');
@@ -162,18 +208,36 @@ function loadPlugin(dir) {
   var jp = path.join(pdir, 'plugin.js');
   if (!fs.existsSync(mp)) return null;
   var manifest = JSON.parse(fs.readFileSync(mp, 'utf8'));
-  var out = { id: manifest.id || dir, dir: dir, manifest: manifest, rp: null, ks: null };
+  var out = { id: manifest.id || dir, dir: dir, manifest: manifest, invoke: null, ks: null };
   if (!fs.existsSync(jp)) return out;
   var js = fs.readFileSync(jp, 'utf8');
+
+  // 【为什么不能再用 new Function(js + 'return {renderPanel: ...}')】
+  // 旧入口已删除，插件必须导出 meng.invoke。而 meng 是宿主注入的公共库对象，
+  // 不是插件源码自己声明的——所以必须先把库源码拼在前面，跟宿主 buildSource
+  // 的做法一致。否则插件里第一句 meng.invoke = ... 就直接 ReferenceError。
+  //
+  // 【为什么把库源码从 Kotlin 里读出来】见 lib_source.js 的注释：审计跑的那份
+  // 必须就是宿主跑的那份，不能在 JS 里抄副本。
+  var dataHead = '';
+  ['rules.json', 'pinyin.json', 'data.json'].forEach(function (f, i) {
+    var gv = ['__RULES__', '__PINYIN__', '__DATA__'][i];
+    var fp = path.join(pdir, f);
+    if (fs.existsSync(fp)) dataHead += 'var ' + gv + '=' + fs.readFileSync(fp, 'utf8') + ';\n';
+  });
+
   try {
-    out.mod = new Function(js + '\nreturn {renderPanel: typeof renderPanel === "function" ? renderPanel : null,' +
-      ' keySounds: typeof keySounds === "function" ? keySounds : null};')();
+    out.mod = new Function(LIB_SRC + '\n' + dataHead + js +
+      '\nreturn {invoke: (typeof meng !== "undefined" && meng && typeof meng.invoke === "function") ? meng.invoke : null,' +
+      ' keySounds: typeof keySounds === "function" ? keySounds : null,' +
+      ' probe: (typeof __meng_probe__ === "function") ? __meng_probe__ : null};')();
   } catch (e) {
     err('src/' + dir, 'plugin.js 语法错误: ' + e.message);
     return out;
   }
-  out.rp = out.mod.renderPanel;
+  out.invoke = out.mod.invoke;
   out.ks = out.mod.keySounds;
+  out.probe = out.mod.probe;
   return out;
 }
 
@@ -205,12 +269,19 @@ function walk(pl) {
     var ctx = { settings: cur.settings };
     if (cur.action) ctx.action = cur.action;
     var panel;
+    // 【统一入口】插件只导出 meng.invoke(payload)，payload.action='panel'。
+    // 这里刻意不复刻宿主那段 JSON.stringify 包装：审计要的是「插件吐出的 UI 树」，
+    // 对象与字符串都要吃得下，下面已有 parse 分支处理。
+    var payload = { action: 'panel', query: cur.query, text: cur.query, ctx: ctx };
     try {
-      panel = pl.rp(cur.query, ctx);
+      panel = pl.invoke(payload);
     } catch (e) {
       // net 阶段的面板可能要求 netResponses 才继续，补一个空再试一次
-      try { panel = pl.rp(cur.query, Object.assign({}, ctx, { netResponses: [] })); }
-      catch (e2) { err(where0, '[' + cur.tag + '] renderPanel 抛异常: ' + e2.message); continue; }
+      try {
+        panel = pl.invoke({ action: 'panel', query: cur.query, text: cur.query,
+          ctx: Object.assign({}, ctx, { netResponses: [] }) });
+      }
+      catch (e2) { err(where0, '[' + cur.tag + '] meng.invoke 抛异常: ' + e2.message); continue; }
     }
     states++;
     stats.states++;
@@ -273,10 +344,27 @@ function transitions(panel, settings) {
 }
 
 function checkKeySounds(pl) {
-  if (!pl.ks) return;
+  if (!pl.invoke) return;
+  // 【为什么走 meng.invoke 而不是直接调脚本里的 keySounds()】
+  // keySounds 是插件的**内部实现**，统一入口（v5）之后它已不是对外接口，
+  // 宿主也从不按这个名字调用。直接调它有两个后果：
+  //   1) 拿到的 ctx 是空对象，插件读不到 settings，多半按「没开」返回 null，
+  //      于是报出一条「keySounds 返回空」的假错误；
+  //   2) 一旦插件把内部函数改名/收进闭包，这条检查就变成「检查有没有那个名字」，
+  //      与「按键发声通路是否还通」完全脱钩。
+  // 所以这里和宿主一样走 payload.action === 'keySounds'，并带上默认设置。
+  var ctx = { settings: {} };
+  var sets = (pl.manifest && pl.manifest.settings) || [];
+  for (var i = 0; i < sets.length; i++) {
+    var x = sets[i];
+    if (x && x.key) ctx.settings[x.key] = x.defaultValue != null ? String(x.defaultValue) : '';
+  }
   var r;
-  try { r = pl.ks({}); } catch (e) { err('src/' + pl.dir, 'keySounds 抛异常: ' + e.message); return; }
-  if (!r) { err('src/' + pl.dir, 'keySounds 返回空'); return; }
+  try { r = pl.invoke({ action: 'keySounds', text: '', query: '', ctx: ctx }); }
+  catch (e) { err('src/' + pl.dir, 'keySounds 抛异常: ' + e.message); return; }
+  // null 是合法返回：表示「本插件当前不交映射表」（设置里没开这项）。
+  // 这不是错误，宿主的按键路径本来就按 null 走「不发声」。
+  if (r === null || r === undefined || r === '') return;
   var o;
   try { o = typeof r === 'string' ? JSON.parse(r) : r; } catch (e) { err('src/' + pl.dir, 'keySounds 返回非 JSON'); return; }
   var map = o.map;
@@ -296,11 +384,29 @@ function main() {
     var pl = loadPlugin(dir);
     if (!pl) return;
     stats.plugins++;
-    if (pl.rp) walk(pl);
+    var act0 = pl.manifest.action || '';
+    // 只对 panel 型插件走面板遍历。transform / keysound / link 型插件对
+    // action=panel 返回空串是**正确行为**（它们没有面板），把空串当 UI 树解析
+    // 会报一串假错。
+    if (pl.invoke && act0 === 'panel') walk(pl);
     if (pl.ks) checkKeySounds(pl);
-    if (!pl.rp && !pl.ks) {
-      var act = pl.manifest.action || '';
-      if (act === 'panel') warn('src/' + dir, 'action=panel 但没有 renderPanel');
+    // 非 panel 型：验证它对自己那一种 action 真的有输出。
+    if (pl.invoke && act0 !== 'panel') {
+      var a = act0 === 'keysound' ? 'keySounds' : 'transform';
+      var r = pl.invoke({ action: a, text: '测试 hello', query: '', ctx: { settings: {} } });
+      if (r === null || r === undefined) {
+        err('src/' + dir, 'meng.invoke(action=' + a + ') 返回 ' + r);
+      }
+    }
+    if (!pl.invoke) {
+      // 这是硬错误而不是警告：宿主已删除旧入口，装载期拿不到 meng.invoke
+      // 就直接拒用该插件（ScriptPlugin.engine 里那段校验）。审计必须同样严格，
+      // 否则本地全绿、真机上插件直接消失。
+      err('src/' + dir, '未导出 meng.invoke(payload)，不符合插件接口 v5');
+    } else if (pl.probe && pl.probe() !== '1') {
+      err('src/' + dir, 'meng.invoke 存在但 __meng_probe__ 未返回 1');
+    } else if (act0 === 'panel' && !pl.invoke({ action: 'panel', query: '', ctx: { settings: {} } })) {
+      warn('src/' + dir, 'action=panel 但 meng.invoke(action=panel) 没有返回内容');
     }
   });
   console.log('审计 ' + stats.plugins + ' 个插件 / ' + stats.states + ' 个面板状态 / ' +

@@ -83,8 +83,45 @@ def file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def build_modular_js(plugin_dir_name: str) -> None:
+    """路由分拆：src/<name>/plugin-modules/*.js → 按文件名序拼接回 plugin/plugin.js。
+
+    【为什么要拼接而不是拆成多份 .meng 条目】宿主 ScriptPlugin 只加载
+    plugin.js 一个文件，.meng 白名单也不认第二份 .js；QuickJS 沙箱无文件 IO，
+    运行时不可能「按需加载」。所以拆分只发生在**源码仓库**这一层——
+    每条路由一份模块文件，人工/AI 改代码只碰几十 KB 的模块，不再对
+    30 万字节的单文件做索引手术。plugin.js 退化为构建产物，打包时
+    由这里按序重生成。
+
+    约定：模块文件名固定前缀序（00_head → 10_entry），自然排序即拼接顺序；
+    每个模块以换行收尾（拼接处保证换行边界）。生成的 plugin.js 与旧单文件
+    在字节上保持一致（同源内容、同分隔），历史 .meng 指纹不受影响。
+    """
+    mod_dir = os.path.join(SRC, plugin_dir_name, "plugin-modules")
+    if not os.path.isdir(mod_dir):
+        return
+    mods = sorted(f for f in os.listdir(mod_dir)
+                  if f.endswith(".js") and not should_exclude(f))
+    if not mods:
+        return
+    out_path = os.path.join(SRC, plugin_dir_name, "plugin", "plugin.js")
+    parts = []
+    for m in mods:
+        with open(os.path.join(mod_dir, m), encoding='utf-8') as f:
+            seg = f.read()
+        if not seg.endswith("\n"):
+            seg += "\n"
+        parts.append(seg)
+    with open(out_path, 'w', encoding='utf-8', newline='') as f:
+        f.write("".join(parts))
+    print(f"[modules] {len(mods)} 个模块拼接 → plugin/plugin.js "
+          f"({os.path.getsize(out_path)}B)")
+
+
 def pack(plugin_dir_name: str) -> dict | None:
     """打包 src/<name>/plugin/ → dist/<id>-v<version>.meng，登记台账。"""
+    # 路由分拆的插件：先按模块序重生成 plugin/plugin.js（无 plugin-modules/ 则跳过）
+    build_modular_js(plugin_dir_name)
     src_dir = os.path.join(SRC, plugin_dir_name, "plugin")
     if not os.path.isdir(src_dir):
         print(f"[skip] {plugin_dir_name}: 无 plugin/ 目录")

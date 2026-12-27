@@ -15,7 +15,9 @@ import urllib.request
 import urllib.error
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MANIFEST = os.path.join(ROOT, "src/tts-voice/plugin/manifest.json")
+# tts-voice 已转正为宿主原生插件（源码归档在 archive/，不再进 dist/src）。
+# 这份脚本验证的是「动态选项链路」的协议本身，所以对着 archive 里那份 manifest 跑。
+MANIFEST = os.path.join(ROOT, "archive/tts-voice/plugin/manifest.json")
 
 TOKEN = "55721e3e60ec00e540d3b5dc733ce177eb6c624bcfb01835bd623c1303ffed34"
 
