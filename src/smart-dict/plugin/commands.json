@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "词典",
+      "aliases": [
+        "cd",
+        "dict"
+      ],
+      "action": "panel",
+      "label": "本地词典",
+      "hint": "中文词库 + 英文 + 古典文集"
+    }
+  ]
+}

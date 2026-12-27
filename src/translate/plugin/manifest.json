@@ -1,8 +1,8 @@
 {
   "id": "translate",
   "name": "翻译",
-  "version": "2.7",
-  "apiVersion": 3,
+  "version": "3.5",
+  "apiVersion": 5,
   "type": "script",
   "action": "panel",
   "hooks": [],
@@ -186,5 +186,5 @@
       "hint": "仅 bilibili 引擎使用。一行一条，例如\n严格保留合法 JSON 语法格式，仅翻译 value 文本\n保留所有 Markdown 标记不动\n以【硬性要求】开头的行会原样作为硬约束，其余自动加【注意】。"
     }
   ],
-  "description": "中英日韩互译（含简繁），四个免钥引擎可选：谷歌、必应、bilibili Index-Translate（AI），另支持 DeepL / Azure（需 Key）。bilibili 引擎按官方 call_api 走 /v1/chat/completions，可选 2B/9B/35B 模型，并支持术语表与附加约束指令。面板里直接选「翻成什么语言」与「怎么显示」（纯翻译 / 双语对照 / 三语对照），选完立刻重译；每段译文各自可单独上屏。"
+  "description": "【3.2】ctx 改走分层读法（config.settings、cache.netResponses），并修正 net 首轮判定。【3.1】结果页新增「复制纯译文」：上屏走的 layoutUp 会带上原文与标签（那是给边看边改用的），而译文最常见的用途是发给别人或粘进外语对话，要的是干净的目标语言文本。这一格只放译文，走宿主剪贴板通道，不在输入框里留任何东西。中英日韩互译（含简繁），四个免钥引擎可选：谷歌、必应、bilibili Index-Translate（AI），另支持 DeepL / Azure（需 Key）。bilibili 引擎按官方 call_api 走 /v1/chat/completions，可选 2B/9B/35B 模型，并支持术语表与附加约束指令。面板里直接选「翻成什么语言」与「怎么显示」（纯翻译 / 双语对照 / 三语对照），选完立刻重译；每段译文各自可单独上屏。"
 }

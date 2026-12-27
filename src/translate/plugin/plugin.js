@@ -853,7 +853,8 @@ function collectResults(provider, ctx, targets, sourceText) {
 }
 
 function findResp(ctx, id) {
-  var arr = ctx.netResponses || [];
+  /* 【分层】netResponses 是宿主回喂的易变缓存，归 ctx.cache。 */
+  var arr = (ctx.cache && ctx.cache.netResponses) || ctx.netResponses || [];
   for (var i = 0; i < arr.length; i++) {
     if (arr[i] && arr[i].id === id) return arr[i];
   }
@@ -1124,6 +1125,27 @@ function resultPanel(res, query, st) {
       : "↑ 点按覆盖输入框（" + header + "）",
     commit: ""
   });
+  /* 【纯译文进剪贴板】
+   *
+   * 上屏走的是 layoutUp：按当前排版拼成「原文
+────
+译文」这种带标签的样子，
+   * 那是给「边看边改」用的。但译文最常见的用途是**发给别人**或粘进外语对话，
+   * 那时候要的是干净的目标语言文本，多一行原文反而要手动删。
+   * 所以单独给一条剪贴板入口：只放译文，不要原标题、不要源文。 */
+  (function () {
+    var pure = [];
+    for (var pz = 0; pz < langs; pz++) {
+      if (results[pz].sameAsSource) continue;
+      pure.push(String(results[pz].text == null ? "" : results[pz].text).trim());
+    }
+    if (pure.length) {
+      tCells.push({
+        text: "📋 复制纯译文（" + (langs > 1 ? "共 " + pure.length + " 种" : "不带原文") + "）",
+        commit: CLIP + pure.join("\n\n")
+      });
+    }
+  })();
   var tabs = [{ label: "译文", body: { type: "grid", cols: 1, cells: tCells } }];
 
   // 对照页：只在真的要「对照」时出现——即拿到 2 种以上译文。
@@ -1179,6 +1201,13 @@ function resultPanel(res, query, st) {
 var SETTINGS = "\uE003SETTING\uE003";
 /** 动作通道：点按回喂 JSON，插件据此重渲染 */
 var ACTION = "\uE002ACTION\uE002";
+/* 写剪贴板通道（与宿主 PluginPanelWindow.CLIPBOARD_PREFIX 逐字符一致）。
+ * 前缀之后的原文直接进系统剪贴板，不上屏。
+ *
+ * 【与 REPLACE 的分工】REPLACE 是「把结果换进输入框」——用户接下来还要在
+ * 输入框里编辑；剪贴板是「把这结果拿走」——用户下一步是切到别的 App 粘贴。
+ * 译文两种需求都有，所以两条入口并存，不是二选一。 */
+var CLIP = "\uE016CLIP\uE016";
 
 /** 一个「点一下就把某个设置改成某值」的选项格 */
 function optCell(label, current, value, key) {
@@ -1207,7 +1236,12 @@ function optCell(label, current, value, key) {
  */
 function renderPanel(query, ctx) {
   try {
-    var st = ctx.settings || {};
+    /* 【agent 适配】call_plugin 把参数同时塞进 args 与 ctx.arg；这里显式以 ctx.arg 为准，
+     * 不再依赖「query 恰好等于参数」这个巧合（用户手敲命令时 ctx.arg 也是同一段文本）。 */
+    if (ctx && ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
+    /* 【分层】settings（引擎/语言/模式）归 config，netResponses 归 cache。
+     * 先读分层路径再回退顶层旧名，旧宿主上仍可跑。 */
+    var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
     var provider = st.provider || "google";
     // 只做「认不认识」的校验，不做「只准免钥引擎」的白名单：
     // 这里曾经只放行 google/edge/bilibili，于是用户在设置里选了 DeepL 或 Azure，
@@ -1294,7 +1328,13 @@ function renderPanel(query, ctx) {
     }
 
     // 第一轮：发请求
-    if (!ctx.netResponses) {
+    /* 【这里判的是「有没有回喂」而不是读数据】netResponses 为 undefined 表示
+     * 宿主还没替我们把请求跑完；一旦回填（哪怕空数组）就是第二轮。
+     * 所以要连分层一起看：只看顶层的话，分层已回填、顶层别名没同步的宿主上
+     * 会被误判成「还是第一轮」，于是无限重复发请求。
+     * 用 `!x` 对 undefined / 缺字段都成立，空数组也是「有」——与原来语义一致。 */
+    var hasNetResp = !!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses);
+    if (!hasNetResp) {
       var reqs = buildRequests(provider, text, st, targets);
       // net 指令本身不带 UI（宿主只解析 requests/waiting），所以这里只能给
       // 一句等待文案。控制页会在结果出来后作为「设置」页附上——看结果时
@@ -1422,3 +1462,27 @@ function controlTab(provider, st, targets, mode, srcLang) {
 
   return { cells: cells };
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

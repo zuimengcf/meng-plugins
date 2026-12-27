@@ -26,7 +26,13 @@
  */
 function renderPanel(query, ctx) {
   ctx = ctx || {};
-  var s = ctx.settings || {};
+  /* 【ctx 读法已分层】本插件读三类字段，各归其位：
+   *   settings → config（用户在设置页勾的开关，跨调用不变）
+   *   action   → input（本次点按带回来的分页参数 page/aid/cat/q/src…，每点一次都换）
+   *   actions  → cache（引擎状态条的 action 全量表，宿主按需填）
+   *   results  → cache（点类目后宿主查词典回填的命中列表）
+   * 全部先读分层路径、再回退顶层旧名：顶层是过渡期别名，旧宿主上仍然只有它。 */
+  var s = (ctx.config && ctx.config.settings) || ctx.settings || {};
 
   // 按键注入通道前缀（必须与宿主 PluginPanelWindow.KEY_PREFIX 逐字符一致）
   var K = "\uE004KEYS\uE004";
@@ -62,13 +68,13 @@ function renderPanel(query, ctx) {
 
   // ===== 二级页：由 action 参数决定当前停在哪个子页 =====
   // page 缺省 = 首屏（tabs）；"switch" = 开关列表；"sub" = 某个多态开关的档位页
-  var act = ctx.action || {};
+  var act = (ctx.input && ctx.input.action) || ctx.action || {};
   var page = act.page || "";
 
   // ============ 子页：多态开关的档位（注释/编码/简繁） ============
   // 数据来自 ctx.actions，按 id 找回那个 action（id 在 fcitx 内唯一且稳定）
   if (page === "sub") {
-    var all = ctx.actions || [];
+    var all = (ctx.cache && ctx.cache.actions) || ctx.actions || [];
     var target = null;
     for (var i = 0; i < all.length; i++) {
       if (all[i].id === act.aid) { target = all[i]; break; }
@@ -95,7 +101,7 @@ function renderPanel(query, ctx) {
 
   // ============ 子页：开关列表 ============
   if (page === "switch") {
-    var list = (ctx.actions || []).filter(isSchemaSwitch);
+    var list = ((ctx.cache && ctx.cache.actions) || ctx.actions || []).filter(isSchemaSwitch);
     if (!list.length) {
       // 没有 fcitx action（引擎未起 / 当前不是万象方案）：
       // 不编假数据，只留一个返回入口。空态是真实信息，说明当前方案没有可切开关。
@@ -148,7 +154,7 @@ function renderPanel(query, ctx) {
     var src = act.src || "";
     var title = act.title || "数据";
     var mode = act.mode || "word";
-    var rows = ctx.results || [];
+    var rows = (ctx.cache && ctx.cache.results) || ctx.results || [];
     var dCells = [];
 
     // 分组首屏：act.q 等于哨兵词时列出分组。
@@ -550,3 +556,27 @@ function renderPanel(query, ctx) {
     ]
   };
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "橘雪莉",
+      "aliases": [
+        "jx",
+        "bqb"
+      ],
+      "action": "panel",
+      "label": "橘雪莉表情包",
+      "hint": "25 个 GIF 动图"
+    }
+  ]
+}

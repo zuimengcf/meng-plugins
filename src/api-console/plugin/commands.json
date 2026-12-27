@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "接口",
+      "aliases": [
+        "api",
+        "jk"
+      ],
+      "action": "panel",
+      "label": "API 控制台",
+      "hint": "把输入框内容发给你配好的接口"
+    }
+  ]
+}

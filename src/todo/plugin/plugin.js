@@ -18,6 +18,14 @@
 
 var STORE_SET = "\uE008STORE\uE008";   // 复用 STORE 前缀；op:"setAll" 由宿主 v1.6 支持
 var ACTION = "\uE002ACTION\uE002";
+/* 写剪贴板通道（与宿主 PluginPanelWindow.CLIPBOARD_PREFIX 逐字符一致）。
+ * 前缀之后的原文直接进系统剪贴板，不上屏。
+ *
+ * 【为什么待办要用它】清单的价值在「一次看全部」，而逐格点按是上屏、
+ * 会把输入框塞满。用户真正想做的常常是「把这份清单发给自己或同事」
+ * 或「存进备忘录」，那就该是一条完整文本进剪贴板。
+ */
+var CLIP = "\uE016CLIP\uE016";
 var FORM = "\uE011TODOFORM\uE011";     // 表单通道：宿主拉起 TodoFormActivity，参数 {kind}
 
 function trim(s) { return String(s == null ? "" : s).replace(/^\s+|\s+$/g, ""); }
@@ -38,9 +46,12 @@ function fmtAt(ts) {
   var d = new Date(ts);
   return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
 }
-/** 把 store 数组转数组对象（ctx.store 可能是 JSONArray 序列化成的对象数组） */
+/** 把 store 数组转数组对象（ctx.store 可能是 JSONArray 序列化成的对象数组）
+ *  【分层】store 是插件的持久数据（本插件把待办清单整个存在这里），归
+ *  ctx.config.store。先读分层路径、再回退顶层旧名。 */
 function items(ctx) {
-  var s = ctx.store;
+  if (!ctx) return [];
+  var s = (ctx.config && ctx.config.store) || ctx.store;
   if (Array.isArray(s)) return s;
   if (s && typeof s.length === "number") {
     var a = []; for (var i = 0; i < s.length; i++) a.push(s[i]); return a;
@@ -244,7 +255,7 @@ function fromProfiles(drafts, oldList) {
  */
 function syncFromSettings(ctx) {
   var list = items(ctx);
-  var raw = trim((ctx.settings || {}).todoList);
+  var raw = trim(((ctx.config && ctx.config.settings) || ctx.settings || {}).todoList);
   var drafts = readProfiles(raw);
   if (drafts === null) {
     // 设置页还没有这份清单：把现有 store 镜像过去（有内容才写，空清单不写空串）
@@ -252,6 +263,11 @@ function syncFromSettings(ctx) {
   }
   var derived = fromProfiles(drafts, list);
   if (sigAll(derived) === sigAll(list)) return { adopted: false, needMirror: false };
+  /* 【写回必须两处都写】items() 现在优先读 ctx.config.store，而这一句是
+   * 「就地改掉 ctx 上的数据」——只写顶层的话，紧接着 items(ctx) 仍会读到
+   * 分层里的旧值（宿主生成的那个副本），同步等于没发生。
+   * 两个都写：分层有就更新分层，没有也得有顶层兜底。 */
+  if (ctx.config) ctx.config.store = derived;
   ctx.store = derived;
   return { adopted: true, needMirror: true };
 }
@@ -307,8 +323,11 @@ function stripWhen(text) {
 
 /* ========= 主分发 ========= */
 function renderPanel(query, ctx) {
+  ctx = ctx || {};
+  /* 【agent 适配】显式读 ctx.arg，不再靠 query 恰好等于参数。 */
+  if (ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
   var q = trim(query);
-  var act = ctx.action || {};
+  var act = (ctx.input && ctx.input.action) || ctx.action || {};
   var cmd = act.cmd || "";
   // 先对齐「设置页清单」与「面板数据」，再渲染：设置页改过的内容在这一帧就生效
   var sync = null;
@@ -456,6 +475,28 @@ function remindBody(list, rem, due, soon, doneRem, q, pkg, now, act) {
     }
   }
 
+  /* 【整份清单复制】
+   *
+   * 面板上每条提醒都是一格、点一下进操作区——那是**逐条管理**用的。
+   * 但整理清单的下一步常是「把它整份发给某人」或「贴进备忘录存档」，
+   * 逐格上屏会把输入框塞满，还得删掉那些 🔔/⏳ 前缀。
+   * 这一格给的是干净的一份清单：一行一条、只有标题与时间。
+   * 已完成的不列，那些已经不需要交接了。
+   */
+  (function () {
+    var lines = [];
+    for (var li2 = 0; li2 < rem.length; li2++) {
+      var r2 = rem[li2];
+      lines.push((r2.at <= now ? "[已到期] " : "") + r2.title + "  " + fmtAt(r2.at));
+    }
+    if (lines.length) {
+      var txt = lines.join("\n");
+      cells.push({
+        text: "📋 复制全部 " + lines.length + " 条待办",
+        commit: CLIP + txt
+      });
+    }
+  })();
   cells.push({ text: "＋ 精确表单（选日期时间）", commit: FORM + JSON.stringify({ kind: "reminder" }) });
   if (act && act.form) cells.push({ text: "ℹ️ 表单已在新窗口打开，填完提交后回到这里刷新。", commit: "" });
   return { type: "grid", cols: 1, cells: cells };
@@ -702,7 +743,7 @@ function unbindDaily(list, id) {
 function tickPanel(ctx, act) {
   var list = items(ctx);
   var now = Date.now();
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   var before = (parseInt(trim(st.remindBeforeMin), 10) || 5) * 60000;
   var repeatMin = parseInt(trim(st.dueRepeatMin), 10);
   if (isNaN(repeatMin) || repeatMin < 0) repeatMin = 30;   // 默认每 30 分钟再提醒
@@ -884,3 +925,27 @@ function parseImport(text) {
 function safeJson(s) {
   try { return JSON.parse(s); } catch (e) { return null; }
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

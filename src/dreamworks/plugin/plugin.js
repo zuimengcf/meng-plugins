@@ -105,8 +105,6 @@ var _AUTH = {};
 var _NSFW_ALLOW = false;
 /** wallhaven 账号 apikey（决定 purity 上限；空串 = 匿名） */
 var _WH_KEY = "";
-/** pixiv 用户 access_token（走 app-api；空串 = 只用 web ajax） */
-var _PX_TOKEN = "";
 
 /** 从设置里读出登录态：host → 完整 Cookie 串 */
 function authOf(st) {
@@ -210,6 +208,7 @@ function menuPanel() {
           { text: "网页抓取", commit: ACTION + JSON.stringify({ cmd: "web" }) },
           { text: "全球天气", commit: ACTION + JSON.stringify({ cmd: "weather" }) },
           { text: "万能解析", commit: ACTION + JSON.stringify({ cmd: "parse" }) },
+          { text: "解析历史", commit: ACTION + JSON.stringify({ cmd: "ahist" }) },
           { text: "定向抓取", commit: ACTION + JSON.stringify({ cmd: "girl" }) }
         ]
       }
@@ -217,9 +216,21 @@ function menuPanel() {
   };
 }
 
-/** 返回按钮格子 */
-function backCell() {
-  return { text: "‹ 返回", commit: ACTION + JSON.stringify({ cmd: "menu" }) };
+/**
+ * 返回按钮格子。
+ *
+ * 【为什么带参数】原来它写死跳主菜单。但解析结果页的「上一级」不是主菜单——
+ * 是「推文解析 / 万能解析」那个入口页。写死的结果是：看完一条推文点返回，
+ * 直接掉回首页，想再看就得重新粘链接，等于白解析一次。
+ *
+ * 所以让调用方说明回哪一层：给 `target` 就回它，没给就回主菜单（兼容老调用）。
+ * @param target 可选。要回到的那一层的 action 参数对象
+ */
+function backCell(target) {
+  return {
+    text: "‹ 返回",
+    commit: ACTION + JSON.stringify(target || { cmd: "menu" })
+  };
 }
 
 /* ============================ 1. 金融行情 ============================ */
@@ -283,8 +294,11 @@ function netFail(resp, what, retryAction) {
 }
 
 /** 一句话 + 可选重试的提示面板（解析失败、数据为空这类本地错误用） */
-function msgPanel(text, retryAction, tabLabel) {
+function msgPanel(text, retryAction, tabLabel, extra) {
   var cells = [{ text: text, commit: "" }];
+  if (extra && extra.webviewUrl) {
+    cells.push({ webviewUrl: extra.webviewUrl, webviewHeight: extra.webviewHeight || 300 });
+  }
   if (retryAction) cells.push({ text: "↻ 重试", commit: ACTION + JSON.stringify(retryAction) });
   cells.push(backCell());
   return { type: "tabs", tabs: [{ label: tabLabel || "提示", body: { type: "grid", cols: 1, cells: cells } }] };
@@ -358,7 +372,7 @@ function unitWords(names) {
  * 用户切换目标币种时才感觉不到等待。
  */
 function fxPanel(ctx, act, query) {
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   act = act || {};
   var from = ccyCode(act.from);
   var to = ccyCode(act.to);
@@ -404,7 +418,7 @@ function fxPanel(ctx, act, query) {
 
   var self = { cmd: "fx", sub: "rate", from: from, to: to };
   // ---- 汇率页：到这一步用户已经选过「从」，才真正发请求 ----
-  if (!ctx.netResponses) {
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses)) {
     return {
       type: "net",
       waiting: "正在取 " + from + " 汇率…",
@@ -562,7 +576,7 @@ function coinSearch(q) {
 }
 
 function cryptoPanel(ctx, act, query) {
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   act = act || {};
   // 【单选】一次只查一个币：点列表里的某一行就立刻发请求，不再攒一批。
   var cid = act.coin || "";
@@ -589,7 +603,7 @@ function cryptoPanel(ctx, act, query) {
     return { type: "tabs", tabs: [{ label: "选币", body: { type: "grid", cols: 2, cells: pc } }] };
   }
   var self = { cmd: "fx", sub: "crypto", coin: cid, go: 1 };
-  if (!ctx.netResponses) {
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses)) {
     return {
       type: "net",
       waiting: "正在取币价…",
@@ -1623,7 +1637,7 @@ function tencentCode(code) {
 }
 
 function stockPanel(ctx, act, query) {
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   act = act || {};
   // 【单选】一次只查一只：点列表里的某一行就立刻发请求，不再攒一批。
   // 【换腾讯接口】Yahoo 的 chart 接口 meta 里没有市值，且 v7 quote 已 401；
@@ -1674,7 +1688,7 @@ function stockPanel(ctx, act, query) {
     return { type: "tabs", activeTab: mktName(mkt), tabs: tabs };
   }
   var self = { cmd: "fx", sub: "stock", sym: sym };
-  if (!ctx.netResponses) {
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses)) {
     return {
       type: "net",
       waiting: "正在取 " + sym + " 的行情…",
@@ -1741,6 +1755,226 @@ function statusWhy(r) {
   return "HTTP " + r.status;
 }
 
+/* ---- 商品行情（金 银 铜 铁 油 等大宗贸易价） ---- */
+
+/**
+ * 常用大宗商品表：[新浪代码, 本地名, 分组, 单位]。
+ *
+ * 【为什么代码前缀是 hf_ / nf_】新浪行情把「国际期货」和「国内期货」分成两组，
+ * 前缀不同、字段布局也不同：
+ *   hf_（国际，美元计价）：[0] 最新价，[4] 最高，[5] 最低，[6] 时间，[7] 昨收，[12] 日期
+ *   nf_（国内，人民币计价）：[2] 开盘，[3] 最高，[4] 最低，[8] 最新，[10] 昨结算，
+ *                            [1] 时间，[17] 日期
+ * 两套字段位是实测对出来的，别混着读——例如 hf_ 的 [1] 有时是空串，
+ * 而 nf_ 的 [8] 才是最新价（[0] 是中文品种名）。
+ *
+ * 【为什么名称要用本地表】接口返回 GBK，宿主按 UTF-8 解码会得到乱码，
+ * 中文名一律从这张表取，不读接口里的那一列。
+ */
+var COMMOD = [
+  // 金属
+  ["hf_GC", "纽约黄金", "金属", "美元/盎司"],
+  ["hf_XAU", "伦敦金", "金属", "美元/盎司"],
+  ["nf_AU0", "沪金", "金属", "元/克"],
+  ["hf_SI", "纽约白银", "金属", "美元/盎司"],
+  ["hf_XAG", "伦敦银", "金属", "美元/盎司"],
+  ["nf_AG0", "沪银", "金属", "元/千克"],
+  ["hf_HG", "美铜", "金属", "美分/磅"],
+  ["nf_CU0", "沪铜", "金属", "元/吨"],
+  ["nf_AL0", "沪铝", "金属", "元/吨"],
+  ["nf_ZN0", "沪锌", "金属", "元/吨"],
+  ["nf_NI0", "沪镍", "金属", "元/吨"],
+  ["nf_SN0", "沪锡", "金属", "元/吨"],
+  ["nf_PB0", "沪铅", "金属", "元/吨"],
+  ["nf_AO0", "氧化铝", "金属", "元/吨"],
+  ["nf_I0", "铁矿石", "金属", "元/吨"],
+  ["nf_RB0", "螺纹钢", "金属", "元/吨"],
+  ["nf_HC0", "热轧卷板", "金属", "元/吨"],
+  // 能源
+  ["hf_CL", "纽约原油", "能源", "美元/桶"],
+  ["hf_OIL", "布伦特原油", "能源", "美元/桶"],
+  ["nf_SC0", "上海原油", "能源", "元/桶"],
+  ["hf_NG", "美国天然气", "能源", "美元/百万英热"],
+  ["nf_FU0", "燃料油", "能源", "元/吨"],
+  ["nf_BU0", "沥青", "能源", "元/吨"],
+  ["nf_J0", "焦炭", "能源", "元/吨"],
+  ["nf_JM0", "焦煤", "能源", "元/吨"],
+  ["nf_MA0", "甲醇", "能源", "元/吨"],
+  ["nf_TA0", "PTA", "能源", "元/吨"],
+  // 农产品
+  ["hf_S", "美国大豆", "农产品", "美分/蒲式耳"],
+  ["nf_M0", "豆粕", "农产品", "元/吨"],
+  ["nf_Y0", "豆油", "农产品", "元/吨"],
+  ["nf_P0", "棕榈油", "农产品", "元/吨"],
+  ["nf_C0", "玉米", "农产品", "元/吨"],
+  ["nf_SR0", "白糖", "农产品", "元/吨"],
+  ["nf_CF0", "棉花", "农产品", "元/吨"]
+];
+var CMDTY_GROUPS = ["金属", "能源", "农产品"];
+var CMDTY_ALL_CODES = (function () {
+  var out = [];
+  for (var i = 0; i < COMMOD.length; i++) out.push(COMMOD[i][0]);
+  return out.join(",");
+})();
+/** 代码 → 表项 */
+function cmdtyOf(code) {
+  for (var i = 0; i < COMMOD.length; i++) if (COMMOD[i][0] === code) return COMMOD[i];
+  return null;
+}
+/** 输入框里的词 → 代码（代码、中文名精确或包含） */
+function cmdtySearch(q) {
+  var s = trim(q);
+  if (!s) return "";
+  var up = s.toUpperCase();
+  for (var i = 0; i < COMMOD.length; i++) {
+    if (COMMOD[i][0].toUpperCase() === up || COMMOD[i][1] === s) return COMMOD[i][0];
+  }
+  for (var j = 0; j < COMMOD.length; j++) {
+    if (COMMOD[j][1].indexOf(s) >= 0) return COMMOD[j][0];
+  }
+  return "";
+}
+/** 解析新浪行情响应：var hq_str_xxx="a,b,c"; → { xxx: [a,b,c] } */
+function parseCmdtyBody(body) {
+  var out = {};
+  var re = /hq_str_([A-Za-z0-9_]+)="([^"]*)"/g;
+  var m;
+  while ((m = re.exec(body))) {
+    if (m[2]) out[m[1]] = m[2].split(",");
+  }
+  return out;
+}
+/**
+ * 一行字段 → 统一报价对象。取不到返回 null。
+ *
+ * 【涨跌用「昨收/昨结算」算】商品不像股票那样有固定「昨收」列名，
+ * 国际盘是 [7] 昨收、国内盘是 [10] 昨结算，各自的含义不同但都是「昨天的基准」。
+ * 拿错列算出来的涨跌幅会骗人，所以这里分开取，不共用下标。
+ */
+function cmdtyQuote(code, arr) {
+  if (!arr || !arr.length) return null;
+  var price, prev, high, low, time, date, open;
+  if (code.indexOf("hf_") === 0) {
+    price = parseFloat(arr[0]);
+    prev = parseFloat(arr[7]);
+    high = parseFloat(arr[4]);
+    low = parseFloat(arr[5]);
+    time = arr[6] || "";
+    date = arr[12] || "";
+  } else {
+    price = parseFloat(arr[8]);
+    prev = parseFloat(arr[10]);
+    open = parseFloat(arr[2]);
+    high = parseFloat(arr[3]);
+    low = parseFloat(arr[4]);
+    time = arr[1] || "";
+    date = arr[17] || "";
+  }
+  if (!isFinite(price) || price <= 0) return null;
+  var pct = (isFinite(prev) && prev > 0) ? (price - prev) / prev * 100 : NaN;
+  return { price: price, prev: prev, open: open, high: high, low: low, pct: pct, time: time, date: date };
+}
+
+/**
+ * 商品行情面板。
+ *
+ * 一屏铺「金属 / 能源 / 农产品」三组，点一行看单品种详情。
+ * 【为什么一次把所有代码都取回来】新浪接口支持一条 URL 多代码（逗号分隔），
+ * 一次请求就能把三组填满；翻分组、点详情都不该再打网络。单品种详情也从这份
+ * 数据里取，不再发第二个请求。
+ */
+function commodityPanel(ctx, act, query) {
+  act = act || {};
+  var code = act.code || "";
+  var self = { cmd: "fx", sub: "cmdty", code: code };
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses)) {
+    return {
+      type: "net",
+      waiting: "正在取商品行情…",
+      requests: [{
+        id: "cmdty",
+        url: "https://hq.sinajs.cn/list=" + CMDTY_ALL_CODES,
+        method: "GET",
+        headers: { "Referer": "https://finance.sina.com.cn" }
+      }]
+    };
+  }
+  var r = findResp(ctx, "cmdty");
+  if (!r) return netFail(null, "商品行情接口", self);
+  if (r.status !== 200) return netFail(r, "商品行情接口", self);
+  var body = String(r.body || "");
+  var quotes = parseCmdtyBody(body);
+  if (!Object.keys(quotes).length) {
+    return msgPanel("商品行情返回为空或解析失败：" + body.slice(0, 80), self, "商品");
+  }
+
+  // ---- 单品种详情 ----
+  if (code) {
+    var it = cmdtyOf(code);
+    if (!it) return msgPanel("没有这个品种：" + code, { cmd: "fx", sub: "cmdty" }, "商品");
+    var q = cmdtyQuote(code, quotes[code]);
+    var cells = [];
+    if (!q) {
+      cells.push({ text: it[1] + "  没取到报价（该品种可能休市）", commit: "" });
+    } else {
+      // 涨幅小到显示成 0.00% 时不画箭头：▲0.00% 会让人以为「在涨」，其实没动
+      var pabs = isFinite(q.pct) ? Math.abs(q.pct).toFixed(2) : "";
+      var arrow = isFinite(q.pct) && pabs !== "0.00" ? (q.pct >= 0 ? "▲" : "▼") : "";
+      var line = it[1] + "  " + fmtNum(q.price) + " " + it[3] +
+        (isFinite(q.pct) ? "  " + arrow + pabs + "%" : "");
+      cells.push({ text: "💹 " + line, commit: commitResult(line, query, true) });
+      var detail = [];
+      if (isFinite(q.prev)) detail.push("昨收 " + fmtNum(q.prev));
+      if (isFinite(q.open)) detail.push("开盘 " + fmtNum(q.open));
+      if (isFinite(q.high)) detail.push("最高 " + fmtNum(q.high));
+      if (isFinite(q.low)) detail.push("最低 " + fmtNum(q.low));
+      if (detail.length) cells.push({ text: detail.join("　"), commit: "" });
+      cells.push({ text: "时间 " + (q.time || "—") + (q.date ? "　" + q.date : ""), commit: "" });
+    }
+    cells.push({
+      text: "⇄ 看别的商品",
+      commit: ACTION + JSON.stringify({ cmd: "fx", sub: "cmdty" })
+    });
+    cells.push({ text: "↻ 刷新", commit: ACTION + JSON.stringify(self) });
+    cells.push(backCell({ cmd: "fx" }));
+    return { type: "tabs", tabs: [{ label: it[1], body: { type: "grid", cols: 1, cells: cells } }] };
+  }
+
+  // ---- 总览：三组平铺 ----
+  var tabs = [];
+  for (var g = 0; g < CMDTY_GROUPS.length; g++) {
+    var gname = CMDTY_GROUPS[g];
+    var gc = [];
+    var hit = trim(query) ? cmdtySearch(query) : "";
+    if (hit && cmdtyOf(hit)[2] === gname) {
+      gc.push({
+        text: "输入框匹配：" + cmdtyOf(hit)[1],
+        commit: ACTION + JSON.stringify({ cmd: "fx", sub: "cmdty", code: hit })
+      });
+    }
+    for (var i = 0; i < COMMOD.length; i++) {
+      if (COMMOD[i][2] !== gname) continue;
+      var qq = cmdtyQuote(COMMOD[i][0], quotes[COMMOD[i][0]]);
+      var txt;
+      if (!qq) {
+        txt = COMMOD[i][1] + "　—　休市";
+      } else {
+        var pa = isFinite(qq.pct) ? Math.abs(qq.pct).toFixed(2) : "";
+        var ar = isFinite(qq.pct) && pa !== "0.00" ? (qq.pct >= 0 ? "▲" : "▼") : "";
+        txt = COMMOD[i][1] + "　" + fmtNum(qq.price) + "　" +
+          (isFinite(qq.pct) ? ar + pa + "%" : "");
+      }
+      gc.push({
+        text: txt,
+        commit: ACTION + JSON.stringify({ cmd: "fx", sub: "cmdty", code: COMMOD[i][0] })
+      });
+    }
+    gc.push(backCell({ cmd: "fx" }));
+    tabs.push({ label: gname, body: { type: "grid", cols: 1, cells: gc } });
+  }
+  return { type: "tabs", activeTab: "金属", tabs: tabs };
+}
+
 function fxMenuPanel() {
   return {
     type: "tabs",
@@ -1752,6 +1986,7 @@ function fxMenuPanel() {
           { text: "汇率换算", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "rate" }) },
           { text: "虚拟货币", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "crypto" }) },
           { text: "常用股价", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "stock" }) },
+          { text: "商品行情（金银铜铁·油价）", commit: ACTION + JSON.stringify({ cmd: "fx", sub: "cmdty" }) },
           backCell()
         ]
       }
@@ -1973,10 +2208,10 @@ function htmlToText(html) {
 }
 
 function webPanel(query, ctx, act) {
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   var url = trim(query);
   // 抓取门：输入框只放链接，点面板按钮才真正发请求
-  if (!ctx.netResponses && (!act || !act.fetch)) {
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses) && (!act || !act.fetch)) {
     var cells0 = [
       { text: url ? "输入框链接：" + url : "在输入框里粘贴网址，再点「抓取」。", commit: "" },
       { text: "⤓ 抓取此页", commit: ACTION + JSON.stringify({ cmd: "web", fetch: 1 }) },
@@ -1984,7 +2219,7 @@ function webPanel(query, ctx, act) {
     ];
     return { type: "tabs", tabs: [{ label: "网页抓取", body: { type: "grid", cols: 1, cells: cells0 } }] };
   }
-  if (!ctx.netResponses) {
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses)) {
     if (!url) {
       var cells1 = [
         { text: "先在输入框粘贴网址，再点「抓取」。", commit: ACTION + JSON.stringify({ cmd: "web", fetch: 1 }) },
@@ -2018,7 +2253,8 @@ function webPanel(query, ctx, act) {
   var isChallenge = r.status === 403 || r.status === 503 ||
     /cf-turnstile|challenges\.cloudflare\.com|Just a moment|Attention Required|recaptcha\/api\.js/i.test(bodyHead);
   if (isChallenge) {
-    var passed = ctx.cookie && String(ctx.cookie).indexOf("cf_clearance") >= 0;
+    var _ck = (ctx.cache && ctx.cache.cookie) || ctx.cookie;
+    var passed = _ck && String(_ck).indexOf("cf_clearance") >= 0;
     var wvCells = [
       { text: passed ? "已通过验证，正在重新抓取…" : "该站有人机验证，请在下方勾选通过：", commit: "" },
       { text: "⤓ 验证后重试抓取", commit: ACTION + JSON.stringify({ cmd: "web", fetch: 1 }) },
@@ -2102,7 +2338,7 @@ function wmoText(code) {
 }
 
 function weatherPanel(query, ctx, act) {
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   // 输入框优先，空则回落到设置里的「默认城市」。
   // 【为什么要有回落】设置页让用户填了默认城市，如果面板只认输入框，
   // 那一栏就是个假旋钮：填了不生效，每次查天气还得手打一遍城市名。
@@ -2134,7 +2370,7 @@ function weatherPanel(query, ctx, act) {
       }]
     };
   }
-  if (!ctx.netResponses) {
+  if (!((ctx.cache && ctx.cache.netResponses) || ctx.netResponses)) {
     if (source === "wttr") {
       return {
         type: "net",
@@ -2217,7 +2453,9 @@ function weatherPanel(query, ctx, act) {
 
   // ---- 和风分支（两轮：geo → weather）----
   if (source === "hefeng") {
-    var key2 = trim(ctx.settings && ctx.settings.hefengKey);
+    /* 【分层】和风 Key 是设置项，归 config.settings。 */
+    var _cfgS = (ctx.config && ctx.config.settings) || ctx.settings || {};
+    var key2 = trim(_cfgS.hefengKey);
     var geo = findResp(ctx, "hfgeo");
     if (geo && !findResp(ctx, "hfnow")) {
       if (geo.status !== 200) return weatherError(geo);
@@ -2359,6 +2597,8 @@ function splitDataUri(body) {
   if (!m) return null;
   var ext = m[1].toLowerCase();
   if (ext === "jpeg") ext = "jpg";
+  /* 【网页/图床给的 webp 一律当 png】接收端不认 webp 后缀，发给它等于发碎图 */
+  if (ext === "webp") ext = "png";
   if (ext === "svg+xml") return null;
   return { ext: ext, b64: m[2] };
 }
@@ -2387,6 +2627,21 @@ function picCell(d, height) {
 var IMGSHARE = "\uE008IMGSHARE\uE008";
 /** 宿主「网络图片提交」通道前缀（与 PluginPanelRenderer.IMAGE_URL_COMMIT_PREFIX 一致） */
 var IMGURL = "\uE007IMGURL\uE007";
+/* 写剪贴板通道（与宿主 PluginPanelWindow.CLIPBOARD_PREFIX 逐字符一致）。
+ * 前缀之后的原文直接进系统剪贴板，不上屏。
+ *
+ * 【为什么「复制说明文字」必须走它】说明文字是「图发完要粘上去的那段」。
+ * 原来这一格 commit 直接给文字 = 上屏，用户还得全选再复制；而面板上屏
+ * 是追加语义，点两下就得到两份一模一样的说明。走剪贴板就只动剪贴板，
+ * 输入框里那几张图不受影响。 */
+var CLIP = "\uE016CLIP\uE016";
+/* X 分享卡片通道（与宿主 PluginPanelWindow.XCARD_PREFIX 逐字符一致）。
+ * 前缀之后是 JSON：{theme,name,handle,date,verified,text,images,imageFit,stats,avatar,width,height}
+ *
+ * 【为什么不在插件里画】插件跑在 QuickJS 沙箱里：没有 Canvas、没有图片解码，
+ * 只能产出声明式面板模型。而「帖子面板 + 头像 + 徽章 + 配图网格 + 数据行」
+ * 是任意几何，面板原语排不出来。所以插件只给数据，几何由宿主算。 */
+var XCARD = "\uE017XCARD\uE017";
 
 /**
  * 缩略图 + 原图 两段式图片格。
@@ -2448,21 +2703,8 @@ function pixivId(q) {
   return m ? m[1] : "";
 }
 
-/**
- * Pixiv 请求头。
- *
- * 【两种登录态，优先级不同】
- *   1. access_token（设置里的 pixivToken）—— 走 app-api.pixiv.net，带
- *      `Authorization: Bearer <token>`。这是官方 App 自己的通道，字段最全、
- *      能读受限作品。缺点：token 会过期，得用户自己更新。
- *   2. Cookie（PHPSESSID）—— 走 www.pixiv.net 的网页 ajax 接口。只要浏览器
- *      还登着就一直有效，但拿不到 R-18 与部分字段。
- * 两者都配时优先用 token（能拿到的多），失败再退 Cookie。
- *
- * 【为什么不用内置 client 换 token】实测 oauth.secure.pixiv.net 对公开的
- * App client_id 已回 918「不正なOAuthクライアント」，内置 client 这条路封了。
- * 所以只能接受用户从自己账号里拿到的现成 token。
- */
+/** Pixiv 请求头：网页 ajax，登录态 = Cookie（PHPSESSID，长期有效）。
+ *  不做 access_token：oauth 端点实测 918 封禁，短效 token 只会「老失效」。 */
 function pixivHeaders() {
   var h = {
     "Referer": PIXIV_REF,
@@ -2470,24 +2712,16 @@ function pixivHeaders() {
     "Accept": "application/json",
     "Accept-Language": "zh-CN,zh;q=0.9"
   };
-  if (_PX_TOKEN) {
-    h["Authorization"] = "Bearer " + _PX_TOKEN;
-    h["App-OS"] = "android";
-    h["App-OS-Version"] = "11";
-    h["App-Version"] = "5.0.234";
-  }
+  var ck = cookieFor("www.pixiv.net");
+  if (ck) h["Cookie"] = ck;
   return h;
 }
-
-/** Pixiv 作品元数据的地址：有 token 走 app-api，否则走网页 ajax */
+/** Pixiv 作品元数据地址（网页 ajax） */
 function pixivMetaUrl(id) {
-  if (_PX_TOKEN) return "https://app-api.pixiv.net/v1/illust/detail?illust_id=" + id;
   return "https://www.pixiv.net/ajax/illust/" + id;
 }
-
-/** 分页表地址（app-api 与 web 的路径不同） */
+/** 分页表地址（网页 ajax） */
 function pixivPagesUrl(id) {
-  if (_PX_TOKEN) return "https://app-api.pixiv.net/v1/illust/detail?illust_id=" + id;
   return "https://www.pixiv.net/ajax/illust/" + id + "/pages";
 }
 
@@ -2629,33 +2863,34 @@ function autoParsePanel(ctx, act, query) {
   act = act || {};
   var raw = trim(query);
   var probe = raw || trim(act.id);
-
   if (probe) {
-    var xid = xId(probe);
-    if (xid) {
+    /* 【严格纯链接】整条输入必须是「一条 URL」且域名在白名单里才认站。
+       带正文、带引号/书名号/括号、带空格、非白名单域名一律不解析——
+       这是 2.8.7 起的硬规则（host 逐段精确匹配，不再从长文本里捞 ID）。 */
+    var hit = strictLinkId(probe);
+    if (hit && hit.site === "x") {
       var ax = cloneAct(act);
-      ax.cmd = "x"; ax.go = 1; ax.id = xid;
+      ax.cmd = "x"; ax.go = 1; ax.id = hit.id;
       return xPanel(ctx, ax, raw);
     }
-    var pid = pixivId(probe);
-    if (pid) {
+    if (hit && hit.site === "pixiv") {
       var ap = cloneAct(act);
-      ap.cmd = "parse"; ap.go = 1; ap.id = pid;
+      ap.cmd = "parse"; ap.go = 1; ap.id = hit.id;
       return parsePanel(ctx, ap, raw);
     }
   }
-
   var e0 = [];
   if (!raw) {
-    e0.push({ text: "在输入框粘贴链接，认出是哪家就走哪条路。", commit: "" });
-    e0.push({ text: "Pixiv：pixiv.net/artworks/123456、/i/123456、illust_id=123456、i.pximg.net 图床直链", commit: "" });
+    e0.push({ text: "在输入框粘贴一条纯链接（整段只有链接本身），认出是哪家就走哪条路。", commit: "" });
+    e0.push({ text: "Pixiv：pixiv.net/artworks/123456、/i/123456、?illust_id=123456、i.pximg.net 图床直链", commit: "" });
     e0.push({ text: "X / 推特：x.com/…/status/123…、twitter.com/…、/i/status/…，以及 fixupx、fxtwitter、vxtwitter、fixvx 镜像", commit: "" });
-    e0.push({ text: "也可以直接打号：作品号 5–12 位、推文号 15–25 位。", commit: "" });
+    e0.push({ text: "⚠ 只认纯链接：带正文的复合内容或非白名单域名不会被解析。", commit: "" });
   } else {
-    e0.push({ text: "认不出这是哪家的链接：", commit: "" });
+    e0.push({ text: "不是可解析的纯链接：", commit: "" });
     e0.push({ text: String(raw).slice(0, 90), commit: "" });
-    e0.push({ text: "粘贴 Pixiv 作品页或 X 推文页的链接，也可以直接打数字 ID。", commit: "" });
+    e0.push({ text: "请只粘贴 X / Pixiv 的纯链接（整段只有链接，不要带正文或其它字符）。", commit: "" });
   }
+  e0.push({ text: "🕘 解析历史（72h）", commit: ACTION + JSON.stringify({ cmd: "ahist" }) });
   e0.push(backCell());
   return { type: "tabs", tabs: [{ label: "万能解析", body: { type: "grid", cols: 1, cells: e0 } }] };
 }
@@ -2683,7 +2918,7 @@ function cloneAct(a) {
  * 页码由用户点按产生（每次都写在 commit 里），不靠跨轮递增。
  */
 function parsePanel(ctx, act, query) {
-  var st = ctx.settings || {};
+  var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
   act = act || {};
   var raw = trim(query);
   var id = act.id || pixivId(raw);
@@ -2716,22 +2951,24 @@ function parsePanel(ctx, act, query) {
 
   var rMeta = findResp(ctx, "meta");
   var rPages = findResp(ctx, "pages");
+  /* 【2.8.9 历史加速】72h 内解析过这个作品 → 把上次的 meta/pages 响应塞回
+   * netResponses，阶段 1 直接跳过（零请求）。「重新抓」没有独立令牌，
+   * 由 act.go 重进即可；想强制重抓用「↻」那格（act.rf=1）。 */
+  if (!rMeta && !act.rf) {
+    var pRec = apCacheGet(ctx, "pixiv", id);
+    if (pRec) {
+      apCacheInject(ctx, pRec);
+      rMeta = findResp(ctx, "meta");
+      rPages = findResp(ctx, "pages");
+    }
+  }
   // 不再有 "pic" 响应：缩略图改由宿主的 imageUrl 格子下载（见下面阶段 2 的说明）
 
   // ---- 阶段 1：还没有元数据 → 一次把元数据与分页表都取回来 ----
   if (!rMeta) {
     var hdr = pixivHeaders();
-    /* 【两条通道的返回结构不一样，解析要分开】
-     *   web ajax:  {error:false, body:{...}}，分页在 /pages 的 body[]
-     *   app-api :  {illust:{...}}，图片与分页都在 illust.meta_pages[]
-     * 所以 app-api 下不再请求 /pages（它没有这个端点），只发一条。 */
-    if (_PX_TOKEN) {
-      return {
-        type: "net",
-        waiting: "正在取 Pixiv 作品 " + id + "（App 通道）…",
-        requests: [{ id: "meta", url: pixivMetaUrl(id), method: "GET", headers: hdr }]
-      };
-    }
+    /* 【网页 ajax 的返回结构】{error:false, body:{...}}，分页在 /pages 的
+     * body[]。meta 与 pages 两条一起发。 */
     return {
       type: "net",
       waiting: "正在取 Pixiv 作品 " + id + "…",
@@ -2743,19 +2980,31 @@ function parsePanel(ctx, act, query) {
   }
 
   if (rMeta.status === 403 || rMeta.status === 503) {
+    var hasCk = !!cookieFor("www.pixiv.net");
+    if (!hasCk) {
+      return msgPanel(
+        "Pixiv 挡住了这次请求（HTTP " + rMeta.status + "）。\n" +
+        "未配登录态。可点下方按钮在面板里直接登录 Pixiv，或去设置里填 PHPSESSID。\n" +
+        "⤓ 面板内登录 Pixiv：",
+        back, "万能解析",
+        { webviewUrl: "https://www.pixiv.net/login.php", webviewHeight: 340 }
+      );
+    }
+    /* 【已登录仍 403：多半是 Pixiv 账号的「閲覧制限」没放开】
+     * Pixiv 把 R-18 作品对「未在设置里选显示」的账号整页挡掉（网页也是 403），
+     * 不是 Cookie 读不到、也不是接口参数写错——登录态是好的，是账号设置里
+     * 那两档「R-18(18歳以上)」「R-18G」还停在「表示しない」。
+     * 所以这里不写「拿不到」，直接把人送到 Pixiv 的閲覧制限设置页去打开开关：
+     * 这一个页面里两个开关一起勾上，回面板点「↻ 重试」即可。 */
     return msgPanel(
       "Pixiv 挡住了这次请求（HTTP " + rMeta.status + "）。\n" +
-      "常见原因：该作品是 R-18/受限作品，或需要登录态。插件不带账号，读不到这类作品。",
-      back, "万能解析"
-    );
-  }
-  // 403 之外，app-api 的 token 失效会回 401 —— 这条要单独提示，
-  // 因为表现和「作品没了」一模一样，用户会误以为插件坏了。
-  if (rMeta.status === 401) {
-    return msgPanel(
-      "Pixiv 认不出这个 access_token（HTTP 401）。\n" +
-      "token 过期了，去设置里换一个，或先清空改用 Cookie。",
-      back, "万能解析"
+      "登录态是好的，但 Pixiv 账号的「閲覧制限」里 R-18 还停在「表示しない」——\n" +
+      "站方对没打开这个开关的账号整页拦掉（网页打开也是 403）。\n\n" +
+      "去下面这个页面，把「R-18(18歳以上)」「R-18G」都改成「表示する」，\n" +
+      "再回面板点「↻ 重试」：\n" +
+      "⤓ 打开 Pixiv 閲覧制限设置：",
+      back, "万能解析",
+      { webviewUrl: "https://www.pixiv.net/settings/viewing", webviewHeight: 380 }
     );
   }
   if (rMeta.status !== 200) return netFail(rMeta, "Pixiv 接口", back);
@@ -2764,7 +3013,16 @@ function parsePanel(ctx, act, query) {
   var b = pixivNorm(jm);
   if (!b || !trim(b.illustTitle)) {
     // 接口用 200 回 {"error":true,"message":""} 表示作品不存在，别当成网络故障
-    return msgPanel("作品 " + id + " 取不到数据。\n可能是作品已删除、ID 不存在，或属于限制级作品。", back, "万能解析");
+    /* 【「取不到」也分两种】已删除/ID 不存在 → 无解；限制级作品 → 是账号
+     * 「閲覧制限」没开，所以顺带给一格直达设置页，别只丢一句「可能是限制级」。 */
+    return msgPanel(
+      "作品 " + id + " 取不到数据。\n" +
+      "可能是作品已删除、ID 不存在，或属于限制级作品。\n" +
+      "若是限制级：把 Pixiv「閲覧制限」里的 R-18 两档改成「表示する」再重试。\n" +
+      "⤓ 打开 Pixiv 閲覧制限设置：",
+      back, "万能解析",
+      { webviewUrl: "https://www.pixiv.net/settings/viewing", webviewHeight: 380 }
+    );
   }
   var title = trim(b.illustTitle) || "（无题）";
   var author = trim(b.userName) || "（佚名）";
@@ -2781,6 +3039,10 @@ function parsePanel(ctx, act, query) {
   // 落到 b.urls 的封面。
   var thumbs = [];
   var fulls = [];
+  /* 每页的原始像素宽高：卡片按它算图框高度（框=原比例，图绝不裁切）。
+   * web 的 /pages body[] 每项带 width/height；app 的 meta_pages 没这两个字段，
+   * 那就留 0，由下方退回 b.width/b.height（作品封面尺寸），再不行才 16:9。 */
+  var pageWH = [];
   var list = [];
   var jp = pixivJson(rPages);
   if (jp && jp.body && jp.body.length) {
@@ -2792,10 +3054,13 @@ function parsePanel(ctx, act, query) {
     var uu = (list[i] && (list[i].urls || list[i].image_urls)) || {};
     thumbs.push(pxThumb(uu));
     fulls.push(pxFull(uu));
+    pageWH.push({ w: Number(list[i] && list[i].width) || 0,
+                  h: Number(list[i] && list[i].height) || 0 });
   }
   if (!thumbs.length) {
     thumbs.push(pxThumb(b.urls));
     fulls.push(pxFull(b.urls));
+    pageWH.push({ w: Number(b.width) || 0, h: Number(b.height) || 0 });
   }
 
   // 两列长度必须一致，否则页码会串位
@@ -2904,7 +3169,7 @@ function parsePanel(ctx, act, query) {
       span: 3
     });
     /* 宿主会在分享前把这段自动放进剪贴板；这里留一格手动兜底，理由同 X 面板。 */
-    cells.push({ text: "📋 复制说明文字（多图发送后粘贴）", commit: pcap, span: 3 });
+    cells.push({ text: "📋 复制说明文字（多图发送后粘贴）", commit: CLIP + pcap, span: 3 });
   } else if (shareList.length === 1) {
     var pcap1 = title + (author ? " —— " + author : "") + "\nhttps://www.pixiv.net/artworks/" + id;
     cells.push({
@@ -2920,7 +3185,19 @@ function parsePanel(ctx, act, query) {
   }
 
   // 标签：Pixiv 的 tag 常常几十个，取前 8 个够看出这是什么作品
+  /* 【tags 三种形状】web 的 body.tags 是对象 {authorId,isLocked,tags:[{tag}]}；
+   * app 归一化后是字符串数组；老版 web 直接是数组。统一压平成字符串数组，
+   * 否则对象一路传进 pBuildCard，(card.tags||[]).slice 直接 not a function。 */
   var tags = b.tags || [];
+  if (!tags.length && tags.tags) tags = tags.tags;
+  if (tags.length && typeof tags[0] !== "string") {
+    var _tg = [];
+    for (var _ti = 0; _ti < tags.length; _ti++) {
+      var _tn = tags[_ti] && (tags[_ti].tag || tags[_ti].name);
+      if (_tn) _tg.push(String(_tn));
+    }
+    tags = _tg;
+  }
   if (tags.length) {
     cells.push({
       text: "标签：" + tags.slice(0, 8).join("、") + (tags.length > 8 ? " …" : ""),
@@ -2933,6 +3210,76 @@ function parsePanel(ctx, act, query) {
   cells.push({
     text: "🔗 作品页链接" + (isUgoira ? "（动图请在这里看）" : ""),
     commit: "https://www.pixiv.net/artworks/" + id,
+    span: 3
+  });
+  /* ---- 画成 Pixiv 卡片 ----
+   * 版式全在插件里算（配色、圆角、间距、标签折行、图框高度），宿主只负责把指令
+   * 翻成像素 —— 与 X 卡片同一套协议（PluginCanvasDrawer 的 Canvas 2D 命令流）。
+   * 图用缩略图档（540 长边）而不是原图：原图宽 3000px 上下、单张几 MB，宿主的
+   * 下载上限会直接拒掉而变成空框。pxThumbUrl 同样要 Referer 才能下（pximg 规则）。
+   */
+  /* 【直接用缩略图档，别再改写】fulls 是原图（/img-original/…_p0.jpg），
+   * pxThumbUrl 的改写规则是给 /img-master/ 目录用的：把原图改写出的
+   * …/img-original/…_master1200.jpg 是个 404 地址——面板缩略图用的是
+   * thumbs（本来就是 540 档）所以正常，卡片图源却 404，媒体区只剩黑底。 */
+  /* 【卡片用原图档】之前修「黑块」时换成了 thumbs[0]（540px 小图），结果图不黑了
+   * 却糊了——1080 宽的卡片拉一张 540 宽的图正好模糊一倍。黑块的真正原因是
+   * pxThumbUrl 对原图路径的无效改写，直接用原图地址本身完全可达（实测 200，
+   * 6MB 级也在宿主 24MB 下载上限内），带 ref（Referer）即可。 */
+  var pCardImg = fulls[0] || thumbs[0] || urls[0] || "";
+  var pWH = pageWH[0] || { w: 0, h: 0 };
+  if (!pWH.w || !pWH.h) pWH = { w: Number(b.width) || 0, h: Number(b.height) || 0 };
+  /* 【多图进卡片】以前 P 卡只放第一张，多页作品在卡片上只能看到一个画面。
+   * 现在把前 4 张原图（拿不到就退回缩略图）一起给 pBuildCard，版式照 X 卡
+   * 分格：2 张一行两格、3 张左一右二、4 张两行两格。 */
+  var pCardImgs = [];
+  var pCardRefs = [];
+  for (var pi4 = 0; pi4 < 4; pi4++) {
+    var pu4 = fulls[pi4] || thumbs[pi4] || urls[pi4] || "";
+    if (!pu4) break;
+    pCardImgs.push(pu4);
+    pCardRefs.push(PIXIV_REF);
+  }
+  if (!pCardImgs.length) pCardImgs.push(pCardImg);
+  /* 【画布跟随图片分辨率】图是原档（动辄 2000+ 宽），画布却恒 1080 宽，
+   * 宿主把原图缩进 1080 框等于白白丢了分辨率。画布宽度取「max(1080, 图宽)」，
+   * 封顶 2160（宿主 draw 的 width 上限）；排版按 s=W/1080 等比缩，任意宽度成立。
+   * 1080 下限保文字观感：小图作品不该把作者行缩成一团。 */
+  var pCardW = Math.min(2160, Math.max(1080, Math.round(pWH.w || 1080)));
+  var pCardSpec = pBuildCard({
+    id: id, title: title, author: author, pageCount: total,
+    tags: tags, image: pCardImg, imageRef: PIXIV_REF,
+    /* 【P 卡可开关段落】设置里 pCardTags/pCardFoot 为 "false" 时整段不画
+     * （switch 传字符串，pBuildCard 里显式比 "false"，与 X 卡同规则）。 */
+    showTags: st.pCardTags, showFoot: st.pCardFoot,
+    /* 作者头像：meta 顶层没有 profileImageUrl，它藏在 userIllusts 里
+     * （多数项为 null，翻到第一个非空取其 profileImageUrl，_50.jpg）。
+     * 升到 _170.jpg 更清晰（实测两档都 200），下不到还有 pBuildCard 里的首字渐变兜底。 */
+    avatar: (function () {
+      var ui = b.userIllusts || {};
+      for (var k in ui) {
+        if (ui[k] && ui[k].profileImageUrl) return String(ui[k].profileImageUrl).replace("_50.jpg", "_170.jpg");
+      }
+      return "";
+    })(),
+    avatarRef: PIXIV_REF,
+    imageW: pWH.w, imageH: pWH.h,
+    images: pCardImgs, imageRefs: pCardRefs
+  }, pCardW);
+  /* 【预览页设置抽屉】与 X 卡同一协议：宿主 showPngPreview 渲染 settingChips
+   * 成「⚙ 设置」抽屉，点选项写回同名插件设置（manifest 白名单里已声明
+   * pCardTags/pCardFoot），下次合成按新值。选项写作 "value|显示名"。 */
+  pCardSpec.settingChips = [
+    { key: "pCardTags", label: "标签行", options: ["true|显示", "false|隐藏"] },
+    { key: "pCardFoot", label: "链接行", options: ["true|显示", "false|隐藏"] }
+  ];
+  /* 【2.8.10 设置立刻生效】同 X 卡：点设置项后宿主把这条 action 再送一遍，
+   * 直接返回新的指令表，宿主重画预览（走 2.8.9 的解析缓存，零请求）。 */
+  pCardSpec.recompose = { cmd: "parse", go: 1, id: id, rc: 1 };
+  if (act.rc) return { canvasSpec: pCardSpec };
+  cells.push({
+    text: "🖼 画成 Pixiv 卡片（" + pCardSpec.width + "×" + pCardSpec.height + "）",
+    commit: XCARD + JSON.stringify(pCardSpec),
     span: 3
   });
 
@@ -2951,42 +3298,67 @@ function parsePanel(ctx, act, query) {
   }
   cells.push({
     text: "↻ 重新抓一次",
-    commit: ACTION + JSON.stringify({ cmd: "parse", go: 1, id: id, page: page }),
+    // rf=1 跳过解析缓存，强制重新联网（同 X 的 tk 递增）
+    commit: ACTION + JSON.stringify({ cmd: "parse", go: 1, id: id, page: page, rf: 1 }),
     span: 3
   });
-  cells.push(backCell());
-
+  // 返回上一级（万能解析入口），不是主菜单
+  cells.push(backCell({ cmd: "parse" }));
+  /* 【2.8.9 手动解析入历史 + 存缓存】与 X 面板同一套：这次解析成功就把作品
+   * 写进 72h 解析历史（k:"ap"），并把 meta/pages 响应存成 k:"apc" 供下次
+   * 直接复用。autoStore 由宿主在渲染前静默执行（reRender=false），
+   * 不会打断当前这一页。 */
+  var pSum = title + (author ? " —— " + author : "");
+  var pItem = { k: "ap", site: "pixiv", id: id, ts: Date.now(),
+                sum: pSum.slice(0, 200), url: "https://www.pixiv.net/artworks/" + id };
+  var pCache = apCacheRec("pixiv", id, [rMeta, rPages]);
   return {
     type: "tabs",
+    autoStore: apStoreCommit(ctx, pItem, pCache),
     tabs: [{
       label: "解析 " + id,
       body: { type: "grid", cols: 3, cells: cells }
     }]
-  };
+};
 }
 
 /* ============================ 6. X / 推特 作品解析 ============================ */
 
 /**
- * X 的 UA：cdn.syndication / publish 都按 UA 决定给不给数据。
- * 不用「MengIME 自标识」——X 的接口不认爬虫自述，普通浏览器 UA 才放行。
+ * 浏览器 UA：给翻译端点用（见 X_TRANS）。
+ * 不用「MengIME 自标识」——这类公开端点不认爬虫自述。
  */
 var X_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
-
 /**
- * fxtwitter 公共 API：把推文 ID 换成结构化 JSON。
+ * fxtwitter 网页域名（不是它的 API）。
  *
- * 【为什么不自己抓 X】未登录能拿到推文正文的官方入口只剩两个：
- *   - cdn.syndication.twimg.com/tweet-result —— 只对极老的推文有效，
- *     新推文一律回 HTML 错误页（实测 id=20 能拿，近几年的全 404）；
- *   - api.twitter.com/1.1 —— 需要 bearer + guest token，实测激活成功，
- *     但 statuses/show 对所有 ID 都回 404（未登录已关闭这条接口）。
- * fxtwitter 是社区维护的免费镜像服务，专门做「把推文变成可嵌入数据」，
- * 无需登录、无需 key，返回里带正文、作者、图片原图地址。同项目的
- * fixupx.com 域名在这套网络下被 DNS 污染（解析成 fc00::），
- * 所以只认 api.fxtwitter.com。
+ * 【为什么走网页而不走 api.fxtwitter.com】api 端已全挂：/i/status/{id}、
+ * /2/status/{id}、/{作者}/status/{id} 一律
+ * `{"code":404,"message":"NOT_FOUND","tweet":null}`，换 UA（Chrome /
+ * Twitterbot / 空）都不变，连试 6 次全 404。vxTwitter（403 挑战页）、
+ * fixupx（DNS 不通）、cdn.syndication（403）、publish.oembed（403）也全灭。
+ *
+ * 但用户浏览器能打开 fxtwitter.com/i/status/{id} 本身——它按 UA 分流：
+ * 浏览器 UA 被 302 踢回 x.com，Twitterbot/1.0 才吐出带 og 标签的空壳页。
+ * 那份 og 元数据（作者名 / handle / 正文 / 原图 / 图宽高）就是现在唯一
+ * 稳定的数据源，所以这里只认「网页 + bot UA」这一条路。
  */
-var FXTWITTER = "https://api.fxtwitter.com";
+var FX_WEB = "https://fxtwitter.com";
+/** 拿 og 元数据必须用这个 UA：实测 Twitterbot/1.0 才 200，浏览器 UA 被 302 走 */
+var FX_BOT_UA = "Twitterbot/1.0";
+/**
+ * 谷歌翻译免费端点（无 key），POST 表单。
+ *
+ * 【为什么是 POST 而不是最常用的 GET】
+ * translate.googleapis.com/translate_a/single?client=gtx 与 clients5 的
+ * GET 形式在这台机器上都会 302 到 google.com/sorry（Google 对无积分出口
+ * IP 的风控挑战，换 UA、换 UA 为 curl/空 都没用、translate.google.cn 404）。
+ * 同一条 clients5 路径换成 POST + 浏览器 UA 就回 200 —— POST 不在那套
+ * 风控的触发条件里。响应是 [[译文, 源语言]]，只有一段。
+ */
+var X_TRANS = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex";
+/** 翻译请求的正文上限：实测 4500 字还能 200，6000 就 000 了，留足余量 */
+var X_TRANS_MAX = 4000;
 
 /**
  * 从输入框里认推文 ID。
@@ -3020,6 +3392,40 @@ function xId(q) {
  * 月日与时分。年份在热榜、新闻这类场景里几乎不参与判断，留着只会挤掉正文。
  * 解析失败就原样返回——宁可难看，也不能把时间弄丢。
  */
+/**
+ * 【从推文号还原发帖时间】X 的推文号是 snowflake：
+ *   高位（丢弃低 22 位后）就是毫秒时间戳，起点 1288834974657（2010-11-04）。
+ * 为什么要它：我们只抓 fxtwitter 的 og 空壳页，那份 HTML 里**根本没有时间**
+ * （xOgTweet 明确写了 created_at 给不出），所以时间行一直是空的。
+ * 推文号本身带时间，能算出来，而且比任何页面字段都稳。
+ *
+ * 【为什么不用 BigInt】沙箱是 QuickJS，BigInt 不保证有；18–19 位的数用
+ * double 直接算会丢精度。这里做十进制长除法：逐位除 4194304（2^22）拿商，
+ * 商最大约 5e11，远在 double 的精确范围内。
+ */
+function xIdMs(id) {
+  var s = String(trim(String(id == null ? "" : id))).replace(/^0+/, "");
+  if (!/^\d+$/.test(s)) return 0;
+  var D = 4194304, q = "", r = 0;
+  for (var i = 0; i < s.length; i++) {
+    r = r * 10 + (s.charCodeAt(i) - 48);
+    var d = Math.floor(r / D);
+    if (q.length || d) q += d;
+    r -= d * D;
+  }
+  var n = Number(q || "0");
+  if (!isFinite(n) || n <= 0) return 0;
+  return n + 1288834974657;
+}
+/** 推文号 → 东八区「YYYY-MM-DD HH:MM」。沙箱没有 tz 库，显式加 8 小时再读 UTC 字段。 */
+function xIdTime(id) {
+  var ms = xIdMs(id);
+  if (!(ms > 0)) return "";
+  var d = new Date(ms + 8 * 3600 * 1000);
+  var p = function (n) { return n < 10 ? "0" + n : "" + n; };
+  return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate()) +
+    " " + p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+}
 function xDateFmt(raw) {
   var t = trim(raw);
   if (!t) return "";
@@ -3067,13 +3473,222 @@ function xLink(id) {
   return "https://x.com/i/status/" + id;
 }
 
-/** fxtwitter 的返回包一层 {code,message,tweet}，这里统一拆 */
-function fxJson(r) {
+/** HTML 实体解码：og 里正文与作者名会带 &amp; / &#39; / &#x…; */
+function xHtmlDec(s) {
+  return String(s == null ? "" : s)
+    .replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+    .replace(/"/gi, "\"").replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, function (_, h) {
+      var n = parseInt(h, 16);
+      return (n > 0xffff && String.fromCodePoint) ? String.fromCodePoint(n) : String.fromCharCode(n);
+    })
+    .replace(/&#(\d+);/g, function (_, d) {
+      var n = parseInt(d, 10);
+      return (n > 0xffff && String.fromCodePoint) ? String.fromCodePoint(n) : String.fromCharCode(n);
+    });
+}
+/**
+ * 把 <meta> 抓成一张表（键名小写）。
+ *
+ * 【为什么不用现成 HTML 解析】插件沙箱没有 DOM，而且我们要的只是 head 里
+ * 那十来条标签：实测 fxtwitter 的空壳页 3.5KB，og 全在 head 一行里。
+ * property 与 content 谁在前不一定，name 与 property 也混用（twitter:* 用
+ * name 的站更多），所以两种都试。同键只认第一条——og:image 与 twitter:image
+ * 同值时不必被后者覆写。
+ */
+function xOgTags(html) {
+  var out = {};
+  var re = /<meta\b[^>]*>/gi;
+  var t;
+  while ((t = re.exec(html))) {
+    var tag = t[0];
+    var p = tag.match(/(?:property|name)\s*=\s*["']([^"']+)["']/i);
+    var c = tag.match(/content\s*=\s*"([^"]*)"/i) || tag.match(/content\s*=\s*'([^']*)'/i);
+    if (!p || !c) continue;
+    var k = String(p[1]).toLowerCase();
+    if (!out[k]) out[k] = xHtmlDec(c[1]);
+  }
+  return out;
+}
+/** 头像：fxtwitter 把作者头像挂在 apple-touch-icon 上（页面里唯一不是自家 logo 的图标） */
+function xOgAvatar(html) {
+  var s = String(html || "");
+  var m = s.match(/rel\s*=\s*"apple-touch-icon"[^>]*href\s*=\s*"([^"]+)"/i)
+       || s.match(/href\s*=\s*"([^"]+)"[^>]*rel\s*=\s*"apple-touch-icon"/i);
+  return m ? m[1] : "";
+}
+/** og 页里的 owoembed 链接：互动数据（评论/转发/喜欢/浏览）只在它这里 */
+function xOgOwoUrl(html) {
+  var m = String(html || "").match(/href\s*=\s*"([^"]*owoembed[^"]*)"/i);
+  return m ? xHtmlDec(m[1]) : "";
+}
+/**
+ * 从 fxtwitter 的空壳页（og 标签）拼出一个「像 fxtwitter JSON」的对象。
+ *
+ * 【为什么还要拼成旧结构】xPanel 后面那一大段渲染（出处 / 图 / 正文 / 分享 /
+ * 卡片 / 分屏）几十行全是按 fxtwitter 的 tweet 形状写的（author.name、
+ * media.photos[]、views、created_at…）。这里把 og 里的字段摆回那个形状，
+ * 渲染层一行不用动；摆不出来的（没有视频列表、没有精确时间、只有一张图）
+ * 留空即可——渲染层本来就会跳过空字段。
+ *
+ * og 页能给的：
+ *   og:title = "名字 (@handle)"    → author.name / screen_name
+ *   og:description                  → text（正文）
+ *   og:image + og:image:width/height → 一张原图（多图推文也只给第一张）
+ *   apple-touch-icon                → 头像
+ * 给不出的：created_at（页面里没有时间）、多图、视频、转推/回复结构。
+ */
+function xOgTweet(r, id) {
+  if (!r || r.status !== 200) return null;
+  var html = String(r.body || "");
+  if (html.indexOf("og:") < 0) return null;
+  var m = xOgTags(html);
+  var title = trim(m["og:title"] || m["twitter:title"] || "");
+  var desc = trim(m["og:description"] || m["twitter:description"] || "");
+  var img = trim(m["og:image"] || m["twitter:image"] || "");
+  if (!title && !desc && !img) return null;
+  var name = title, handle = "";
+  // og:title 形如「カントク (@kantoku_5th)」；名字里本身可能带括号，所以从最后一个 (@ 切
+  var at = title.lastIndexOf("(@");
+  if (at > 0 && title.charAt(title.length - 1) === ")") {
+    name = trim(title.slice(0, at));
+    handle = trim(title.slice(at + 2, title.length - 1));
+  }
+  // 兜底：og:url 是 https://x.com/用户/status/…
+  if (!handle) {
+    var mu = String(m["og:url"] || "").match(/x\.com\/([A-Za-z0-9_]+)\/status\//i);
+    if (mu) handle = mu[1];
+  }
+  if (!name) name = handle || "（佚名）";
+  // twitter:image 有时是占位符 "0"（带视频的推文就是这样），不是地址就不要
+  if (!/^https?:\/\//i.test(img)) img = "";
+  /* 【纯文字帖没有配图】summary 样式的 og:image 是**作者头像**
+   * （pbs.twimg.com/profile_images/…，实测 2134267106304913438）。
+   * 头像另有 apple-touch-icon 供应，把头像认作配图会让无图推文
+   * 凭空画出一大块媒体框，必须按地址特征过滤掉。 */
+  if (img.indexOf("/profile_images/") >= 0) img = "";
+  var imgW = parseInt(m["og:image:width"] || m["twitter:image:width"] || "0", 10) || 0;
+  var imgH = parseInt(m["og:image:height"] || m["twitter:image:height"] || "0", 10) || 0;
+  /* 视频：og:video 就是那条最高码率的 mp4 直链（实测形如
+   *   https://video.twimg.com/amplify_video/…/vid/avc1/1176x1764/xxx.mp4?tag=29
+   * 与 api 返回的 media.videos[0].url 是同一个）。
+   * 这时 og:image 不是配图而是**视频封面**（pbs.twimg.com/amplify_video_thumb/…jpg），
+   * 所以它要挂在 video.thumb 上，不能当普通配图放进 photos——否则「↑ 点图发原图」
+   * 会把一张封面当原图发出去，而视频本身反而没了。 */
+  var vidUrl = trim(m["og:video"] || m["og:video:secure_url"] || m["twitter:player:stream"] || "");
+  var vidW = parseInt(m["og:video:width"] || m["twitter:player:width"] || "0", 10) || 0;
+  var vidH = parseInt(m["og:video:height"] || m["twitter:player:height"] || "0", 10) || 0;
+  var videos = [], photos = [];
+  /* 【2.8.10 多图：从 mosaic 地址还原原始照片】多图推文的 og:image 不是某一张原图，
+   * 而是 fxtwitter 拼好的合成图：
+   *   https://mosaic.fxtwitter.com/jpeg/<tweetId>/<photoKey1>/<photoKey2>/...
+   * 以前只把这一张合成图塞进 photos（1 张图），于是「多图」永远退化成单图：
+   * 卡片里看到的是那张小合成图，四张原图根本不存在。
+   * 这里按路径里的 photoKey 拆开，还原成每张原图的 pbs 地址（与原 API 的
+   * media.photos[].url 完全一致：https://pbs.twimg.com/media/<key>.jpg?name=orig）。 */
+  if (img.indexOf("mosaic.fxtwitter.com") >= 0) {
+    var mp = String(img).replace(/^https?:\/\/[^\/]+\//, "").split("?")[0].split("/");
+    // mp[0] 是格式（jpeg/webp），mp[1] 是 tweetId，之后全是 photoKey
+    for (var mi = 2; mi < mp.length; mi++) {
+      var pk = trim(mp[mi]);
+      if (!pk || !/^[A-Za-z0-9_-]+$/.test(pk)) continue;
+      photos.push({
+        type: "photo",
+        url: "https://pbs.twimg.com/media/" + pk + ".jpg?name=orig",
+        width: imgW, height: imgH
+      });
+    }
+  }
+  if (vidUrl && /\.mp4(\?|$)/i.test(vidUrl)) {
+    // variants 只放这一条（og 只给一个地址）；xVideos 会按 URL 里的分辨率挑最大，正好
+    videos.push({
+      type: "video",
+      url: vidUrl,
+      variants: [{ url: vidUrl }],
+      // 封面：og:image 那份（是 amplify_video_thumb，不是普通配图）
+      thumbnail_url: img || "",
+      width: vidW, height: vidH,
+      isGif: false
+    });
+  } else if (img && !photos.length) {
+    photos.push({ type: "photo", url: img, width: imgW, height: imgH });
+  }
+  return {
+    text: desc,
+    author: {
+      name: name,
+      screen_name: handle,
+      avatar_url: xOgAvatar(html),
+      verification: { verified: false }
+    },
+    // 注意 all 的顺序：先图后视频（渲染层按 photos / videos 各自取，互不干扰）
+    media: { photos: photos, videos: videos, all: photos.concat(videos) },
+    created_at: "",
+    _owo: xOgOwoUrl(html)
+  };
+}
+/** 互动数（owoembed 的 author_name）：形如「💬 84   🔁 4.5K   ❤️ 51.0K   👁️ 618.0K」 */
+function xStatFromOwo(r) {
   if (!r || r.status !== 200) return null;
   var o;
-  try { o = JSON.parse(r.body); } catch (e) { return null; }
-  if (!o || o.code !== 200 || !o.tweet) return null;
-  return o.tweet;
+  try { o = JSON.parse(String(r.body || "")); } catch (e) { return null; }
+  var s = String((o && o.author_name) || "");
+  // 不带 text 参数的 owoembed 只会回 "Twitter"，那是没数据
+  if (!s || s === "Twitter") return null;
+  var seg = s.split(/\s{2,}/);
+  var got = { replies: "", retweets: "", likes: "", views: "" };
+  for (var i = 0; i < seg.length; i++) {
+    var one = trim(seg[i]);
+    var parts = one.split(/\s+/);
+    var v = parts.length > 1 ? parts[parts.length - 1] : "";
+    if (!v) continue;
+    if (one.indexOf("\ud83d\udcac") >= 0) got.replies = v;        // 💬
+    else if (one.indexOf("\ud83d\udd01") >= 0) got.retweets = v;   // 🔁
+    else if (one.indexOf("\u2764") >= 0) got.likes = v;            // ❤️
+    else if (one.indexOf("\ud83d\udc41") >= 0) got.views = v;      // 👁️
+  }
+  return got;
+}
+/**
+ * 谷歌翻译的返回（clients5 的 POST 形状）：[[译文, 源语言]]。
+ * 失败一律返 null——上层据此「不显示译文这一层」，不是把原文顶掉。
+ */
+/**
+ * 【2.8.10 小型大写字母 → 普通拉丁】不少推文用 ᴛᴏ ꜰᴇᴇʟ 这种「小型大写字母」
+ * （Unicode 1D00 区 / 小写大写字母）排版。谷歌翻译对这类字符**整段返回空串**
+ * （实测 q=ᴛᴏ ꜰᴇᴇʟ ᴛᴏ ᴀᴄʜᴇ → [[""]]；换成普通字母就正常翻译）。
+ * 送翻前把这类字母折回 a-z，译文才有东西；显示用的原文不动。
+ */
+var X_SC_FROM = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘʀꜱᴛᴜᴠᴡʏᴢ";
+var X_SC_TO   = "abcdefghijklmnoprstuvwyz";
+function xLatinize(s) {
+  var t = String(s == null ? "" : s);
+  var out = "";
+  for (var i = 0; i < t.length; i++) {
+    var ch = t.charAt(i);
+    var k = X_SC_FROM.indexOf(ch);
+    out += (k >= 0 && k < X_SC_TO.length) ? X_SC_TO.charAt(k) : ch;
+  }
+  return out;
+}
+function xTrText(r) {
+  if (!r || r.status !== 200) return null;
+  var o;
+  try { o = JSON.parse(String(r.body || "")); } catch (e) { return null; }
+  var txt = "", lang = "";
+  if (o && o.length) {
+    var f = o[0];
+    if (f && f.length) {
+      txt = String(f[0] == null ? "" : f[0]);
+      lang = String(f[1] == null ? "" : f[1]);
+    } else if (typeof f === "string") {
+      txt = f;
+      lang = String(o[1] == null ? "" : o[1]);
+    }
+  }
+  txt = trim(String(txt).replace(/\r\n/g, "\n"));
+  if (!txt) return null;
+  return { text: txt, lang: lang };
 }
 
 /**
@@ -3153,11 +3768,1105 @@ function xVideos(tw) {
       url: best,
       thumb: v.thumbnail_url || "",
       type: v.type,
+      // 尺寸：og:video:width/height（或 api 的 video.width/height）。
+      // 纯视频推画卡片时画布宽就看它。
+      width: v.width || 0,
+      height: v.height || 0,
       // GIF 在 X 上就是无声 mp4，标出来只是为了给用户一句准确的说明
       isGif: v.type === "gif"
     });
   }
   return out;
+}
+
+/**
+ * 互动数据缩写：1280 → "1.3K"、128000 → "128K"、1280000 → "1.3M"。
+ *
+ * 【为什么不原样显示】X 自己的界面就是缩写，原样铺一串 128000 在卡片上又长又难读；
+ * 卡片是「像 X 帖子」，数字的写法也该像。
+ * 不足 1000 原样；千位进到 100.0 时去掉多余的 .0（"100K" 而不是 "100.0K"）。
+ */
+function xNumShort(n) {
+  var v = Number(n);
+  if (!isFinite(v) || v < 0) return "";
+  if (v < 1000) return String(Math.round(v));
+  function one(x, unit) {
+    var s = (x >= 100 ? x.toFixed(0) : x.toFixed(1));
+    // 99.95 会被 toFixed(1) 抬成 "100.0"，这里顺手去掉 .0 再补单位
+    if (s.indexOf(".") >= 0) s = s.replace(/\.0$/, "");
+    return s + unit;
+  }
+  if (v < 1000000) return one(v / 1000, "K");
+  return one(v / 1000000, "M");
+}
+
+/**
+ * 卡片的配色主题，取自插件设置 xCardTheme。
+ * 认不出就回 black —— 与宿主 XCardDrawer 的缺省一致（深色是 X 的默认皮肤）。
+ */
+function xCardTheme(ctx) {
+  var st = (ctx && ((ctx.config && ctx.config.settings) || ctx.settings)) || {};
+  var v = trim(st.xCardTheme);
+  /* 十套主题（老设置里的 white/navy/gradient 照样认）。认不出就回 black。 */
+  if (XC_THEME[v]) return v;
+  return "black";
+}
+
+/* ============================ X 分享卡片版式 ============================ */
+
+/* 十套配色，对齐 X 自己皮肤与十款模板
+ * （black 黑色经典 / white 纯白简洁 / navy 大字金句 / gradient 蓝紫渐变 /
+ *   dim 暗色 / paper 暖纸 / mint 薄荷 / sakura 樱花 / sunset 落日 / violet 紫夜）。
+ *
+ * 每套不只有颜色：还带正文尺寸 size、字重 weight、行高比 lh，以及
+ * grad（渐变底）、markLogo（整幅 X 水印）、shadow（投影+描边）、bar（金边条）、
+ * av（兜底头像渐变色）。所以「换主题」是整套版式重画，不是只换颜色值——
+ * 只换颜色的话渐变主题会变成一张纯蓝底普通卡片（用户实测过）。 */
+var XC_THEME = {
+  black:    { outer: "#000000", panel: "#000000", ink: "#e7e9ea", sub: "#71767b",
+              line: "#2f3336", media: "#16181c", mark: "rgba(255,255,255,.05)",
+              accent: "#1d9bf0", link: "#1d9bf0", av: ["#1d9bf0", "#7856ff"],
+              size: 35, weight: 500, lh: 1.32 },
+  white:    { outer: "#ffffff", panel: "#ffffff", ink: "#0f1419", sub: "#536471",
+              line: "#d8e2ea", media: "#eff3f4", mark: "rgba(15,20,25,.045)",
+              accent: "#1d9bf0", link: "#1d9bf0", av: ["#1d9bf0", "#7856ff"],
+              size: 35, weight: 500, lh: 1.32 },
+  navy:     { outer: "#081423", panel: "#0d1b2e", ink: "#f2f6fb", sub: "#93a7bd",
+              line: "#22364f", media: "#16283f", mark: "rgba(255,255,255,.055)",
+              accent: "#f5b942", link: "#5eb2f2", av: ["#f5b942", "#e07b39"],
+              size: 52, weight: 700, lh: 1.34,
+              bar: true, markLogo: true, shadow: true },
+  gradient: { outer: "#1d9bf0", panel: "rgba(10,10,40,.30)", ink: "#ffffff",
+              sub: "rgba(255,255,255,.85)", line: "rgba(255,255,255,.38)",
+              media: "rgba(0,0,0,.22)", mark: "rgba(255,255,255,.13)", accent: "#ffffff",
+              link: "#cfeaff", av: ["#ffffff", "#ffd6f2"],
+              size: 46, weight: 800, lh: 1.34,
+              grad: ["#1d9bf0", "#7856ff", "#f91880"], markLogo: true, shadow: true },
+  dim:      { outer: "#15202b", panel: "#15202b", ink: "#f7f9f9", sub: "#8b98a5",
+              line: "#38444d", media: "#1e2732", mark: "rgba(255,255,255,.05)",
+              accent: "#1d9bf0", link: "#1d9bf0", av: ["#1d9bf0", "#00ba7c"],
+              size: 35, weight: 500, lh: 1.32 },
+  paper:    { outer: "#f0e4cf", panel: "#fffaf0", ink: "#2b2118", sub: "#756552",
+              line: "#e0d0b4", media: "#f0e6d2", mark: "rgba(120,85,30,.06)",
+              accent: "#b7791f", link: "#1473b8", av: ["#c98a2d", "#8a5a2b"],
+              size: 35, weight: 500, lh: 1.32, shadow: true },
+  mint:     { outer: "#d7f2e4", panel: "#f7fffb", ink: "#0e2a1f", sub: "#47695a",
+              line: "#b9e2cd", media: "#e1f3ea", mark: "rgba(10,110,70,.06)",
+              accent: "#0f9d6c", link: "#0b7ea4", av: ["#12b981", "#0b7ea4"],
+              size: 35, weight: 500, lh: 1.32, shadow: true },
+  sakura:   { outer: "#fbdce8", panel: "#fff8fb", ink: "#33141f", sub: "#85566a",
+              line: "#f0c6d8", media: "#fce7ef", mark: "rgba(190,60,110,.06)",
+              accent: "#e7548c", link: "#1473b8", av: ["#f472b6", "#a855f7"],
+              size: 35, weight: 500, lh: 1.32, shadow: true },
+  sunset:   { outer: "#f59e0b", panel: "rgba(70,12,24,.30)", ink: "#ffffff",
+              sub: "rgba(255,255,255,.88)", line: "rgba(255,255,255,.40)",
+              media: "rgba(0,0,0,.22)", mark: "rgba(255,255,255,.13)", accent: "#ffffff",
+              link: "#ffedbe", av: ["#ffffff", "#ffe3b3"],
+              size: 42, weight: 700, lh: 1.34,
+              grad: ["#f59e0b", "#ef4444", "#ec4899"], markLogo: true, shadow: true },
+  violet:   { outer: "#17102b", panel: "#211740", ink: "#f1ecff", sub: "#b3a6d9",
+              line: "#3a2d63", media: "#2a1f4d", mark: "rgba(255,255,255,.06)",
+              accent: "#a78bfa", link: "#7dd3fc", av: ["#a78bfa", "#ec4899"],
+              size: 35, weight: 500, lh: 1.32, shadow: true }
+};
+/* 主题的中文名与展示顺序（宿主预览页那排色块按这个顺序排、这样取标签）。 */
+var XC_THEME_LABEL = {
+  black: "深黑", white: "白底", navy: "藏青", gradient: "渐变",
+  dim: "暗色", paper: "暖纸", mint: "薄荷", sakura: "樱花",
+  sunset: "落日", violet: "紫夜"
+};
+var XC_THEME_ORDER = ["black", "white", "navy", "gradient", "dim",
+                      "paper", "mint", "sakura", "sunset", "violet"];
+/** X 的徽标（24×24 视口）。形状是固定数据，拼不出来，只能给路径。 */
+var XC_LOGO = "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68" +
+              "l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z";
+
+/**
+ * 粗略量一行字宽（单位：倍字号）。
+ *
+ * 【为什么只能估】插件沙箱量不到字宽（没有 Canvas 的 measureText）。但版式需
+ * 要知道「昵称多宽、徽章放哪、正文几行」——所以按码点类型估算：CJK/全角算 1 个
+ * 字宽，拉丁字母与数字算 0.5，标点算 0.45。宿主真正绘制时还会按实测再折行，
+ * 这里只用于「摆位置」的粗排（比如徽章偏一点不致命，但挤到文字上就难看）。
+ * 徽章位置交给宿主的 after 锚点精确对，**不依赖**这个估算。
+ */
+function xcTextW(s, size) {
+  var w = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c >= 0x1100 && (c <= 0x115f || c === 0x2329 || c === 0x232a ||
+        (c >= 0x2e80 && c <= 0xa4cf && c !== 0x303f) || (c >= 0xac00 && c <= 0xd7a3) ||
+        (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe6f) ||
+        (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6))) w += 1;
+    else if (c === 32) w += 0.28;
+    else if (c > 0x2000) w += 0.9;
+    else w += 0.52;
+  }
+  return w * size;
+}
+
+/** 按宽度估行数（与宿主同一套「逐字折行」的近似）。 */
+function xcEstLines(text, maxW, size, lineH) {
+  var lh = size * lineH;
+  var lines = 0;
+  var paras = String(text || "").split("\n");
+  for (var i = 0; i < paras.length; i++) {
+    var n = Math.max(1, Math.ceil(xcTextW(paras[i], size) / maxW));
+    lines += n;
+  }
+  return { lines: lines, h: Math.max(1, lines) * lh };
+}
+
+/**
+ * 把一份推文数据排成「绘制指令表」。
+ *
+ * 【为何要算版式而不是直接把字段丢给宿主】宿主只该有一支笔。版式（列宽、圆角、
+ * 间距、配图怎么分格、数据行怎么等分）都是这张卡片自己的事，留在插件里，
+ * 下一个插件要画别的卡片就不用改宿主。
+ *
+ * @param card  {name, handle, date, verified, text, images[], stats[], avatar}
+ * @param W/H   画布尺寸
+ * @param theme 配色名
+ */
+/* ============================ X 分享卡片版式（高度自适应） ============================
+ * 布局照 X 帖子详情页：作者行 / 正文 / 配图 / 时间行 / 互动行。
+ * 【高度不预设】只定宽度，高度由内容逐段累加（正文实际行数、配图实际高度、
+ * 算完的 timeH/statsH 各自有或没有）。所以：不裁切、不留大片空白、不为凑
+ * 比例缩字号或压图。
+ *
+ * 【为什么行数由插件算】画布高 = 全部内容之和，站点在于「正文占几行」。
+ * 插件只能估字宽（xcTextW），宿主才能精确量。所以：插件用 xcWrap 算行数定高度，
+ * 再把行数组交给宿主用 fillTextLines 画——**宿主不重算折行**，两边一套规则。
+ * 估得稍不准时也只是差几个像素的内边距，不会像重算那样差一整行。
+ */
+function xBuildCard(card, W, theme) {
+  W = Math.max(320, Math.round(W || 1080));
+  var themeName = (XC_THEME[theme] ? theme : "black");
+  var t = XC_THEME[themeName];
+  var s = W / 1080;                      // 排版单位：以 1080 宽为基准
+  var name0 = String(card.name || "昵称");
+  var handle0 = "@" + String(card.handle || "handle").replace(/^@+/, "");
+  var body = String(card.text || "");
+  var imgs = (card.images || []).slice(0, 4);
+  var stats = card.stats || null;
+  var hasMedia = imgs.length > 0;
+  var withImg = !!(card.time || card.date || card.views);
+  var showStats = !!stats && card.showStats !== false;
+  /* 展示用正文。card.translation（译文）在时，正文下面多一行「显示翻译」——
+   * 模板 opt.showTranslation + opt.translationText。 */
+  var showTranslation = !!card.showTranslation;
+  var cmds = [];
+
+  /* ---- 尺寸 token（全部乘 s）---- */
+  var outer = 12 * s;
+  var panelW = W - 2 * outer;
+  var padX = 31 * s, contentW = panelW - 2 * padX;
+  var padY = 26 * s;
+  var headerH = 64 * s, avatarR = headerH / 2;
+  var gapA = 20 * s, gapB = 20 * s, gapMedia = 20 * s;
+  var transH = showTranslation ? 30 * s : 0;
+  var gapTrans = showTranslation ? 12 * s : 0;
+  var timeH = withImg ? 28 * s : 0;
+  var gapStats = 18 * s;
+  var statsH = showStats ? 68 * s : 0;
+  var padBottom = showStats ? 14 * s : padY;
+  var weight = t.weight;
+  var textSize = t.size * s;
+  var lh = textSize * t.lh;
+  var textLines = xcWrap(body, contentW, textSize).lines;
+  var textH = textLines.length * lh;
+
+    /* 配图高：单图按原比例；多图「铺满」用 16:9，多图「完整显示」按图比例撑高 ---- */
+  var mediaW = 0, mediaH = 0;
+  var mediaGap = 2 * s;
+  if (hasMedia) {
+    mediaW = contentW;
+    if (imgs.length === 1) {
+      var iw0 = card.imageW || 0, ih0 = card.imageH || 0;
+      var aspect = (iw0 && ih0) ? iw0 / ih0 : 16 / 9;
+      mediaH = mediaW / aspect;
+    } else if (card.imageFit === "contain") {
+      /* 【尺寸未知也走这条】og 页没有 og:image:width/height，mosaic 里拆出来的
+       * 原图 width/height 是 0——以前 `&& card.imageW > 0` 把这条挡住，直接掉进
+       * 16:9 扁格，竖图 contain 进去就缩成小小一块（用户：「高度和宽度不够」）。
+       * 没尺寸时按 X 竖图常见的 2:3 估一个比例，格子按它撑高。 */
+      var refAspect = (card.imageW > 0 && card.imageH > 0) ? (card.imageW / card.imageH) : (2 / 3);
+      /* 【完整显示时按图比例撑高格子】多图默认 16:9 扁格：竖图 contain 进去会被
+       * 等比缩到几乎只剩一条（用户看到的就是「完整显示 → 图变小」）。
+       * 这里用参考图（首图）的宽高比反推格高：格宽 = 半幅宽，格高 = 格宽 / 比例，
+       * 让 contain 的图刚好铺满格子。2 张 = 一行，3/4 张 = 两行。
+       * 【2.8.9 高度上限收紧】之前单格上限 0.9×整幅宽（2160 画布 × 2 行 ≈
+       * 3900px 高），整卡 ARGB_8888 位图逼近 30MB，再加 4 张全尺寸原图解码，
+       * Bitmap.createBitmap 直接 OOM——canvas 崩了，宿主 catch 住返回 null，
+       * 用户看到的就是「多图卡片整张不出来」。
+       * 现在总高预算按画布宽收紧：mediaW*2.2 封顶（1080 画布 ≈ 2376，
+       * 2160 画布 ≈ 4752），单格 = (预算 - gap)/行数。竖图最多撑到这里，
+       * 超过就让 contain 缩一点（比整张卡画不出来好得多）。 */
+      var budget = mediaW * 2.2;
+      var rows = (imgs.length === 2) ? 1 : 2;
+      var cellH = (budget - mediaGap * (rows - 1)) / rows;
+      var fitH = (mediaW - mediaGap) / 2 / refAspect;
+      cellH = Math.min(cellH, fitH);
+      mediaH = imgs.length === 2 ? cellH : cellH * 2 + mediaGap;
+    } else mediaH = mediaW * 9 / 16;
+  }
+
+  /* ---- 高度逐段累加 ---- */
+  var panelH = padY + headerH + gapTrans + transH + gapA + textH
+    + (hasMedia ? gapB + mediaH : 0)
+    + (withImg ? (hasMedia ? gapMedia : gapB) + timeH : 0)
+    + (showStats ? (withImg ? gapStats : gapB) + statsH : 0)
+    + padBottom;
+  var H = Math.round(panelH + 2 * outer);
+  panelH = H - 2 * outer;                 // 取整差额并入下边距
+
+  /* ---- 背景：有 grad 就渐变底 + 两枚装饰圆，否则纯色 ---- */
+  cmds.push({ c: "clearRect", x: 0, y: 0, w: W, h: H });
+  if (t.grad) {
+    cmds.push({ c: "fillStyle", grad: t.grad, stops: [0, 0.55, 1],
+                x0: 0, y0: 0, x1: W, y1: H });
+    cmds.push({ c: "fillRect", x: 0, y: 0, w: W, h: H });
+    cmds.push({ c: "fillStyle", v: "rgba(255,255,255,.10)" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: W * 0.96, y: 0, r: W * 0.42, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "fill" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: W * 0.02, y: H, r: W * 0.34, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "fill" });
+  } else {
+    cmds.push({ c: "fillStyle", v: t.outer });
+    cmds.push({ c: "fillRect", x: 0, y: 0, w: W, h: H });
+  }
+  /* 背景大水印 X（navy / gradient / sunset ...） */
+  if (t.markLogo) {
+    xPushLogo(cmds, (W - W * 0.92) / 2, (H - W * 0.92) / 2, W * 0.92, t.mark);
+  }
+
+  var panelX = outer, panelY = outer;
+  var x = panelX + padX, y = panelY + padY;
+
+  /* ---- 帖子面板 ---- */
+  cmds.push({ c: "save" });
+  if (t.shadow) {
+    cmds.push({ c: "shadow", color: "rgba(0,0,0,.28)", blur: 34 * s, dy: 12 * s });
+  }
+  cmds.push({ c: "fillStyle", v: t.panel });
+  xPushRR(cmds, panelX, panelY, panelW, panelH, 24 * s);
+  cmds.push({ c: "fill" });
+  cmds.push({ c: "restore" });
+  if (t.bar) {                            // 大字金句的金色边条
+    cmds.push({ c: "save" });
+    xPushRR(cmds, panelX, panelY, panelW, panelH, 24 * s);
+    cmds.push({ c: "clip" });
+    cmds.push({ c: "fillStyle", v: t.accent });
+    cmds.push({ c: "fillRect", x: panelX, y: panelY, w: 9 * s, h: panelH });
+    cmds.push({ c: "restore" });
+  }
+  if (t.shadow) {
+    cmds.push({ c: "save" });
+    xPushRR(cmds, panelX, panelY, panelW, panelH, 24 * s);
+    cmds.push({ c: "strokeStyle", v: t.line });
+    cmds.push({ c: "lineWidth", v: Math.max(1, 1.8 * s) });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "restore" });
+  }
+
+  /* ---- 作者行：头像 + 昵称/认证、@username 两行 + 右侧··· ----
+   * 头像两形状：rounded（方形圆角，默认）/ circle（圆形）。
+   * 【为什么用 clip + drawImage 而不是 drawImage 的 r】模板画的是
+   * rr()+clip() 或 arc()+clip()，这里照搬——r 只能做圆角矩形。 */
+  var cx = x + avatarR, cy = y + avatarR;
+  var avatarRad = avatarR * 0.44;
+  var avatarCircle = card.avatarShape === "circle";
+  function xcAvatarPath() {
+    if (avatarCircle) {
+      cmds.push({ c: "beginPath" });
+      cmds.push({ c: "arc", x: cx, y: cy, r: avatarR, a0: 0, a1: Math.PI * 2 });
+      cmds.push({ c: "closePath" });
+    } else {
+      xPushRR(cmds, x, y, 2 * avatarR, 2 * avatarR, avatarRad);
+    }
+  }
+  cmds.push({ c: "save" });
+  xcAvatarPath();
+  cmds.push({ c: "clip" });
+  /* 真头像先画（cover 铺满），没下到就露出兜底渐变块 + 首字。 */
+  if (card.avatar) {
+    cmds.push({ c: "drawImage", url: card.avatar, x: x, y: y,
+                w: 2 * avatarR, h: 2 * avatarR, fit: "cover" });
+  }
+  if (card.avatarAlt) {
+    cmds.push({ c: "drawImage", url: card.avatarAlt, x: x, y: y,
+                w: 2 * avatarR, h: 2 * avatarR, fit: "cover" });
+  }
+  if (!card.avatar && !card.avatarAlt) {
+    cmds.push({ c: "fillStyle", grad: t.av,
+                x0: cx - avatarR, y0: cy - avatarR, x1: cx + avatarR, y1: cy + avatarR });
+    cmds.push({ c: "fillRect", x: x, y: y, w: 2 * avatarR, h: 2 * avatarR });
+    var initial = String(card.initial || name0.slice(0, 1)).slice(0, 2);
+    cmds.push({ c: "fillStyle", v: t.grad ? "#333" : "#ffffff" });
+    cmds.push({ c: "textAlign", v: "center" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    cmds.push({ c: "font", size: avatarR * (initial.length > 1 ? 0.62 : 0.92), bold: true });
+    cmds.push({ c: "fillText", text: initial, x: cx, y: cy + avatarR * 0.04 });
+  }
+  cmds.push({ c: "restore" });
+  /* 头像描边圈 */
+  cmds.push({ c: "save" });
+  xcAvatarPath();
+  cmds.push({ c: "strokeStyle", v: t.line });
+  cmds.push({ c: "lineWidth", v: Math.max(1, 1.5 * s) });
+  cmds.push({ c: "stroke" });
+  cmds.push({ c: "restore" });
+
+  var tx = x + 2 * avatarR + 15 * s;
+  var availW = contentW - (tx - x) - 56 * s;   // 右侧给「···」留位
+  var nameRowY = y + headerH * 0.27;
+  var handleRowY = y + headerH * 0.74;
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "textBaseline", v: "middle" });
+  cmds.push({ c: "fillStyle", v: t.ink });
+  cmds.push({ c: "font", size: 29 * s, bold: true });
+  /* id="uname"：量完把右边缘写进 vars，徽章用 "@uname+21s" 定位。 */
+  cmds.push({ c: "fillText", id: "uname", text: name0, x: tx, y: nameRowY,
+              maxW: card.verified ? availW - 38 * s : availW });
+  if (card.verified) {
+    xPushVerified(cmds, "@uname+" + (21 * s), nameRowY, 14 * s, card.badgeColor || "gold");
+  }
+  cmds.push({ c: "fillStyle", v: t.sub });
+  cmds.push({ c: "font", size: 25 * s, bold: false });
+  cmds.push({ c: "fillText", text: handle0, x: tx, y: handleRowY, maxW: availW });
+  /* 作者行最右侧的灰色「···」 */
+  cmds.push({ c: "fillStyle", v: t.sub });
+  for (var di = 0; di < 3; di++) {
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: x + contentW - 4 * s - (2 - di) * 12 * s, y: nameRowY,
+                r: 3.4 * s, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "fill" });
+  }
+  y += headerH;
+
+  /* ---- 「显示翻译」行（可选）：地球小图标 + 文字 ---- */
+  if (showTranslation) {
+    y += gapTrans;
+    var trMid = y + transH / 2, gr = 11 * s;
+    cmds.push({ c: "save" });
+    cmds.push({ c: "strokeStyle", v: t.link });
+    cmds.push({ c: "lineWidth", v: Math.max(1.4, 2.2 * s) });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: x + gr, y: trMid, r: gr, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "ellipse", x: x + gr, y: trMid, rx: gr * 0.45, ry: gr,
+                a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "moveTo", x: x, y: trMid });
+    cmds.push({ c: "lineTo", x: x + 2 * gr, y: trMid });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "restore" });
+    cmds.push({ c: "fillStyle", v: t.link });
+    cmds.push({ c: "textAlign", v: "left" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    cmds.push({ c: "font", size: 24 * s, bold: false });
+    cmds.push({ c: "fillText", text: String(card.translationText || "显示翻译"),
+                x: x + 2 * gr + 9 * s, y: trMid + s });
+    y += transH;
+  }
+  y += gapA;
+
+  /* ---- 正文：整宽，不缩进；行数组已经算好 ---- */
+  cmds.push({ c: "fillStyle", v: t.ink });
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "textBaseline", v: "alphabetic" });
+  cmds.push({ c: "font", size: textSize, bold: weight >= 700 });
+  if (t.grad) {
+    cmds.push({ c: "shadow", color: "rgba(0,0,0,.18)", blur: 14 * s, dy: 3 * s });
+  }
+  cmds.push({ c: "fillTextLines", lines: textLines, x: x, y: y + textSize,
+              lineHeight: lh });
+  if (t.grad) cmds.push({ c: "shadow" });
+  y += textH;
+
+  /* ---- 配图 ---- */
+  if (hasMedia) {
+    y += gapB;
+    var mx = x + (contentW - mediaW) / 2;
+    var gap = mediaGap, hw = (mediaW - gap) / 2, hh = (mediaH - gap) / 2;
+    var n = imgs.length;
+    var cells = n === 1 ? [[mx, y, mediaW, mediaH]]
+      : n === 2 ? [[mx, y, hw, mediaH], [mx + hw + gap, y, hw, mediaH]]
+      : n === 3 ? [[mx, y, hw, mediaH], [mx + hw + gap, y, hw, hh],
+                   [mx + hw + gap, y + hh + gap, hw, hh]]
+      : [[mx, y, hw, hh], [mx + hw + gap, y, hw, hh],
+         [mx, y + hh + gap, hw, hh], [mx + hw + gap, y + hh + gap, hw, hh]];
+    cmds.push({ c: "save" });
+    xPushRR(cmds, mx, y, mediaW, mediaH, 26 * s);
+    cmds.push({ c: "clip" });
+    cmds.push({ c: "fillStyle", v: t.media });
+    cmds.push({ c: "fillRect", x: mx, y: y, w: mediaW, h: mediaH });
+    for (var ci = 0; ci < cells.length && ci < imgs.length; ci++) {
+      var cell = cells[ci];
+      cmds.push({ c: "save" });
+      cmds.push({ c: "beginPath" });
+      cmds.push({ c: "rect", x: cell[0], y: cell[1], w: cell[2], h: cell[3] });
+      cmds.push({ c: "clip" });
+      cmds.push({ c: "fillStyle", v: t.media });
+      cmds.push({ c: "fillRect", x: cell[0], y: cell[1], w: cell[2], h: cell[3] });
+      var fitOpt = (n === 1 || card.imageFit === "contain") ? "contain" : "cover";
+      cmds.push({ c: "drawImage", url: imgs[ci], x: cell[0], y: cell[1],
+                  w: cell[2], h: cell[3], fit: fitOpt });
+      cmds.push({ c: "restore" });
+    }
+    cmds.push({ c: "restore" });
+    cmds.push({ c: "save" });
+    xPushRR(cmds, mx, y, mediaW, mediaH, 26 * s);
+    cmds.push({ c: "strokeStyle", v: t.line });
+    cmds.push({ c: "lineWidth", v: Math.max(1, 1.6 * s) });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "restore" });
+    y += mediaH;
+  }
+
+  /* ---- 完整时间行：4:55 · 2026年12月19日 · 96.4万 浏览 ---- */
+  var timeParts = [];
+  if (card.time) timeParts.push({ text: String(card.time), bold: false });
+  if (card.date) timeParts.push({ text: String(card.date), bold: false });
+  if (card.views) {
+    timeParts.push({ text: String(card.views), bold: true });
+    timeParts.push({ text: "浏览", bold: false, tight: true });
+  }
+  if (withImg) y += hasMedia ? gapMedia : gapB;
+  var timeSize = 25 * s;
+  function xcTimeW(sz) {
+    var w = 0;
+    for (var i = 0; i < timeParts.length; i++) {
+      if (i) w += xcTextW(timeParts[i].tight ? " " : " \u00b7 ", sz);
+      w += xcTextW(timeParts[i].text, sz);
+    }
+    return w;
+  }
+  while (timeParts.length && xcTimeW(timeSize) > contentW && timeSize > 16 * s) timeSize -= s;
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "textBaseline", v: "middle" });
+  /* 【逐段链式定位：用宿主实测的右边缘，不再累加估算字宽】
+   * 模板是 ctx.measureText(每段).width 一路累加出来的真实宽度；
+   * 插件这边的 xcTextW 只是「按字符类别估」，粗体数字、`·`、空格都估不准，
+   * 误差逐段累积到后面 → 「96.4万 浏览」上一段多出一截空、数字和「浏览」贴在一起。
+   * 宿主的 fillText 支持 id：量完把「右边缘绝对 x」写进 vars，下一段用
+   * "@id" 当起点即可——等价于模板的 cursorX += measureText().width。 */
+  var timeCur = x;           // 下一段的起点：初值是内容左边界，之后是上一段实测右边缘
+  var timeId = "";
+  for (var ti = 0; ti < timeParts.length; ti++) {
+    var tp = timeParts[ti];
+    if (ti) {
+      var sep = tp.tight ? " " : " \u00b7 ";
+      var sepId = "tc" + ti + "s";
+      cmds.push({ c: "fillStyle", v: t.sub });
+      cmds.push({ c: "font", size: timeSize, bold: false });
+      cmds.push({ c: "fillText", id: sepId, text: sep, x: timeCur, y: y + timeH / 2 });
+      timeCur = "@" + sepId;
+    }
+    var tid = "tc" + ti;
+    cmds.push({ c: "fillStyle", v: tp.bold ? t.ink : t.sub });
+    cmds.push({ c: "font", size: timeSize, bold: !!tp.bold });
+    cmds.push({ c: "fillText", id: tid, text: tp.text, x: timeCur, y: y + timeH / 2 });
+    timeCur = "@" + tid;
+    timeId = tid;
+  }
+  y += timeH;
+  /* ---- 分隔线 + 六项互动行 ---- */
+  if (showStats) {
+    y += withImg ? gapStats : gapB;
+    cmds.push({ c: "strokeStyle", v: t.line });
+    cmds.push({ c: "lineWidth", v: Math.max(1, 1.6 * s) });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "moveTo", x: x, y: y });
+    cmds.push({ c: "lineTo", x: x + contentW, y: y });
+    cmds.push({ c: "stroke" });
+    /* 回复 / 转帖 / 喜欢 / 浏览量带数字，书签 / 分享只有图标；
+     * 浏览量与时间行共用 card.views（stats.views 可单独覆盖）。 */
+    var values = [stats.reply, stats.repost, stats.like,
+                  (stats.views !== undefined && stats.views !== null)
+                    ? stats.views : card.views, null, null];
+    var iconSize = 29 * s, midY = y + statsH / 2;
+    var slot = (contentW - iconSize) / 5;
+    cmds.push({ c: "textAlign", v: "left" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    for (var vi = 0; vi < 6; vi++) {
+      var ix = x + iconSize / 2 + vi * slot;
+      xPushIcon(cmds, vi, ix, midY, iconSize, t.sub);
+      var v = values[vi];
+      if (v !== null && v !== undefined && v !== "") {
+        /* 值太宽就缩字号（模板 while fs > 15s && measureText > slot-iconSize-14s） */
+        var fs = 26 * s;
+        while (fs > 15 * s && xcTextW(String(v), fs) > slot - iconSize - 14 * s) fs -= s;
+        cmds.push({ c: "fillStyle", v: t.sub });
+        cmds.push({ c: "font", size: fs, bold: false });
+        cmds.push({ c: "fillText", text: String(v),
+                    x: ix + iconSize / 2 + 5 * s, y: midY + 1.5 * s });
+      }
+    }
+    cmds.push({ c: "strokeStyle", v: t.line });
+    cmds.push({ c: "lineWidth", v: Math.max(1, 1.6 * s) });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "moveTo", x: x, y: y + statsH });
+    cmds.push({ c: "lineTo", x: x + contentW, y: y + statsH });
+    cmds.push({ c: "stroke" });
+  }
+
+  return { name: name0, width: W, height: H, bg: t.outer, cmds: cmds,
+           theme: themeName };
+}
+/* ============================ Pixiv 分享卡片版式（高度自适应） ============================
+ * 宽度固定（默认 1080），高度由内容逐段累加：
+ *   头部（pixiv 圆标 + 标题/作者 + 「N 张」徽章）
+ *   → 主图（按原比例，整张不裁切）
+ *   → 标签胶囊行（超 8 个就用 …）
+ *   → 底部（作品号 + 链接）
+ *
+ * 【为什么图一定完整】媒体框的宽高比就是原图的宽高比（mediaH = contentW * ih / iw），
+ * 所以图铺进去刚好贴满，既不留黑边也不裁切。imageW/imageH 拿不到时才退回 16:9。
+ */
+var PX_THEME = {
+  outer: "#0a0a0c", panel: "#17171b", border: "#2a2a32",
+  ink: "#e9e9ee", sub: "#8b8b98", dim: "#5e5e6b",
+  tagBg: "#23232c", media: "#101014", pixiv: "#0096fa"
+};
+function pBuildCard(card, W) {
+  W = Math.max(320, Math.round(W || 1080));
+  var s = W / 1080;
+  var t = PX_THEME;
+  /* 【可开关的段落】P 卡默认与老版完全一致；宿主设置 pCardTags/pCardFoot 为
+   * "false" 时（switch 传字符串，这里显式 !== "false"，与 X 卡同规则）整段
+   * 不画、高度也同步减掉，不是留白。 */
+  var showTags = String(card.showTags !== undefined ? card.showTags : true) !== "false";
+  var showFoot = String(card.showFoot !== undefined ? card.showFoot : true) !== "false";
+  var cmds = [];
+  var title = String(card.title || "（无题）");
+  var author = String(card.author || "");
+  var id = String(card.id || "");
+  /* 【站点标记可换】定向抓取的图源不是 pixiv：foot 前缀与链接格式按来源走
+   * （card.site 如 "danbooru"，card.link 为完整可点链接；不传就按 pixiv 老格式）。 */
+  var site = String(card.site || "pixiv");
+  var footLeft = card.foot || (site === "pixiv" ? ("pixiv \u00b7 " + id) : (site + (id ? " \u00b7 " + id : "")));
+  var footRight = card.link || (site === "pixiv" ? ("pixiv.net /artworks/" + id) : "");
+  var total = Math.max(0, Number(card.pageCount) || 0);
+  var tags = (card.tags || []).slice(0, 8);
+  var tagsMore = (card.tags || []).length > 8;
+  /* 【多图】以前 P 卡只画第一张（card.image），多页作品在卡片上永远只能看到一个
+   * 画面。现在 card.images 里放多张（最多 4 张），版式照 X 卡那一套：
+   *   2 张 = 一行两格；3 张 = 左一右二；4 张 = 两行两格。 */
+  var imgs = [];
+  var _srcImgs = card.images || [];
+  for (var ii0 = 0; ii0 < _srcImgs.length && imgs.length < 4; ii0++) {
+    if (_srcImgs[ii0]) imgs.push(String(_srcImgs[ii0]));
+  }
+  if (!imgs.length && card.image) imgs = [String(card.image)];
+  var imgN = imgs.length;
+  var imgRefs = card.imageRefs || [];
+  function pImgRef(i) { return card.imageRef || imgRefs[i] || ""; }
+
+  /* ---- 尺寸 token ---- */
+  var outer = 12 * s;
+  var panelW = W - 2 * outer;
+  var padX = 31 * s, contentW = panelW - 2 * padX;
+  var padTop = 22 * s;
+  var markS = 40 * s;
+  var titleS = 29 * s, bylineS = 25 * s, badgeS = 21 * s, tagS = 21 * s, footS = 23 * s;
+  var titleLH = titleS * 1.3, bylineLH = bylineS * 1.3;
+  var headerH = titleLH + 4 * s + bylineLH;
+  if (headerH < markS) headerH = markS;
+  var gapMedia = 20 * s, gapTags = 18 * s, gapFoot = 18 * s;
+  var footPadTop = 22 * s, footPadBottom = 26 * s;
+  var footH = footS * 1.3;
+
+  /* ---- 徽章宽：\"4 张\" ---- */
+  var badgeText = total > 1 ? (total + " 张") : "";
+  var badgePadX = 14 * s;
+  var badgeW = badgeText ? (xcTextW(badgeText, badgeS) + badgePadX * 2) : 0;
+
+  /* ---- 主图高：单图按原比例；多图照 X 卡那套分格 ---- */
+  var iw = Number(card.imageW) || 0, ih = Number(card.imageH) || 0;
+  var mediaW = contentW;
+  var mediaH = (iw > 0 && ih > 0) ? (mediaW * ih / iw) : (mediaW * 9 / 16);
+  /* 【2.8.9 高度预算】Pixiv 竖图常见 2:3、1:2 甚至更长，按原比例铺满整幅宽
+   * 会把画布撑到 4000+（宿主 height 上限 4000，且 ARGB_8888 位图几十 MB 直接
+   * OOM → canvas 崩、图出不来）。媒体区最多 mediaW*2.2，超过就按预算封顶
+   * （绘制用 contain 居中，图完整不裁切）。 */
+  if (mediaH > mediaW * 2.2) mediaH = mediaW * 2.2;
+  /* 多图：两列网格。2 张 = 一行两格；3 / 4 张 = 两行。
+   * 格子高按首图比例定，总高同样受 mediaW*2.2 预算约束（超了整格等比缩）。 */
+  var pGapM = 4 * s;
+  var pCellW = (mediaW - pGapM) / 2;
+  var pRows = imgN <= 2 ? 1 : 2;
+  var pRefA = (iw > 0 && ih > 0) ? (iw / ih) : (2 / 3);
+  var pCellH = pCellW / pRefA;
+  var pBudget = mediaW * 2.2;
+  var pFitH = (pBudget - pGapM * (pRows - 1)) / pRows;
+  if (pCellH > pFitH) pCellH = pFitH;
+  if (imgN > 1) mediaH = pRows === 1 ? pCellH : (pCellH * 2 + pGapM);
+  var hasImg = imgN > 0;
+
+  /* ---- 标签行：按字数估计宽度折行 ---- */
+  var tagRows = [];
+  if (tags.length) {
+    var row = [], rowW = 0;
+    var tagGap = 9 * s;
+    for (var ti2 = 0; ti2 < tags.length; ti2++) {
+      var tw = xcTextW(tags[ti2], tagS) + 15 * s * 2;
+      if (row.length && rowW + tagGap + tw > contentW) {
+        tagRows.push({ items: row, w: rowW });
+        row = []; rowW = 0;
+      }
+      if (row.length) rowW += tagGap;
+      row.push({ text: tags[ti2], w: tw });
+      rowW += tw;
+    }
+    if (tagsMore) {
+      var mw = xcTextW("\u2026", tagS);
+      if (row.length && rowW + tagGap + mw > contentW) {
+        tagRows.push({ items: row, w: rowW });
+        row = []; rowW = 0;
+      }
+      if (row.length) rowW += tagGap;
+      row.push({ text: "\u2026", w: mw, more: true });
+      rowW += mw;
+    }
+    if (row.length) tagRows.push({ items: row, w: rowW });
+  }
+  var tagChipH = tagS * 1.35 + 7 * s * 2;
+  var tagGapY = 9 * s;
+  var tagsH = tagRows.length
+    ? (tagRows.length * tagChipH + (tagRows.length - 1) * tagGapY)
+    : 0;
+
+  /* ---- 高度逐段累加 ---- */
+  var panelH = padTop + headerH
+    + (hasImg ? gapMedia + mediaH : 0)
+    + (showTags && tagRows.length ? gapTags + tagsH : 0)
+    + (showFoot ? gapFoot + footPadTop + footH + footPadBottom : 0);
+  var H = Math.round(panelH + 2 * outer);
+  panelH = H - 2 * outer;
+
+  /* ---- 背景 + 面板 ---- */
+  cmds.push({ c: "clearRect", x: 0, y: 0, w: W, h: H });
+  cmds.push({ c: "fillStyle", v: t.outer });
+  cmds.push({ c: "fillRect", x: 0, y: 0, w: W, h: H });
+
+  var panelX = outer, panelY = outer;
+  var x = panelX + padX, y = panelY + padTop;
+  cmds.push({ c: "fillStyle", v: t.panel });
+  xPushRR(cmds, panelX, panelY, panelW, panelH, 24 * s);
+  cmds.push({ c: "fill" });
+
+  /* ---- 头部：作者头像（兜底渐变首字圆）+ 标题/作者 + 徽章 ----
+   * 【不用 clip】与 X 卡同一理由：设备实测 arc+clip 块不显示。
+   * 兜底圆 arc+fill，真头像 drawImage 的 r 圆形裁切。 */
+  var markX = x, markY = y + (headerH - markS) / 2;
+  var markCX = markX + markS / 2, markCY = markY + markS / 2;
+  var avInitial = (author || "p").slice(0, 1);
+  cmds.push({ c: "beginPath" });
+  cmds.push({ c: "arc", x: markCX, y: markCY, r: markS / 2, a0: 0, a1: Math.PI * 2 });
+  cmds.push({ c: "fillStyle", grad: ["#0096fa", "#00c3ff"],
+              x0: markX, y0: markY, x1: markX + markS, y1: markY + markS });
+  cmds.push({ c: "fill" });
+  cmds.push({ c: "fillStyle", v: "#ffffff" });
+  cmds.push({ c: "font", size: markS * 0.52, bold: true });
+  cmds.push({ c: "textAlign", v: "center" });
+  cmds.push({ c: "textBaseline", v: "middle" });
+  cmds.push({ c: "fillText", text: avInitial, x: markCX, y: markCY + 1 * s });
+  if (card.avatar) {
+    cmds.push({ c: "drawImage", url: card.avatar, x: markX, y: markY, w: markS, h: markS,
+                fit: "cover", r: markS / 2, ref: card.avatarRef || "" });
+  }
+
+  var tx = markX + markS + 15 * s;
+  var titleMax = contentW - (tx - x) - (badgeW ? badgeW + 15 * s : 0);
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "textBaseline", v: "middle" });
+  cmds.push({ c: "fillStyle", v: t.ink });
+  cmds.push({ c: "font", size: titleS, bold: true });
+  cmds.push({ c: "fillText", text: title, x: tx, y: y + titleLH * 0.55, maxW: titleMax });
+  cmds.push({ c: "fillStyle", v: t.sub });
+  cmds.push({ c: "font", size: bylineS, bold: false });
+  cmds.push({ c: "fillText", text: author, x: tx, y: y + titleLH + 4 * s + bylineLH * 0.55,
+              maxW: titleMax });
+
+  if (badgeText) {
+    var bx = x + contentW - badgeW;
+    var bh = badgeS * 1.35 + 6 * s * 2;
+    var by = y + (headerH - bh) / 2;
+    cmds.push({ c: "fillStyle", v: "#1a2b38" });
+    xPushRR(cmds, bx, by, badgeW, bh, bh / 2);
+    cmds.push({ c: "fill" });
+    cmds.push({ c: "fillStyle", v: t.pixiv });
+    cmds.push({ c: "font", size: badgeS, bold: true });
+    cmds.push({ c: "textAlign", v: "center" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    cmds.push({ c: "fillText", text: badgeText, x: bx + badgeW / 2, y: by + bh / 2 });
+  }
+  y += headerH;
+
+  /* ---- 主图：单图整幅；多图按 2 列分格（照 X 卡：2 张一行、3/4 张两行）---- */
+  if (hasImg) {
+    y += gapMedia;
+    var mx = x + (contentW - mediaW) / 2;
+    if (imgN === 1) {
+      cmds.push({ c: "save" });
+      xPushRR(cmds, mx, y, mediaW, mediaH, 26 * s);
+      cmds.push({ c: "clip" });
+      cmds.push({ c: "fillStyle", v: t.media });
+      cmds.push({ c: "fillRect", x: mx, y: y, w: mediaW, h: mediaH });
+      cmds.push({ c: "drawImage", url: imgs[0], x: mx, y: y, w: mediaW, h: mediaH,
+                  fit: "contain", ref: pImgRef(0) });
+      cmds.push({ c: "restore" });
+      cmds.push({ c: "save" });
+      xPushRR(cmds, mx, y, mediaW, mediaH, 26 * s);
+      cmds.push({ c: "strokeStyle", v: t.border });
+      cmds.push({ c: "lineWidth", v: Math.max(1, 1.6 * s) });
+      cmds.push({ c: "stroke" });
+      cmds.push({ c: "restore" });
+    } else {
+      var pCells;
+      if (imgN === 2) pCells = [[mx, y, pCellW, pCellH], [mx + pCellW + pGapM, y, pCellW, pCellH]];
+      /* 3 张照 X 卡：左一整高，右边两格上下叠 */
+      else if (imgN === 3) pCells = [[mx, y, pCellW, mediaH],
+                                     [mx + pCellW + pGapM, y, pCellW, pCellH],
+                                     [mx + pCellW + pGapM, y + pCellH + pGapM, pCellW, pCellH]];
+      else pCells = [[mx, y, pCellW, pCellH], [mx + pCellW + pGapM, y, pCellW, pCellH],
+                     [mx, y + pCellH + pGapM, pCellW, pCellH],
+                     [mx + pCellW + pGapM, y + pCellH + pGapM, pCellW, pCellH]];
+      for (var pc = 0; pc < pCells.length && pc < imgN; pc++) {
+        var pcl = pCells[pc];
+        cmds.push({ c: "save" });
+        xPushRR(cmds, pcl[0], pcl[1], pcl[2], pcl[3], 22 * s);
+        cmds.push({ c: "clip" });
+        cmds.push({ c: "fillStyle", v: t.media });
+        cmds.push({ c: "fillRect", x: pcl[0], y: pcl[1], w: pcl[2], h: pcl[3] });
+        cmds.push({ c: "drawImage", url: imgs[pc], x: pcl[0], y: pcl[1], w: pcl[2], h: pcl[3],
+                    fit: "contain", ref: pImgRef(pc) });
+        cmds.push({ c: "restore" });
+        cmds.push({ c: "save" });
+        xPushRR(cmds, pcl[0], pcl[1], pcl[2], pcl[3], 22 * s);
+        cmds.push({ c: "strokeStyle", v: t.border });
+        cmds.push({ c: "lineWidth", v: Math.max(1, 1.6 * s) });
+        cmds.push({ c: "stroke" });
+        cmds.push({ c: "restore" });
+      }
+    }
+    y += mediaH;
+  }
+
+  /* ---- 标签胶囊行 ---- */
+  if (showTags && tagRows.length) {
+    y += gapTags;
+    cmds.push({ c: "textAlign", v: "left" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    for (var ri = 0; ri < tagRows.length; ri++) {
+      var tr = tagRows[ri];
+      var cx2 = x;
+      for (var ci2 = 0; ci2 < tr.items.length; ci2++) {
+        var it = tr.items[ci2];
+        if (!it.more) {
+          cmds.push({ c: "fillStyle", v: t.tagBg });
+          xPushRR(cmds, cx2, y, it.w, tagChipH, tagChipH / 2);
+          cmds.push({ c: "fill" });
+        }
+        cmds.push({ c: "fillStyle", v: it.more ? t.dim : t.sub });
+        cmds.push({ c: "font", size: tagS, bold: false });
+        if (it.more) {
+          cmds.push({ c: "textAlign", v: "left" });
+          cmds.push({ c: "fillText", text: it.text, x: cx2, y: y + tagChipH / 2 });
+        } else {
+          cmds.push({ c: "textAlign", v: "center" });
+          cmds.push({ c: "fillText", text: it.text, x: cx2 + it.w / 2, y: y + tagChipH / 2 });
+        }
+        cx2 += it.w + 9 * s;
+      }
+      y += tagChipH + tagGapY;
+    }
+    y -= tagGapY;
+  }
+
+  /* ---- 底部：分隔线 + 作品号 + 链接 ---- */
+  if (!showFoot) return { name: title, width: W, height: H, bg: t.outer, cmds: cmds };
+  y += gapFoot;
+  cmds.push({ c: "strokeStyle", v: t.border });
+  cmds.push({ c: "lineWidth", v: Math.max(1, 1.6 * s) });
+  cmds.push({ c: "beginPath" });
+  cmds.push({ c: "moveTo", x: x, y: y });
+  cmds.push({ c: "lineTo", x: x + contentW, y: y });
+  cmds.push({ c: "stroke" });
+  y += footPadTop;
+  cmds.push({ c: "textBaseline", v: "middle" });
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "fillStyle", v: t.dim });
+  cmds.push({ c: "font", size: footS, bold: false });
+  cmds.push({ c: "fillText", text: footLeft, x: x, y: y + footH * 0.5 });
+  if (footRight) {
+    cmds.push({ c: "textAlign", v: "right" });
+    cmds.push({ c: "fillStyle", v: t.sub });
+    cmds.push({ c: "fillText", text: footRight, x: x + contentW, y: y + footH * 0.5 });
+  }
+
+  return { name: title, width: W, height: H, bg: t.outer, cmds: cmds };
+}
+
+/** 圆角矩形 path（模板 rr()：moveTo + 四个 arcTo + closePath）。
+ *
+ * 【为什么不用 roundRect】宿主虽然有 roundRect，但模板的 rr() 是 arcTo 拼的。
+ * 两者在 r 大于边长一半时的行为不同（arcTo 不自动夹取）。这里照模板走 arcTo，
+ * 顺便验证宿主的 arcTo 是对的。
+ */
+function xPushRR(cmds, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  cmds.push({ c: "beginPath" });
+  cmds.push({ c: "moveTo", x: x + r, y: y });
+  cmds.push({ c: "arcTo", x1: x + w, y1: y, x2: x + w, y2: y + h, r: r });
+  cmds.push({ c: "arcTo", x1: x + w, y1: y + h, x2: x, y2: y + h, r: r });
+  cmds.push({ c: "arcTo", x1: x, y1: y + h, x2: x, y2: y, r: r });
+  cmds.push({ c: "arcTo", x1: x, y1: y, x2: x + w, y2: y, r: r });
+  cmds.push({ c: "closePath" });
+}
+
+/** 认证徽章：16 角星（交错半径）+ 白勾。
+ *
+ * 【为什么先 translate】圆心 x 是个 "@uname+21" 表达式（名字宽只有宿主知道）。
+ * 宿主的 evalNum 只认 "@id±常数"，写不出 "@uname+21+14"。所以把原点搬到圆心，
+ * 其余全部写成纯数字偏移——Canvas 的当前矩阵会自动作用到 drawPath 上。
+ * 这也是模板 `ctx.translate` 思路的照搬。
+ */
+function xPushVerified(cmds, ax, y, r, badgeColor) {
+  cmds.push({ c: "save" });
+  cmds.push({ c: "translate", x: ax, y: y });
+  /* 徽章三色：gold（默认，金色渐变）/ blue（X 蓝）/ gray（灰）。
+   * 模板 drawVerified(x, y, r, colorName)。 */
+  if (badgeColor === "gold") {
+    cmds.push({ c: "fillStyle", grad: ["#f7d154", "#d18800"],
+                x0: -r, y0: -r, x1: r, y1: r });
+  } else {
+    cmds.push({ c: "fillStyle", v: badgeColor === "gray" ? "#829aab" : "#1d9bf0" });
+  }
+  cmds.push({ c: "beginPath" });
+  for (var i = 0; i < 16; i++) {
+    var a = i / 16 * Math.PI * 2, rad = (i % 2) ? r * 0.82 : r;
+    var px = Math.cos(a) * rad, py = Math.sin(a) * rad;
+    cmds.push({ c: i ? "lineTo" : "moveTo", x: px, y: py });
+  }
+  cmds.push({ c: "closePath" });
+  cmds.push({ c: "fill" });
+  cmds.push({ c: "strokeStyle", v: "#ffffff" });
+  cmds.push({ c: "lineWidth", v: r * 0.24 });
+  cmds.push({ c: "lineCap", v: "round" });
+  cmds.push({ c: "lineJoin", v: "round" });
+  cmds.push({ c: "beginPath" });
+  cmds.push({ c: "moveTo", x: -r * 0.42, y: r * 0.02 });
+  cmds.push({ c: "lineTo", x: -r * 0.1, y: r * 0.36 });
+  cmds.push({ c: "lineTo", x: r * 0.46, y: -r * 0.34 });
+  cmds.push({ c: "stroke" });
+  cmds.push({ c: "restore" });
+}
+
+/* ---- 六个互动图标：按新模板（10 套版）逐句译成绘制指令 ----
+ * 回复是胶囊气泡（上下平直、左右半圆），底部水平段走到近中心处直角转折、
+ * 竖直向下成尾巴尖，再斜边接回气泡右下；转帖是两个 L 形直角折线箭头；
+ * 喜欢爱心；浏览量四根参差竖柱；书签轮廓；分享三圆点连线。
+ * 24×24 坐标系，scale = size/24。 */
+function xPushIcon(cmds, kind, x, y, size, color) {
+  cmds.push({ c: "save" });
+  cmds.push({ c: "translate", x: x - size / 2, y: y - size / 2 });
+  cmds.push({ c: "scale", x: size / 24, y: size / 24 });
+  cmds.push({ c: "strokeStyle", v: color });
+  cmds.push({ c: "fillStyle", v: color });
+  cmds.push({ c: "lineWidth", v: 1.9 });
+  cmds.push({ c: "lineCap", v: "round" });
+  cmds.push({ c: "lineJoin", v: "round" });
+  cmds.push({ c: "beginPath" });
+  if (kind === 0) {                        // 回复：胶囊气泡，尾巴直角缺口镂空
+    cmds.push({ c: "lineJoin", v: "miter" });
+    cmds.push({ c: "moveTo", x: 9.7, y: 4.2 });
+    cmds.push({ c: "lineTo", x: 14.3, y: 4.2 });
+    cmds.push({ c: "arc", x: 14.3, y: 10.5, r: 6.3,
+                a0: -Math.PI / 2, a1: Math.PI * 50 / 180 });
+    cmds.push({ c: "lineTo", x: 11.1, y: 19.7 });
+    cmds.push({ c: "lineTo", x: 11.1, y: 16.8 });
+    cmds.push({ c: "lineTo", x: 9.7, y: 16.8 });
+    cmds.push({ c: "arc", x: 9.7, y: 10.5, r: 6.3,
+                a0: Math.PI / 2, a1: Math.PI * 3 / 2 });
+    cmds.push({ c: "closePath" });
+  } else if (kind === 1) {                 // 转帖：两个 L 形直角折线箭头
+    cmds.push({ c: "lineCap", v: "butt" });
+    cmds.push({ c: "lineJoin", v: "miter" });
+    cmds.push({ c: "lineWidth", v: 1.85 });
+    cmds.push({ c: "moveTo", x: 13.0, y: 18.4 });
+    cmds.push({ c: "lineTo", x: 7.5, y: 18.4 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 5.4, cpy: 18.4, x: 5.4, y: 16.3 });
+    cmds.push({ c: "lineTo", x: 5.4, y: 4.3 });
+    cmds.push({ c: "moveTo", x: 2.3, y: 8.6 });
+    cmds.push({ c: "lineTo", x: 5.4, y: 4.3 });
+    cmds.push({ c: "lineTo", x: 8.5, y: 8.6 });
+    cmds.push({ c: "moveTo", x: 11.0, y: 5.6 });
+    cmds.push({ c: "lineTo", x: 16.5, y: 5.6 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 18.6, cpy: 5.6, x: 18.6, y: 7.7 });
+    cmds.push({ c: "lineTo", x: 18.6, y: 19.7 });
+    cmds.push({ c: "moveTo", x: 15.5, y: 15.4 });
+    cmds.push({ c: "lineTo", x: 18.6, y: 19.7 });
+    cmds.push({ c: "lineTo", x: 21.7, y: 15.4 });
+  } else if (kind === 2) {                 // 喜欢：爱心轮廓
+    cmds.push({ c: "moveTo", x: 12, y: 20.3 });
+    cmds.push({ c: "bezierCurveTo", c1x: 6.2, c1y: 16.2, c2x: 3.2, c2y: 12.9,
+                x: 3.2, y: 9.4 });
+    cmds.push({ c: "bezierCurveTo", c1x: 3.2, c1y: 6.3, c2x: 5.4, c2y: 4.1,
+                x: 8.1, y: 4.1 });
+    cmds.push({ c: "bezierCurveTo", c1x: 9.7, c1y: 4.1, c2x: 11.2, c2y: 5,
+                x: 12, y: 6.3 });
+    cmds.push({ c: "bezierCurveTo", c1x: 12.8, c1y: 5, c2x: 14.3, c2y: 4.1,
+                x: 15.9, y: 4.1 });
+    cmds.push({ c: "bezierCurveTo", c1x: 18.6, c1y: 4.1, c2x: 20.8, c2y: 6.3,
+                x: 20.8, y: 9.4 });
+    cmds.push({ c: "bezierCurveTo", c1x: 20.8, c1y: 12.9, c2x: 17.8, c2y: 16.2,
+                x: 12, y: 20.3 });
+    cmds.push({ c: "closePath" });
+  } else if (kind === 3) {                 // 浏览量：四根参差竖柱
+    var bars = [[4.6, 12.4], [9.2, 4.6], [13.8, 14.8], [18.4, 10.2]];
+    for (var bi = 0; bi < bars.length; bi++) {
+      var b0 = bars[bi];
+      cmds.push({ c: "fillRect", x: b0[0] - 0.95, y: b0[1], w: 1.9, h: 20 - b0[1] });
+    }
+    cmds.push({ c: "restore" });
+    return;
+  } else if (kind === 4) {                 // 书签：轮廓，底部 V 形缺口
+    cmds.push({ c: "moveTo", x: 6.4, y: 20.6 });
+    cmds.push({ c: "lineTo", x: 6.4, y: 5.4 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 6.4, cpy: 3.4, x: 8.4, y: 3.4 });
+    cmds.push({ c: "lineTo", x: 15.6, y: 3.4 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 17.6, cpy: 3.4, x: 17.6, y: 5.4 });
+    cmds.push({ c: "lineTo", x: 17.6, y: 20.6 });
+    cmds.push({ c: "lineTo", x: 12, y: 16.4 });
+    cmds.push({ c: "closePath" });
+  } else {                                 // 分享：三圆点连线
+    cmds.push({ c: "moveTo", x: 8.1, y: 10.7 });
+    cmds.push({ c: "lineTo", x: 15.1, y: 7.1 });
+    cmds.push({ c: "moveTo", x: 8.1, y: 13.3 });
+    cmds.push({ c: "lineTo", x: 15.1, y: 16.9 });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: 5.8, y: 12, r: 2.8, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: 17.9, y: 5.6, r: 3.1, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: 17.9, y: 18.4, r: 3.1, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "restore" });
+    return;
+  }
+  cmds.push({ c: "stroke" });
+  cmds.push({ c: "restore" });
+}
+function xPushLogo(cmds, x, y, size, color) {
+  cmds.push({ c: "save" });
+  cmds.push({ c: "translate", x: x, y: y });
+  cmds.push({ c: "scale", x: size / 24, y: size / 24 });
+  cmds.push({ c: "fillStyle", v: color });
+  cmds.push({ c: "beginPath" });
+  xPushSvg(cmds, XC_LOGO);
+  cmds.push({ c: "fill" });
+  cmds.push({ c: "restore" });
+}
+
+/** 把 SVG 路径 d 展开成 moveTo/lineTo/closePath 命令（M m L l H h V v Z z）。 */
+function xPushSvg(cmds, d) {
+  var i = 0, cx = 0, cy = 0, sx = 0, sy = 0, cmd = "";
+  function skip() { while (i < d.length && (d[i] === " " || d[i] === "," || d[i] === "\n" || d[i] === "\t")) i++; }
+  function num() {
+    skip();
+    var st = i;
+    if (i < d.length && (d[i] === "-" || d[i] === "+")) i++;
+    var dot = false;
+    while (i < d.length && ((d[i] >= "0" && d[i] <= "9") || (d[i] === "." && !dot))) {
+      if (d[i] === ".") dot = true;
+      i++;
+    }
+    return i > st ? parseFloat(d.substring(st, i)) : 0;
+  }
+  function has() {
+    skip();
+    if (i >= d.length) return false;
+    var c = d[i];
+    return (c >= "0" && c <= "9") || c === "-" || c === "+" || c === ".";
+  }
+  while (true) {
+    skip();
+    if (i >= d.length) break;
+    if ((d[i] >= "A" && d[i] <= "Z") || (d[i] >= "a" && d[i] <= "z")) { cmd = d[i]; i++; }
+    else break;
+    if (cmd === "M" || cmd === "m") {
+      var first = true;
+      while (has()) {
+        if (cmd === "M") { cx = num(); cy = num(); } else { cx += num(); cy += num(); }
+        if (first) { cmds.push({ c: "moveTo", x: cx, y: cy }); sx = cx; sy = cy; first = false; }
+        else cmds.push({ c: "lineTo", x: cx, y: cy });
+      }
+    } else if (cmd === "L") {
+      do { cx = num(); cy = num(); cmds.push({ c: "lineTo", x: cx, y: cy }); } while (has());
+    } else if (cmd === "l") {
+      do { cx += num(); cy += num(); cmds.push({ c: "lineTo", x: cx, y: cy }); } while (has());
+    } else if (cmd === "H") {
+      do { cx = num(); cmds.push({ c: "lineTo", x: cx, y: cy }); } while (has());
+    } else if (cmd === "h") {
+      do { cx += num(); cmds.push({ c: "lineTo", x: cx, y: cy }); } while (has());
+    } else if (cmd === "V") {
+      do { cy = num(); cmds.push({ c: "lineTo", x: cx, y: cy }); } while (has());
+    } else if (cmd === "v") {
+      do { cy += num(); cmds.push({ c: "lineTo", x: cx, y: cy }); } while (has());
+    } else if (cmd === "z" || cmd === "Z") {
+      cmds.push({ c: "closePath" });
+      cx = sx; cy = sy;
+    } else break;
+  }
+}
+
+/**
+ * 正文排版：字号自动缩小 + 逐字折行 + 超限截断。
+ * 与宿主 PluginCanvasDrawer.fitText 同一套规则，所以插件算出的 textH 与宿主实际排的一致。
+ */
+function xcFit(text, maxW, maxH, start, minSize) {
+  var size = start;
+  var res;
+  while (size > minSize) {
+    res = xcWrap(text, maxW, size);
+    if (res.lines.length * size * 1.42 <= maxH) break;
+    size = Math.max(minSize, size - 2 * unitOf(maxW));
+  }
+  res = xcWrap(text, maxW, size);
+  var lh = size * 1.42;
+  /* 【取整要加容差】3 行 × 56.8 = 170.39999999999998，/56.8 得 2.99999…，
+   * floor 直接变成 2——字明明排得下却少一行，而且末尾平白多了个省略号。
+   * 宿主那侧的 fitText 是同一道除法，所以两边同加 1e-6。 */
+  var maxLines = Math.max(1, Math.floor(maxH / lh + 1e-6));
+  if (res.lines.length > maxLines) res.lines = res.lines.slice(0, maxLines);
+  return { size: size, lines: res.lines, lh: lh, h: res.lines.length * lh };
+}
+function unitOf(maxW) { return maxW > 1200 ? maxW / 1200 : 1; }
+function xcWrap(text, maxW, size) {
+  var out = [];
+  var paras = String(text || "").split("\n");
+  for (var i = 0; i < paras.length; i++) {
+    var line = "";
+    for (var j = 0; j < paras[i].length; j++) {
+      var ch = paras[i].charAt(j);
+      var closing = "\uff0c\u3002\u3001\uff1b\uff1a\uff1f\uff01\uff09\u3011\u300d\u300f\u2026\u00b7".indexOf(ch) >= 0;
+      if (xcTextW(line + ch, size) > maxW && line && !closing) {
+        out.push(line);
+        line = ch === " " ? "" : ch;
+      } else line += ch;
+    }
+    out.push(line);
+  }
+  return { lines: out };
 }
 
 /** pbs.twimg.com 的尺寸档：small 显示，orig 点按发 */
@@ -3208,6 +4917,9 @@ function xPanel(ctx, act, query) {
       }
       e0.push({ text: "⤓ 解析这条推文", commit: ACTION + JSON.stringify({ cmd: "x", go: 1, id: id }) });
     }
+    /* 【2.8.9 接入手动解析】解析历史原来只在「万能解析」首屏有一格，
+     * 用户从 .x 进来就再也回不到历史。现在每个入口都给一格。 */
+    e0.push({ text: "🕘 解析历史（72h）", commit: ACTION + JSON.stringify({ cmd: "ahist" }) });
     e0.push(backCell());
     return { type: "tabs", tabs: [{ label: "推文解析", body: { type: "grid", cols: 1, cells: e0 } }] };
   }
@@ -3217,37 +4929,65 @@ function xPanel(ctx, act, query) {
   var page = act.page == null ? 0 : act.page;
   var back = { cmd: "x", go: 1, id: id, page: page };
 
-  var rMeta = findResp(ctx, "xtmeta");
+  /* 【重试令牌】宿主把每轮响应**追加**进 netResponses，且 findResp 永远取
+   * 第一条（宿主 mergeNetResponses 与本文件 findResp）。所以「重试」如果
+   * 还叫 xtmeta，点多少次都拿回同一条旧响应——这正是「重试也没有用」的
+   * 另一半原因（另一半是 api 端真的死了）。每轮重试都换新 id
+   * （xtmeta-<令牌>），令牌随「↻ 重试」格子递增地挂在 act.tk 上。 */
+  var tk = trim(act.tk) || "0";
+  var idMeta = tk === "0" ? "xtmeta" : "xtmeta-" + tk;
+  var rMeta = findResp(ctx, idMeta);
+  /* 【2.8.9 历史加速】72h 内解析过同一条 → 把上次抓到的响应原样塞回
+   * netResponses，整条流程直接走「已抓到」分支：零请求、立刻出结果。
+   * 只在首轮（rMeta 尚无）且不是「重新抓」时生效——重抓（tk != 0）就是要
+   * 新 id 去拿新数据，绝不能被缓存挡回来。 */
+  if (!rMeta && tk === "0") {
+    var xRec = apCacheGet(ctx, "x", id);
+    if (xRec) {
+      apCacheInject(ctx, xRec);
+      rMeta = findResp(ctx, idMeta);
+    }
+  }
   // 不再有 "xtpic" 响应：缩略图改由宿主的 imageUrl 格子下载（理由同 Pixiv）
 
-  // ---- 阶段 1：取推文元数据 ----
+  // ---- 阶段 1：抓 fxtwitter 网页的 og 元数据 ----
+  /* api.fxtwitter.com 已死（多数推文稳定 404，见 FX_WEB 注释），改抓网页。
+   * 必须用 bot UA——浏览器 UA 会被 302 踢回 x.com，什么都拿不到。 */
   if (!rMeta) {
     return {
       type: "net",
       waiting: "正在取推文 " + id + "…",
       requests: [{
-        id: "xtmeta",
-        url: FXTWITTER + "/i/status/" + id,
+        id: idMeta,
+        url: FX_WEB + "/i/status/" + id,
         method: "GET",
         headers: {
-          "User-Agent": X_UA,
-          "Accept": "application/json"
+          "User-Agent": FX_BOT_UA,
+          "Accept": "text/html",
+          "Accept-Encoding": "identity"
         }
       }]
     };
   }
 
-  if (rMeta.status !== 200) return netFail(rMeta, "推文接口", back);
-
-  var tw = fxJson(rMeta);
+  var tw = xOgTweet(rMeta, id);
   if (!tw) {
-    return msgPanel(
-      "推文 " + id + " 取不到数据。\n可能是已删除、设为私密，或 ID 不存在。",
-      back, "推文解析"
-    );
+    /* 没拿到 og：要么请求失败（连接层/非 200），要么页面 200 但没有元数据
+     * （推文已删/受限）。两种都给「重试」格子，且递增 tk 换新 id——
+     * 下一轮 findResp 找的是新 id，不会再被旧响应挡住。 */
+    var nTk = String(Number(tk || "0") + 1);
+    var retryBack = { cmd: "x", go: 1, id: id, page: page, tk: nTk };
+    var why = rMeta.status === 200
+      ? "这条推文取不到数据：可能已删除、设为私密，或 ID 不存在。"
+      : "请求失败（HTTP " + rMeta.status + "）。可能是临时抽风，稍后再试。";
+    return {
+      type: "tabs", tabs: [{ label: "推文解析", body: { type: "grid", cols: 1, cells: [
+        { text: why, commit: "" },
+        { text: "↻ 重试", commit: ACTION + JSON.stringify(retryBack) },
+        backCell({ cmd: "x" })
+      ] } }]
+    };
   }
-
-  var body = xText(tw);
   var au = tw.author || {};
   var name = trim(au.name) || "（佚名）";
   var handle = trim(au.screen_name) || "";
@@ -3255,14 +4995,91 @@ function xPanel(ctx, act, query) {
   var videos = xVideos(tw);
   var total = photos.length;
 
-  /* ---- 阶段 2：渲染（不再每轮只取一张） ----
+  /* ---- 阶段 2：互动数 + 译文（与渲染解耦，失败只影响各自的格子）----
+   * 互动数：og 页里那个 owoembed 链接带「💬 84 🔁 4.5K ❤️ 51.0K 👁️ 618.0K」
+   *   这样的统计文案，互动数只有它这里有；
+   * 译文：谷歌翻译免费端点（POST——GET 形式全被 google.com/sorry 风控 302，
+   *   见 X_TRANS 注释）。
+   * 两者都可能失败：失败时对应格子不出现，正文照常显示原文，解析不算失败。 */
+  var body = xText(tw);
+  var owoUrl = tw._owo || "";
+  var idOwo = "xtowo" + (tk === "0" ? "" : "-" + tk);
+  var idTr = "xttr" + (tk === "0" ? "" : "-" + tk);
+  var rOwo = owoUrl ? findResp(ctx, idOwo) : null;
+  var stats = xStatFromOwo(rOwo);
+  // owo 给的是 "4.5K"/"51.0K" 这类展示串，卡片的互动行要数字——转回去再让
+  // xNumShort 统一格式化（51.0K → 51000 → 51K，可接受的舍入）。
+  if (stats) {
+    var toNum = function (s) {
+      var t = trim(String(s || ""));
+      var mm = t.match(/^([\d.]+)\s*([KkMm])/);
+      if (!mm) return parseInt(t, 10) || 0;
+      var n = parseFloat(mm[1]);
+      return Math.round(n * (mm[2].toUpperCase() === "M" ? 1000000 : 1000));
+    };
+    tw.replies = toNum(stats.replies);
+    tw.retweets = toNum(stats.retweets);
+    tw.likes = toNum(stats.likes);
+    tw.views = toNum(stats.views);
+  }
+// 正文以汉字开头就视为中文，不再翻（日文/英文等一律送翻）。
+  // 超长正文不送翻：端点实测 4500 字是上限，明知道会失败就别白占一轮。
+  // 【2.8.9 修「译文=原文」】旧判据只看首字符是不是汉字——日文正文常以
+  // 汉字开头（日本网友就是拿汉字写句子的），被误判成中文后整段跳过送翻，
+  // 卡片正文=原文，用户看到的就是「译文和原文一模一样」。
+  // 现在加平假名/片假名检测：正文里只要出现假名就是日文，必须送翻；
+  // 首字符是汉字且全文无假名才视为中文不翻。
+  var isJa = /[\u3040-\u30ff]/.test(body);
+  var needTr = !!body && (isJa || !/^[\u4e00-\u9fff]/.test(body)) && body.length <= X_TRANS_MAX;
+  var rTr = needTr ? findResp(ctx, idTr) : null;
+  var tr = xTrText(rTr);
+  /* 【2.8.9 译文校验】端点有时把原文原样返回（风控/语言判定成中文），
+   * 或者 lang 报 zh：这种「译文」等于原文，绝不能当成译文展示——
+   * 用户看到的就是「译文和原文一模一样」。同文或 zh 一律作废，回落原文。 */
+  if (tr && (tr.text === trim(body) || /^zh/i.test(String(tr.lang || "")))) tr = null;
+  /* 【卡片与说明文字用译文】翻译成功时，画成卡片的正文、图片/视频分享的
+   * 说明文字都用译文（结果页正文格仍是原文，可点按取回）；翻译失败或
+   * 本就是中文时回落原文，永不空串。 */
+  var cardText = (tr && tr.text) ? tr.text : body;
+
+  if ((owoUrl && !rOwo) || (needTr && !rTr)) {
+    var reqs2 = [];
+    if (owoUrl && !rOwo) {
+      reqs2.push({
+        id: idOwo,
+        url: owoUrl,
+        method: "GET",
+        headers: {
+          "User-Agent": FX_BOT_UA,
+          "Accept": "application/json",
+          "Accept-Encoding": "identity"
+        }
+      });
+    }
+    if (needTr && !rTr) {
+      reqs2.push({
+        id: idTr,
+        url: X_TRANS,
+        method: "POST",
+        headers: {
+          "User-Agent": X_UA,
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Accept-Encoding": "identity"
+        },
+        body: "sl=auto&tl=zh-CN&q=" + encodeURIComponent(xLatinize(body))
+      });
+    }
+    if (reqs2.length) {
+      return { type: "net", waiting: "正在取互动数据与译文…", requests: reqs2 };
+    }
+  }
+
+  /* ---- 阶段 3：渲染 ----
    *
    * 与 Pixiv 那处同一个道理：旧实现一轮一张，一条四图推文要看四轮。
    * 现在把缩略图交给 `imageUrl` 格子，宿主并行下载、不占 net 请求配额，
    * 一次就能铺满九张。pbs.twimg.com 不校验 Referer，所以不需要 imageRef。
    */
-
-  // ---- 阶段 3：渲染 ----
   /* 【结果页的排版：出处一行、正文一段、动作一块】
    *
    * 早先的顺序是「图 → 正文 → by 作者 → 时间」，一屏看下去是：
@@ -3276,7 +5093,10 @@ function xPanel(ctx, act, query) {
    */
   var cells = [];
   var link = xLink(id);
-  var when = xDateFmt(tw.created_at);
+  /* 【时间从推文号补】og 空壳页里没有时间，created_at 恒为空——
+   * 之前时间行整行不显示就是这个原因。推文号是 snowflake，自带毫秒时间戳，
+   * 所以拿它反推（见 xIdTime）。确实拿到 created_at 时优先用它。 */
+  var when = xDateFmt(tw.created_at) || xIdTime(id);
   var byline = name + (handle ? "  @" + handle : "");
 
   // 出处第一行：作者。点一下把「作者 + 链接」上屏（引用时最常用的两样）。
@@ -3308,19 +5128,24 @@ function xPanel(ctx, act, query) {
       // cap 让「直接发送」也带正文（宿主写进剪贴板），不必再回面板复制。
       commit: IMGURL + JSON.stringify({
         url: xFullUrl(ph.url),
-        cap: (body ? body + "\n\n" : "") + "—— " + name +
+        cap: (cardText ? cardText + "\n\n" : "") + "—— " + name +
           (handle ? " (@" + handle + ")" : "") + "\nhttps://x.com/i/status/" + id
       })
     });
   }
   if (total) cells.push({ text: "↑ 点图发原图", commit: "", span: 3 });
-
   // 正文：原样保留换行与空格——推文里的空行和连写空格都是作者排版。
   // 点这一格就是把正文上屏（commit 直接等于正文，不走 ACTION 重渲染）。
   //
   // 【为什么正文前面加一道空行】面板格子里的换行会原样显示，正文紧贴上一格
   // 「↑ 点图发原图」时读起来像同一段。加一个换行等于给它留一口气。
   if (body) cells.push({ text: body, commit: body, span: 3 });
+  /* 【译文层】needTr 且翻译成功才显示；失败或没送翻时这一层整个不出现，
+   * 正文保持原文——翻译是加菜不是主菜，绝不能因为它失败把原文顶掉。 */
+  if (tr) {
+    cells.push({ text: "🌐 译文：", commit: "", span: 3 });
+    cells.push({ text: tr.text, commit: tr.text, span: 3 });
+  }
 
   // 【作者/时间/链接已经挪到最上面那块了】这里不再重复「by 作者」「时间」：
   // 一屏里同一个信息出现两次，短的推文会变成「头一块 + 正文 + 又是作者」，
@@ -3332,7 +5157,7 @@ function xPanel(ctx, act, query) {
    * 用户在微信/相册/播放器里接着处理。X 的 GIF 其实是无声 mp4，一并走这条路。 */
   for (var v = 0; v < videos.length; v++) {
     var vd = videos[v];
-    var cap0 = body ? body + "\n\n" : "";
+    var cap0 = cardText ? cardText + "\n\n" : "";
     cap0 += "—— " + name + (handle ? " (@" + handle + ")" : "") + "\nhttps://x.com/i/status/" + id;
     cells.push({
       text: "⤴ 分享" + (vd.isGif ? "GIF" : "视频") + "（" + (v + 1) + "）",
@@ -3346,7 +5171,7 @@ function xPanel(ctx, act, query) {
   // 「分享这一屏的第 N 张」——每张图各自一个分享按钮太占地方（九张就九格），
   // 于是按当前屏给一个总按钮，指向这一屏的第一张；想发别的就点那张图直插。
   if (total) {
-    var cap = body ? body + "\n\n" : "";
+    var cap = cardText ? cardText + "\n\n" : "";
     cap += "—— " + name + (handle ? " (@" + handle + ")" : "") + "\nhttps://x.com/i/status/" + id;
     /* 【多图一次发走】宿主 IMGSHARE 现在认 urls 数组（ACTION_SEND_MULTIPLE），
      * 一条推文里的图可以打包成一条消息发出去，不用逐张点。只在多图时给这一格：
@@ -3366,7 +5191,7 @@ function xPanel(ctx, act, query) {
           }),
           span: 3
         });
-        cells.push({ text: "📋 复制说明文字（多图发送后粘贴）", commit: cap, span: 3 });
+        cells.push({ text: "📋 复制说明文字（多图发送后粘贴）", commit: CLIP + cap, span: 3 });
         /* 【说明文字的兜底】微信/QQ 收多图时不读 EXTRA_TEXT，发过去只有图没有字。
          * 宿主改不了接收端，但它现在会在拉起分享面板前把这段文字自动放进剪贴板
          * （见 shareFilesWithCaption），发完图直接粘贴即可。这一格保留，
@@ -3387,6 +5212,176 @@ function xPanel(ctx, act, query) {
     cells.push({ text: "⌨ 只取文字", commit: txt, span: 3 });
   }
 
+  /* 画成 X 卡片：把这条推文排成一张图。
+   *
+   * 【版式在插件、像素在宿主】插件沙箱没有 Canvas，但「卡片长什么样」本来就不是
+   * 宿主该知道的事。所以这里算好整张版式（配色、圆角、间距、配图网格、徽章位置）
+   * 产出一张「绘制指令表」，宿主只负责把指令翻译成像素（见宿主 PluginCanvasDrawer）。
+   * 宿主不认得「X 卡片」，它只认矩形/文字/线/路径/图片/裁剪。
+   */
+  /* 互动数据：四项 + 书签（模板现在是五项：评论/转发/喜欢/书签/分享）。
+   *
+   * 【缺项填 0 而不是整行丢掉】fxtwitter 的 views 经常不给（老推文、部分账户），
+   * 上一版「有一项取不到就整行不画」的后果是：绝大多数推文的卡片上根本没有
+   * 数据行——用户看到的就是「数据层不见了」。
+   * 但 views 现在是时间行的一部分（「96.4万 浏览」），不再进互动行。 */
+  var xcNum = function (v) { return xNumShort(v == null ? 0 : v) || "0"; };
+  // 【字段名是 retweets 不是 reposts】实测 api.fxtwitter.com 的响应里只有
+  // `retweets`（`reposts` 是 null），拿错字段会让转发数永远取不到。
+  var xcStats = {
+    reply: xcNum(tw.replies), repost: xcNum(tw.retweets),
+    like: xcNum(tw.likes), bookmark: xcNum(tw.bookmarks)
+  };
+  // 配图：最多 4 张，取原图地址（卡片要的是画质）。
+  /* 【纯视频推也要有图】没有配图时拿第一段视频的封面顶上——卡片画成
+   * 「像 X 帖子」，X 自己的卡片对视频帖显示的就是封面。封面已在
+   * xOgTweet 阶段挂进 videos[0].thumbnail_url（og:image 那份）。 */
+  var xcImgs = [];
+  for (var xk = 0; xk < photos.length && xk < 4; xk++) {
+    if (photos[xk] && photos[xk].url) xcImgs.push(xFullUrl(photos[xk].url));
+  }
+  if (!xcImgs.length && videos.length && videos[0] && videos[0].thumb) {
+    xcImgs.push(videos[0].thumb);
+  }
+  /* 参考宽高：单图按原比例定盒；多图在「完整显示」模式下也用它撑高格子
+     （首图宽高，fxtwitter 的 photo 实测带 width/height） */
+  var xcImgW = 0, xcImgH = 0;
+  if (photos.length && photos[0]) {
+    xcImgW = photos[0].width || 0;
+    xcImgH = photos[0].height || 0;
+  } else if (!photos.length && videos.length && videos[0] && videos[0].thumb) {
+    xcImgW = videos[0].width || 0;
+    xcImgH = videos[0].height || 0;
+  }
+  // 认证：实测 fxtwitter 把认证放在 author.verification.verified（顶层没有 verified 字段）
+  var xcVerified = !!(au.verification && au.verification.verified) || !!au.verified;
+  /* 时间行：模板要的是 4:55 · 2026年12月19日 · 96.4万 浏览。
+   * when 是 xDateFmt 的输出（"2026-12-18 14:01"），含时间与日期。
+   * 模板把「时间」与「日期」分两个 part（中间用 · ）、views 另带一个「浏览」。
+   * 把 when 按空格拆成两半：上半是确实时间，下半是日期。 */
+  var xcWhen = String(when || "");
+  /* xDateFmt 输出的是 "2026-12-18 14:01"（日期在前），模板要「4:55 · 2026年12月19日」
+   * （时间在前、日期中文年月日）。按空格拆开后反过来给，日期再转成中文格式。 */
+  var xcTime = "", xcDate = xcWhen;
+  var xcSp = xcWhen.indexOf(" ");
+  if (xcSp > 0) {
+    xcTime = xcWhen.slice(xcSp + 1);
+    var ymd = xcWhen.slice(0, xcSp).split("-");
+    xcDate = ymd.length === 3 ? (ymd[0] + "年" + parseInt(ymd[1], 10) + "月" + parseInt(ymd[2], 10) + "日") : xcWhen.slice(0, xcSp);
+  }
+  /* 【头像双保险】pbs.twimg.com 直连在很多网络下不通，图下载失败宿主 drawImage
+   * 就什么都不画。avatar 走原图，avatarAlt 走 wsrv.nl 图片代理（同一张图），
+   * xBuildCard 先画原图再画备用图，哪条通显示哪条，都不通还有渐变+首字兜底。 */
+  var xcAvatar = au.avatar_url || "";
+  var xcAvatarAlt = xcAvatar ? ("https://wsrv.nl/?url=" + xcAvatar.replace(/^https?:\/\//, "")) : "";
+  /* 【v3 模板新增字段】模板 HTML 的 opt：avatarShape（圆角方形默认/圆形）、
+   * badgeColor（gold/blue/gray 三色徽章）、showTranslation + translationText
+   * （「显示翻译」行，默认文案「显示翻译」）。设置项同名透传（xCardAvatarShape /
+   * xCardBadge / xCardTranslation），没配就是模板默认值，不填也不崩。 */
+  var xst = (ctx.config && ctx.config.settings) || ctx.settings || {};
+  /* 【switch 类型是字符串】宿主对 switch 项一律传字符串 "true"/"false"，
+   * 直接 `!!xst.xCardTranslation` 会把 "false" 也当真（非空串为真）。
+   * 这里显式比 "true"，只有确实开启才出「显示翻译」行。 */
+  var xcShowTrans = trim(xst.xCardTranslation) === "true";
+  /* 头像形状 / 徽章颜色有默认值：设置里没填（或值不认识）就用模板默认
+   * rounded / gold，不把空串传给 xBuildCard 去猜。 */
+  var xcShape = trim(xst.xCardAvatarShape) === "circle" ? "circle" : "rounded";
+  var xcBadge = trim(xst.xCardBadge);
+  if (xcBadge !== "blue" && xcBadge !== "gold" && xcBadge !== "gray") xcBadge = "gold";
+  /* 【模板面板的其余可调元素】互动行/时间行开关、多图铺排、画布宽度——
+   * 与模板的 showStats / hasTime / imageFit / width 滑条一一对应。 */
+  var xcShowStats = trim(xst.xCardStats) !== "false";   // switch 默认 true
+  var xcShowTime = trim(xst.xCardTime) !== "false";     // 同上
+  var xcImageFit = trim(xst.xCardImageFit) === "contain" ? "contain" : "cover";
+  /* 宽度：number 类型（宿主已按 min/max 钳制）。720–1600，与模板滑条同区间。
+   * 设置了且 >1080 就用设置值（此时不再跟随首图分辨率）；没设或 ≤1080
+   * 按首图宽自适应（≥1080 的原图不被降采样）。 */
+  var xcWSet = parseInt(trim(xst.xCardWidth), 10);
+  var xcCard = { name: name, handle: handle, verified: xcVerified,
+                 text: cardText, images: xcImgs, imageW: xcImgW, imageH: xcImgH,
+                 time: xcShowTime ? xcTime : "", date: xcShowTime ? xcDate : "",
+                 views: (xcShowTime && tw.views != null) ? xNumShort(tw.views) : "",
+                 stats: xcStats, avatar: xcAvatar, avatarAlt: xcAvatarAlt,
+                 avatarShape: xcShape,
+                 badgeColor: xcBadge,
+                 showTranslation: xcShowTrans,
+                 showStats: xcShowStats,
+                 imageFit: xcImageFit,
+                 translationText: "" };
+  /* 【只要一个尺寸】模板只传 width，高度完全由内容累加（作者行 + 正文行数
+   * + 配图高 + 时间行 + 互动行）。所以不再给「横版/方图」两个选项。 */
+  /* 【画布跟随图片分辨率】同 P 卡：原图动辄 2000+ 宽，恒 1080 画布等于降采样。
+   * 宽度取 max(1080, 首图宽)，封顶 2160（宿主 draw 上限）。
+   * 纯视频推没有 photos，改看视频封面的宽（og:video:width 那份）。 */
+  var xcFirstW = (photos[0] && photos[0].width) ||
+    ((videos.length && videos[0]) ? videos[0].width : 0) || 1080;
+  /* 宽度优先级：设置值（720–1600，宿主已钳制）> 首图宽自适应 > 1080。
+   * 模板的宽度滑条对应设置项 xCardWidth；设了就听用户的，哪怕比首图窄。 */
+  var xcCardW = (!isNaN(xcWSet) && xcWSet >= 720)
+    ? Math.min(1600, xcWSet)
+    : Math.min(2160, Math.max(1080, Math.round(xcFirstW)));
+  /* 【主题面板内即切】设置里的 xCardTheme 是缺省，act.theme 是本页的临时覆盖
+   * （点主题格 → ACTION 带 theme 重渲染 → 卡片按新主题重画，不跳设置页）。
+   * 合法性：只认 XC_THEME 里有的名字。 */
+  var xcTheme = (act && act.theme && XC_THEME[act.theme]) ? act.theme : xCardTheme(ctx);
+  var xcSpec = xBuildCard(xcCard, xcCardW, xcTheme);
+  /* 【十套主题各带一份完整指令表】预览页点色块要立刻换成本地画出来的那张。
+   *
+   * 【为什么不能只换颜色】「渐变」等主题不是同一版式换色：它们有渐变底
+   * （三段 LinearGradient + 两枚装饰圆）、整幅大 X 水印、更大更粗的正文、
+   * 正文阴影、半透明面板 + 投影、金边条……版式本身就不一样。只把
+   * fillStyle 的值换掉，出来的是一张纯蓝底普通卡片（用户实测：「渐变没有
+   * 这个效果」）。
+   *
+   * 所以十套都用 xBuildCard 生成，把「不是当前主题」的九份挂在 themes 上
+   * （当前那份就是 spec 自己，不再复制一遍）。宿主点色块直接换一份 spec
+   * 重画 —— 零请求、零插件往返。
+   *
+   * themeOrder / themeLabel 给宿主那排色块用：顺序与中文名都从插件来，
+   * 宿主不写死主题名单（以前写死了四套，加主题就得改宿主）。 */
+  xcSpec.theme = xcTheme;
+  /* 【主题键】告诉宿主：点色块后把选中的主题名写回这个设置键（xCardTheme）。
+   * 宿主会校验它在 manifest 声明白名单里才写，写完下次合成直接按它来。 */
+  xcSpec.themeKey = "xCardTheme";
+  /* 【其他可记住的设置项】预览页里主题行之外，再给宿主一份可点选项清单：
+   * 头像形状 / 徽章色 / 多图铺排 / 翻译行 / 互动行 / 时间行 / 宽度。
+   * 选项写作 "value|显示名"，宿主点一下即写回同名插件设置（走白名单校验），
+   * 下次合成直接按新值来 —— 「设置被记住」不再只限主题。 */
+  xcSpec.settingChips = [
+    { key: "xCardAvatarShape", label: "头像", options: ["rounded|圆角", "circle|圆形"] },
+    { key: "xCardBadge", label: "徽章", options: ["gold|金", "blue|蓝", "gray|灰"] },
+    { key: "xCardImageFit", label: "多图", options: ["cover|铺满", "contain|完整"] },
+    { key: "xCardTranslation", label: "翻译行", options: ["true|显示", "false|隐藏"] },
+    { key: "xCardStats", label: "互动行", options: ["true|显示", "false|隐藏"] },
+    { key: "xCardTime", label: "时间行", options: ["true|显示", "false|隐藏"] },
+    { key: "xCardWidth", label: "宽度", options: ["720|720", "1080|1080", "1280|1280", "1440|1440", "1600|1600"] }
+  ];
+  xcSpec.themeOrder = XC_THEME_ORDER.slice();
+  xcSpec.themeLabel = XC_THEME_LABEL;
+  xcSpec.themes = {};
+  for (var xoi = 0; xoi < XC_THEME_ORDER.length; xoi++) {
+    var xtn = XC_THEME_ORDER[xoi];
+    if (xtn === xcTheme) continue;
+    var xsp = xBuildCard(xcCard, xcCardW, xtn);
+    xsp.theme = xtn;
+    xcSpec.themes[xtn] = xsp;
+  }
+  /* 【2.8.10 设置立刻生效】预览页里点一个设置项（头像形状/多图铺排/宽度…）后，
+   * 宿主把这条 action 再送一遍，插件按新设置重算一份指令表，以 canvasSpec 返回；
+   * 宿主收到就重画预览 —— 点一下「多图：完整」，眼前这张立刻就是新样子，
+   * 不用等下次合成。响应走 2.8.9 存的解析缓存（apc），零网络请求。 */
+  xcSpec.recompose = { cmd: "x", go: 1, id: id, rc: 1 };
+  if (act.rc) return { canvasSpec: xcSpec };
+  cells.push({
+    text: "🖼 画成 X 卡片（" + xcSpec.width + "×" + xcSpec.height + "）",
+    commit: XCARD + JSON.stringify(xcSpec),
+    span: 3
+  });
+  /* 【主题格已撤】主题切换不再放结果页：结果页的任何 ACTION 重渲染都是
+   * 全新 ctx（宿主 netResponses 不跨点击保留），点一次主题 = og/owo/译文
+   * 整链重抓一遍。换色入口挪进「画成 X 卡片」的预览页（按钮行上方的主题
+   * 色块行，宿主 showPngPreview）：点色块 = 同一份指令表整体换色后本地重画，
+   * 零请求、零插件往返，也绝不触发送。 */
   // 翻屏条：按屏而非按张（理由同 Pixiv）
   if (pages > 1) {
     for (var p = 0; p < pages; p++) {
@@ -3400,16 +5395,38 @@ function xPanel(ctx, act, query) {
   }
   cells.push({
     text: "↻ 重新抓一次",
-    commit: ACTION + JSON.stringify({ cmd: "x", go: 1, id: id, page: page }),
+    // 令牌递增：宿主只追加响应不覆盖，旧 id 永远被 findResp 命中；
+    // 不换 id 的话「重新抓」抓回来的还是旧数据。
+    commit: ACTION + JSON.stringify({ cmd: "x", go: 1, id: id, page: page, tk: String(Number(tk || "0") + 1) }),
     span: 3
   });
-  cells.push(backCell());
-
+  // 返回上一级（推文解析入口），不是主菜单：掉回首页等于把解析结果扔了
+  cells.push(backCell({ cmd: "x" }));
+  /* 【2.8.9 手动解析入历史】用户在面板里手动解析成功的推文，与后台自动解析
+   * 走同一份 72h 储存（k:"ap"）：结果页模型带一条 autoStore（宿主渲染前执行、
+   * reRender=false 不打断当前页），把这条作品按与宿主 writeRecord 相同的字段
+   * push 进 store.json。摘要格式与 autoParseProbe 的 X 分支一致。 */
+  var apSum = name + (handle ? " (@" + handle + ")" : "");
+  var apBrief = String(cardText || body || "").replace(/\s+/g, " ").trim();
+  if (apBrief.length > 80) apBrief = apBrief.slice(0, 80) + "…";
+  if (apBrief) apSum += "：" + apBrief;
+  else if (xcImgs.length) apSum += " · " + xcImgs.length + " 张图";
+  var apItem = { k: "ap", site: "x", id: id, ts: Date.now(),
+                 sum: apSum.slice(0, 200), url: "https://x.com/i/status/" + id };
+  /* 【2.8.9 顺手存解析缓存】把这一轮拿到的 og / 互动 / 译文响应一起存进
+   * store（k:"apc"）：下次再看同一条，apCacheGet 把它们塞回 netResponses，
+   * 直接走「已抓到」分支，零请求出结果。太大（>160KB）就不存，免得
+   * store.json 被整份注入每一轮时拖慢。 */
+  /* 【2.8.10 译文不进缓存】旧版把空译文（[[""]]）也存进了 apc，之后 72h 内
+   * findResp 永远命中那条空响应 → 译文一直「没有」。译文只占一次请求，
+   * 重抓即可，不进缓存就不存在这条毒缓存。 */
+  var xCache = apCacheRec("x", id, [rMeta, rOwo]);
   return {
     type: "tabs",
+    autoStore: apStoreCommit(ctx, apItem, xCache),
     tabs: [{
       label: "推文 " + id,
-      body: { type: "grid", cols: 3, cells: cells }
+body: { type: "grid", cols: 3, cells: cells }
     }]
   };
 }
@@ -3607,6 +5624,10 @@ function tagIndex() {
 
 var _RE_KANA = /[\u3040-\u30ff]/;
 var _RE_ASCII_WORD = /^[A-Za-z][A-Za-z0-9 '\-]*$/;
+/* booru 的规范写法带下划线（blue_archive / zenless_zone_zero），而 _RE_ASCII_WORD
+   不含下划线，拿它筛别名会把唯一在站上存在的写法剔掉，只剩空格别名。
+   这个正则专门给 booru 挑下划线写法用。 */
+var _RE_ASCII_TAG = /^[A-Za-z][A-Za-z0-9 '_\-]*$/;
 var _RE_ASCII_ANY = /^[\x20-\x7e]+$/;
 
 /** 整理成 booru 认的 tag：小写、空格换下划线、去掉引号（连字符保留，k-on 是合法 tag）*/
@@ -3657,16 +5678,23 @@ function mapTagOne(word, site) {
        真正有内容的是 cat_ears。词典里两写法常常并排存在（"cat ear"/"cat ears"），
        取第一个就会取到那个没人用的单数。所以这里做一遍「单数在表、复数也在表
        就选复数」的择优，比让用户看到空结果强。 */
-    var asciiFirst = "", asciiPlural = "";
+    var asciiFirst = "", asciiPlural = "", tagUnder = "", tagUnderPlural = "";
     for (i = 0; i < c.length; i++) {
-      if (!_RE_ASCII_WORD.test(c[i]) || c[i].replace(/[^A-Za-z]/g, "").length < 2) continue;
-      if (!asciiFirst) asciiFirst = c[i];
-      // 结尾带 s 且去掉 s 之后的写法也在这一行里 → 它是「单数+复数」成对出现，选复数
-      if (/[a-z]s$/i.test(c[i]) && c.indexOf(c[i].replace(/s$/i, "")) >= 0) {
-        asciiPlural = c[i];
-        break;
+      var cw = c[i];
+      if (!_RE_ASCII_TAG.test(cw) || cw.replace(/[^A-Za-z]/g, "").length < 2) continue;
+      if (!asciiFirst) asciiFirst = cw;
+      var cPlural = /[a-z]s$/i.test(cw) && c.indexOf(cw.replace(/s$/i, "")) >= 0;
+      // 带下划线的才是 booru 的规范写法（blue_archive / zenless_zone_zero）：
+      // 没下划线的空格别名在 booru 上多半是 0 条（zenless → 0，zenless_zone_zero
+      // → 134960），所以下划线写法必须压过空格写法，不能被先到先得挤掉。
+      if (cw.indexOf("_") >= 0) {
+        if (!tagUnder) tagUnder = cw;
+        if (cPlural) tagUnderPlural = cw;
       }
+      if (cPlural && !asciiPlural) asciiPlural = cw;
     }
+    if (tagUnderPlural) return booruTag(tagUnderPlural);
+    if (tagUnder) return booruTag(tagUnder);
     if (asciiPlural) return booruTag(asciiPlural);
     if (asciiFirst) return booruTag(asciiFirst);
     return w;  // 整行没有 ASCII 写法（纯日文角色名）：原样，至少不崩
@@ -3750,6 +5778,18 @@ function mapTags(s, site) {
   var idx = tagIndex().idx;
   i = 0;
   while (i < toks.length) {
+    /* 【手写表先于大盘词典】多词输入里也要让人工验过的写法生效：
+       「崩坏星穹铁道 猫耳」拆成两个词，前一个在词典里是 0 条的 star_rail，
+       在手写表里是实测有图的 honkai:_star_rail。所以每个词位先查手写表，
+       命中就直接采信、前进一格（booru/wallhaven；pixiv 的日文写法仍交给词典）。 */
+    if (site !== "pixiv") {
+      var pOne = presetTag(toks[i], site);
+      if (pOne) {
+        if (out.indexOf(pOne) < 0) out.push(pOne);
+        i++;
+        continue;
+      }
+    }
     var hitEnd = -1;
     // 最长优先：i..j 拼起来查表，j 从最末尾往回缩，第一个命中就是最长的
     for (j = toks.length; j > i; j--) {
@@ -3977,7 +6017,11 @@ var SOURCES = {
             full: "",
             w: p.image_width || 0,
             h: p.image_height || 0,
-            fav: p.fav_count == null ? null : p.fav_count
+            fav: p.fav_count == null ? null : p.fav_count,
+            /* 卡片用的元数据：作品页链接 + 作者 + 标签 */
+            pageUrl: p.id ? (_R.dan + "/posts/" + p.id) : "",
+            author: p.tag_string_artist || "",
+            tags: String(p.tag_string_general || "").split(/\s+/).filter(function (x) { return !!x; }).slice(0, 8)
           });
         }
         return out;
@@ -4075,7 +6119,10 @@ var SOURCES = {
             full: x.path,
             w: x.dimension_x || 0,
             h: x.dimension_y || 0,
-            fav: x.favorites == null ? null : x.favorites
+            fav: x.favorites == null ? null : x.favorites,
+            /* 卡片元数据：作品页链接 + 主色当标签（搜索接口不给 tags） */
+            pageUrl: x.id ? ("https://wallhaven.cc/w/" + x.id) : "",
+            tags: (x.colors || []).slice(0, 4)
           });
         }
         return out;
@@ -4110,9 +6157,11 @@ var SOURCES = {
    * 【广告位】data[] 里会混 {isAdContainer:true} 的空条目（没有 id/url），
    * 解析时按有没有 id 过滤——不是按位置跳，广告位可能出现在任何一格。
    *
-   * 【分级】搜索接口认 mode=safe / all / r18：safe 只回 xRestrict=0；
-   * all 与 r18 匿名访问时实测仍只回 xRestrict=0（站方按登录态限制），
-   * 所以这里只写 safe，不写拿不到东西的参数。
+   * 【分级】搜索接口认 mode=safe / all / r18：safe 只回 xRestrict=0。
+   * 要拿 R-18 得同时有：① 携带登录 Cookie（PHPSESSID）；② 账号在 pixiv
+   * 「閲覧制限」(pixiv.net/settings/viewing) 里把 R-18 两档打开——不打开时
+   * 站方整页 403，参数怎么写都没用。所以 listUrl 里 mode 按
+   * 「nsfwMode 放行 且 有 Cookie」决定用 all，否则 safe。
    */
   "pixiv": {
     name: "pixiv",
@@ -4151,10 +6200,18 @@ var SOURCES = {
            实际只在 1~10 页（lastPage 上限）里取，取不到就回第 1 页。 */
         var p = page > 0 && page <= 10 ? page : 1;
         var w = encodeURIComponent(cat.tag || "女の子");
-        /* order=date_d 是最新在前；mode=safe 是分级（见上面说明）；
-           s_mode=s_tag 表示「按 tag 精确匹配」，比 s_tag_full 更贴标签语义。 */
+        /* order=date_d 是最新在前；s_mode=s_tag 表示「按 tag 精确匹配」。
+         *
+         * 【mode 由分级档 + 登录态决定，不再写死 safe】
+         * mode=safe 只回 xRestrict=0（全年龄）。要拿到 R-18 得同时满足两件事：
+         *   ① 请求带登录 Cookie（PHPSESSID）——本站按登录态分级；
+         *   ② 账号在 pixiv「閲覧制限」里把 R-18 打开（否则站方整页挡，见 05 的 403 分支）。
+         * 所以「允许成人档（nsfwMode=allow/off）且真的带了 Cookie」时才换 mode=all；
+         * 其余一律 safe——没 Cookie 写 all 也只是白写（实测仍只回 xRestrict=0）。 */
+        var allow = _NSFW_ALLOW && !!cookieFor("www.pixiv.net");
+        var md = allow ? "all" : "safe";
         return _R.px + "/ajax/search/artworks/" + w +
-          "?word=" + w + "&order=date_d&mode=safe&p=" + p + "&s_mode=s_tag";
+          "?word=" + w + "&order=date_d&mode=" + md + "&p=" + p + "&s_mode=s_tag";
       }
     },
     parse: {
@@ -4182,7 +6239,24 @@ var SOURCES = {
             full: full,
             w: x.width || 0,
             h: x.height || 0,
-            fav: null
+            fav: null,
+            /* 卡片元数据：作品页 + 标题 + 作者（搜索接口都有） */
+            pageUrl: "https://www.pixiv.net/artworks/" + x.id,
+            title: String(x.title || ""),
+            author: String(x.userName || ""),
+            /* 标签：搜索结果的 tags 是字符串数组（有的版本是 {tag} 对象），
+               压平成字符串给卡片用；拿不到就给空数组，pBuildCard 会跳过标签行。 */
+            tags: (function () {
+              var rt = x.tags || [];
+              var out = [];
+              for (var rti = 0; rti < rt.length && out.length < 8; rti++) {
+                var v = rt[rti];
+                if (typeof v === "string") { if (v) out.push(v); }
+                else if (v && v.tag) out.push(String(v.tag));
+              }
+              return out;
+            })(),
+            pageCount: Number(x.pageCount) || 0
           });
         }
         return out;
@@ -4263,7 +6337,10 @@ var SOURCES = {
             full: "",
             w: p.width || p.sample_width || 0,
             h: p.height || p.sample_height || 0,
-            fav: p.score == null ? null : p.score
+            fav: p.score == null ? null : p.score,
+            pageUrl: p.id ? (_R.yd + "/post/show/" + p.id) : "",
+            author: String(p.author || ""),
+            tags: String(p.tags || "").split(/\s+/).filter(function (x) { return !!x; }).slice(0, 8)
           });
         }
         return out;
@@ -4335,7 +6412,9 @@ var SOURCES = {
             full: "",
             w: p.width || 0,
             h: p.height || 0,
-            fav: p.score == null ? null : p.score
+            fav: p.score == null ? null : p.score,
+            pageUrl: p.id ? (_R.sb + "/index.php?page=post&s=view&id=" + p.id) : "",
+            tags: String(p.tags || "").split(/\s+/).filter(function (x) { return !!x; }).slice(0, 8)
           });
         }
         return out;
@@ -4397,8 +6476,8 @@ var KW_TABS = [
   {
     label: "题材",
     words: [
-      "原创", "女孩子", "女仆", "泳装", "制服", "和服", "浴衣", "旗袍", "婚纱",
-      "睡衣", "眼镜", "长发", "短发", "银发", "双马尾", "猫耳", "兔耳", "兽耳",
+      "原创", { n: "女孩子", b: "1girl", p: "女の子" }, "女仆", "泳装", "制服", "和服", "浴衣", "旗袍", "婚纱",
+      "睡衣", "眼镜", "长发", "短发", { n: "银发", b: "grey_hair", p: "銀髪" }, "双马尾", "猫耳", "兔耳", "兽耳",
       /* 下面这些词词典没收录，但站上都是真实且高产的 tag，直接给写法 */
       { n: "JK", b: "school_uniform", p: "制服" },
       { n: "水手服", b: "serafuku", p: "セーラー服" },
@@ -4420,21 +6499,21 @@ var KW_TABS = [
   {
     label: "作品",
     words: [
-      "原神", "碧蓝档案", "明日方舟", "崩坏星穹铁道", "绝区零", "鸣潮",
-      "碧蓝航线", "Fate", "VTuber", "孤独摇滚", "间谍过家家", "赛马娘",
-      "兽娘动物园", "最终幻想", "尼尔", "少女前线", "鬼灭之刃",
+      "原神", "碧蓝档案", "明日方舟", { n: "崩坏星穹铁道", b: "honkai:_star_rail", p: "崩壊:スターレイル" }, "绝区零", "鸣潮",
+      "碧蓝航线", { n: "Fate", b: "fate_(series)", p: "Fate" }, "VTuber", "孤独摇滚", { n: "间谍过家家", b: "spy_x_family", p: "SPY×FAMILY" }, "赛马娘",
+      "兽娘动物园", { n: "最终幻想", b: "final_fantasy", p: "ファイナルファンタジー" }, "尼尔", { n: "少女前线", b: "girls'_frontline", p: "ドールズフロントライン" }, { n: "鬼灭之刃", b: "kimetsu_no_yaiba", p: "鬼滅の刃" },
       "咒术回战", "电锯人", "我推的孩子",
       /* 热门但对照表里没有（或首列写法不好搜）的，给准写法 */
       { n: "初音未来", b: "hatsune_miku", p: "初音ミク" },
       { n: "东方", b: "touhou", p: "東方project" },
       { n: "宝可梦", b: "pokemon", p: "ポケモン" },
       { n: "塞尔达", b: "zelda", p: "ゼルダの伝説" },
-      { n: "LoveLive", b: "love_live", p: "ラブライブ" },
+      { n: "LoveLive", b: "love_live!", p: "ラブライブ" },
       { n: "偶像大师", b: "idolmaster", p: "アイドルマスター" },
       { n: "蔚蓝档案", b: "blue_archive", p: "ブルーアーカイブ" },
-      { n: "胜利女神", b: "goddess_of_victory", p: "勝利の女神" },
+      { n: "胜利女神", b: "goddess_of_victory:_nikke", p: "勝利の女神:NIKKE" },
       { n: "无职转生", b: "mushoku_tensei", p: "無職転生" },
-      { n: "孤独摇滚", b: "bocchi_the_rock", p: "ぼっち・ざ・ろっく" },
+      { n: "孤独摇滚", b: "bocchi_the_rock!", p: "ぼっち・ざ・ろっく!" },
       { n: "莉可丽丝", b: "lycoris_recoil", p: "リコリス・リコイル" },
       { n: "更衣人偶", b: "bisque_doll", p: "その着せ替え人形" },
       { n: "摇曳露营", b: "yuru_camp", p: "ゆるキャン" },
@@ -4454,7 +6533,7 @@ var KW_TABS = [
       "巨乳", "爆乳", "萝莉", "天使", "恶魔", "精灵", "巫女", "修女",
       "护士", "军装", "西装", "裸足",
       /* 下面这些是 booru 上最典型的一批 tag，中文语境也常有人搜 */
-      { n: "兽人", b: "kemonomimi", p: "ケモミミ" },
+      { n: "兽人", b: "furry", p: "ケモノ" },
       { n: "眼罩", b: "eyepatch", p: "眼帯" },
       { n: "面具", b: "mask", p: "仮面" },
       { n: "绷带", b: "bandages", p: "包帯" },
@@ -4476,7 +6555,7 @@ var KW_TABS = [
     label: "场景",
     words: [
       "风景", "天空", "云", "海", "雨", "花", "樱花", "夜", "黄昏",
-      "森林", "雪", "街", "室内", "水", "火",
+      "森林", "雪", "街", { n: "室内", b: "indoors", p: "室内" }, "水", "火",
       { n: "星空", b: "starry_sky", p: "星空" },
       { n: "夕阳", b: "sunset", p: "夕焼け" },
       { n: "海滩", b: "beach", p: "海辺" },
@@ -4611,6 +6690,12 @@ function resolveTag(item, site) {
      手打路径就永远补不上「白丝→white_pantyhose」这种词典没有的词。
      所以这里统一再查一次补表（presetTag 按归一化词查，命中就给写法）。 */
   if (!preset) preset = presetTag(disp, site);
+  /* 【手写写法优先于大盘词典】KW_TABS 的 b 字段是摸过站上真实 tag 才写的；
+     而大盘词典（data.json）里有一批已被站方废弃的 0 条 tag（jk、ol、knee_highs、
+     miku、imas、eva、conan、star_rail ...）。实测这些词走词典全是空结果，
+     而手写 b（school_uniform、office_lady、thighhighs、hatsune_miku…）都有图。
+     所以 booru/wallhaven 一旦命中手写表就直接采信，不再让词典改掉它。 */
+  if (preset && site !== "pixiv") return preset;
   var viaDict = mapTags(disp, site);
   /* 【逐个词检查，不能整串判断】mapTags 已经按空格/逗号拆好词并逐词映射过，
      它输出的是一串 tag。问题在于：它只认大盘词典，遇到「白丝」这种词典没
@@ -4663,7 +6748,7 @@ var HIST_MAX = 15;
 /** 读 store 里属于「搜索历史」的那些条目（旧→新） */
 function histList(ctx) {
   var out = [];
-  var s = ctx && ctx.store;
+  var s = ctx && ((ctx.config && ctx.config.store) || ctx.store);
   var arr = [];
   if (Array.isArray(s)) arr = s;
   else if (s && typeof s.length === "number") {
@@ -4722,7 +6807,7 @@ function histNextList(ctx, word, urlBySrc) {
 /** 清空搜索历史：只清 kw 条目，保留 store 里其他类型的数据 */
 function histClearCommitAll(ctx) {
   var keep = [];
-  var s = ctx && ctx.store;
+  var s = ctx && ((ctx.config && ctx.config.store) || ctx.store);
   var arr = [];
   if (Array.isArray(s)) arr = s;
   else if (s && typeof s.length === "number") {
@@ -4772,6 +6857,239 @@ function picReq(id, url, referer, src) {
  * 只是画质不如原图——不因为丢一次内存就把整条链断掉。
  */
 var _PLAN = {};
+/* ═════════ 图片卡片（定向抓取自有版式） ═════════
+ * 【为什么不复用 Pixiv 卡片】P 卡是「头像 + 标题 + 作者 + 主图 + 标签胶囊 + 出处」
+ * 的作品页版式，数据来自 pixiv 的 artwork JSON（作者、标题、pageCount、标签都齐）。
+ * 定向抓取手上只有「图本身 + 来源站 + 分类」——没有作者也没有作品标题，硬套 P 卡
+ * 只会得到一排空壳字段，再叠一块按 16:9 猜出来的主图框：图是竖的就被 letterbox
+ * 撑出上下大片留白（用户: 「空白加大了」）。
+ *
+ * 这里的版式只画数据真有的东西：**图（真实宽高） + 一条底部信息条**。
+ * 宽高是从缩略图字节头里读出来的（gImgDims），所以卡片高度 = 图的实际比例，
+ * 不再猜 16:9，也就没有留白。读不到宽高时才退回 4:5 的竖图盒，并用 cover
+ * 裁切（裁切不留白）。
+ */
+var G_CARD = { outer: "#0b0b0e", panel: "#16161a", ink: "#ecedf2", sub: "#9a9aa8", dim: "#66667a", line: "#2a2a33" };
+
+/** base64 头部解码（只看前 n 字节：解析宽高够用了） */
+function gB64Head(b64, n) {
+  if (!G_CARD._map) {
+    var M = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var m = {};
+    for (var i = 0; i < M.length; i++) m[M.charAt(i)] = i;
+    G_CARD._map = m;
+  }
+  var map = G_CARD._map;
+  var out = [], acc = 0, bits = 0;
+  for (var j = 0; j < b64.length && out.length < n; j++) {
+    var ch = b64.charAt(j);
+    if (ch === "=") break;
+    var v = map[ch];
+    if (v === undefined) continue;
+    acc = (acc << 6) | v; bits += 6;
+    if (bits >= 8) { bits -= 8; out.push((acc >> bits) & 255); }
+  }
+  return out;
+}
+
+/** 从图片字节头读真实宽高。认 png / jpeg / gif / webp，认不出返回 null。 */
+function gImgDims(b64) {
+  if (!b64) return null;
+  var b = gB64Head(b64, 4096);
+  var n = b.length;
+  if (n < 24) return null;
+  // PNG
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+    var pw = ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]) >>> 0;
+    var ph = ((b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]) >>> 0;
+    return (pw && ph) ? { w: pw, h: ph } : null;
+  }
+  // GIF
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) {
+    var gw = b[6] | (b[7] << 8), gh = b[8] | (b[9] << 8);
+    return (gw && gh) ? { w: gw, h: gh } : null;
+  }
+  // JPEG：扫 SOF 段
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    var i = 2;
+    while (i + 9 < n) {
+      if (b[i] !== 0xff) { i++; continue; }
+      var mk = b[i + 1];
+      if (mk === 0xd8 || mk === 0x01 || (mk >= 0xd0 && mk <= 0xd7)) { i += 2; continue; }
+      var len = (b[i + 2] << 8) | b[i + 3];
+      if (mk >= 0xc0 && mk <= 0xcf && mk !== 0xc4 && mk !== 0xc8 && mk !== 0xcc) {
+        var jh = (b[i + 5] << 8) | b[i + 6];
+        var jw = (b[i + 7] << 8) | b[i + 8];
+        return (jw && jh) ? { w: jw, h: jh } : null;
+      }
+      if (len < 2) break;
+      i += 2 + len;
+    }
+    return null;
+  }
+  // WEBP
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
+    if (b[12] === 0x56 && b[13] === 0x50 && b[14] === 0x38 && b[15] === 0x58) {
+      var vw = 1 + (b[24] | (b[25] << 8) | (b[26] << 16));
+      var vh = 1 + (b[27] | (b[28] << 8) | (b[29] << 16));
+      return (vw && vh) ? { w: vw, h: vh } : null;
+    }
+    if (b[12] === 0x56 && b[13] === 0x50 && b[14] === 0x38 && b[15] === 0x20 && n > 30) {
+      var lw = (b[26] | (b[27] << 8)) & 0x3fff;
+      var lh = (b[28] | (b[29] << 8)) & 0x3fff;
+      return (lw && lh) ? { w: lw, h: lh } : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * 定向抓取图片卡片：图 + 底部信息条。
+ *
+ * card = { image, imageRef, imageW, imageH, site, title, link }
+ *   site  「动漫 · danbooru」这类来源签名（左下）
+ *   title 分类名或关键词（跟在来源后面）
+ *   link  列表页地址（右下，可空）
+ */
+function gBuildCard(card, W) {
+  W = Math.max(320, Math.round(W || 1080));
+  var s = W / 1080;
+  var t = G_CARD;
+  var cmds = [];
+  var site = String(card.site || "");
+  var category = String(card.category || "");
+  var title = String(card.title || "");
+  var author = String(card.author || "");
+  var allTags = card.tags || [];
+  var link = String(card.link || "");
+  var outer = 12 * s, panelW = W - 2 * outer, padX = 26 * s;
+  var contentW = panelW - 2 * padX, padY = 20 * s;
+  var hasImg = !!card.image;
+  /* ---- 版式 token ---- */
+  var titleS = 30 * s, authorS = 23 * s, tagS = 20 * s, footS = 22 * s;
+  var titleLH = titleS * 1.32, authorLH = authorS * 1.3;
+  var headH = title ? (titleLH + (author ? 4 * s + authorLH : 0)) : 0;
+  var gapHead = 16 * s, gapTags = 14 * s, footPadTop = 16 * s, footPadBottom = 18 * s;
+  var footH = footS * 1.3;
+  var tagChipH = tagS * 1.35 + 6 * s * 2;
+  var tagGapX = 8 * s;
+  /* ---- 标签行：一行内能放几个放几个（放不下的就丢掉，不折第二行）---- */
+  var tagRow = [], tagRowW = 0;
+  for (var tg = 0; tg < allTags.length && tagRow.length < 6; tg++) {
+    var one = String(allTags[tg] || "").replace(/_/g, " ").trim();
+    if (!one) continue;
+    var cw = xcTextW(one, tagS) + 14 * s * 2;
+    if (cw > contentW) continue;
+    var nextW = tagRowW + (tagRow.length ? tagGapX : 0) + cw;
+    if (nextW > contentW) break;
+    tagRow.push({ text: one, w: cw });
+    tagRowW = nextW;
+  }
+  var tagsH = tagRow.length ? tagChipH : 0;
+  /* 主图：用真实宽高；读不到才退 4:5 竖图盒并用 cover 裁切（不留白） */
+  var iw = Number(card.imageW) || 0, ih = Number(card.imageH) || 0;
+  var known = iw > 0 && ih > 0;
+  if (!known) { iw = 4; ih = 5; }
+  var mediaH = contentW * ih / iw;
+  var maxH = contentW * 2.4;            // 超长图截到 2.4 倍宽，避免一张卡撑成 4000px
+  var clipped = false;
+  if (mediaH > maxH) { mediaH = maxH; clipped = true; }
+  var fit = (known && !clipped) ? "contain" : "cover";
+  var panelH = padY
+    + (headH ? headH + gapHead : 0)
+    + (hasImg ? mediaH : 0)
+    + (tagsH ? gapTags + tagsH : 0)
+    + footPadTop + footH + footPadBottom;
+  var H = Math.round(panelH + 2 * outer);
+  panelH = H - 2 * outer;
+  cmds.push({ c: "clearRect", x: 0, y: 0, w: W, h: H });
+  cmds.push({ c: "fillStyle", v: t.outer });
+  cmds.push({ c: "fillRect", x: 0, y: 0, w: W, h: H });
+  var panelX = outer, panelY = outer;
+  cmds.push({ c: "fillStyle", v: t.panel });
+  xPushRR(cmds, panelX, panelY, panelW, panelH, 22 * s);
+  cmds.push({ c: "fill" });
+  var x = panelX + padX, y = panelY + padY;
+  /* ---- 标题 / 作者（有才画）---- */
+  if (headH) {
+    cmds.push({ c: "textAlign", v: "left" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    cmds.push({ c: "fillStyle", v: t.ink });
+    cmds.push({ c: "font", size: titleS, bold: true });
+    cmds.push({ c: "fillText", text: title, x: x, y: y + titleLH * 0.55, maxW: contentW });
+    if (author) {
+      cmds.push({ c: "fillStyle", v: t.sub });
+      cmds.push({ c: "font", size: authorS, bold: false });
+      cmds.push({ c: "fillText", text: author, x: x, y: y + titleLH + 4 * s + authorLH * 0.55,
+                  maxW: contentW });
+    }
+    y += headH + gapHead;
+  }
+  /* ---- 图 ---- */
+  if (hasImg) {
+    cmds.push({ c: "save" });
+    xPushRR(cmds, x, y, contentW, mediaH, 18 * s);
+    cmds.push({ c: "clip" });
+    cmds.push({ c: "fillStyle", v: t.outer });
+    cmds.push({ c: "fillRect", x: x, y: y, w: contentW, h: mediaH });
+    cmds.push({ c: "drawImage", url: card.image, x: x, y: y, w: contentW, h: mediaH,
+                fit: fit, ref: card.imageRef || "" });
+    cmds.push({ c: "restore" });
+    y += mediaH;
+  }
+  /* ---- 标签胶囊（有才画）---- */
+  if (tagRow.length) {
+    y += gapTags;
+    var tcx = x;
+    cmds.push({ c: "textBaseline", v: "middle" });
+    for (var tr = 0; tr < tagRow.length; tr++) {
+      var item = tagRow[tr];
+      cmds.push({ c: "fillStyle", v: t.tagBg });
+      xPushRR(cmds, tcx, y, item.w, tagChipH, tagChipH / 2);
+      cmds.push({ c: "fill" });
+      cmds.push({ c: "fillStyle", v: t.sub });
+      cmds.push({ c: "font", size: tagS, bold: false });
+      cmds.push({ c: "textAlign", v: "center" });
+      cmds.push({ c: "fillText", text: item.text, x: tcx + item.w / 2, y: y + tagChipH / 2 });
+      tcx += item.w + tagGapX;
+    }
+    y += tagsH;
+  }
+  /* ---- 底部信息条：来源·分类 ｜ 域名 ---- */
+  y += footPadTop;
+  cmds.push({ c: "textBaseline", v: "middle" });
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "fillStyle", v: t.sub });
+  cmds.push({ c: "font", size: footS, bold: true });
+  var leftText = site + (category ? "  ·  " + category : "");
+  var rightText = "";
+  if (link) {
+    var mh = String(link).match(/^https?:\/\/([^\/?#]+)/i);
+    rightText = mh ? mh[1] : "";
+  }
+  var rightW = rightText ? (xcTextW(rightText, footS * 0.92) + 16 * s) : 0;
+  cmds.push({ c: "fillText", text: leftText, x: x, y: y + footH * 0.5,
+              maxW: contentW - rightW });
+  if (rightText) {
+    cmds.push({ c: "textAlign", v: "right" });
+    cmds.push({ c: "fillStyle", v: t.dim });
+    cmds.push({ c: "font", size: footS * 0.92, bold: false });
+    cmds.push({ c: "fillText", text: rightText, x: x + contentW, y: y + footH * 0.5 });
+  }
+  return { name: (title || leftText || "图片"), width: W, height: H, bg: t.outer, cmds: cmds };
+}
+
+/** 从作品页 HTML 抠 <title>，去掉站点后缀（「xxx - 站点名」）。 */
+function gPageTitle(html) {
+  var m = String(html || "").match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!m) return "";
+  var v = m[1].replace(/\s+/g, " ").trim();
+  v = v.replace(/&amp;/g, "&").replace(/"/g, '"').replace(/&#39;/g, "'")
+       .replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  var parts = v.split(/\s+[-|–—]\s+/);
+  if (parts.length > 1) v = parts[0].trim();
+  return v.slice(0, 80);
+}
 
 /**
  * 把「一批候选图」变成「一批取图请求」。
@@ -4804,7 +7122,10 @@ function fetchPics(imgs, act, listUrl, src, cat, tok) {
     picked.push(thumb);
     var id = "pic" + tok + "-" + picked.length;
     reqs.push(picReq(id, thumb, listUrl, src));
-    plan.push({ thumb: thumb, full: full, ref: listUrl });
+    plan.push({ thumb: thumb, full: full, ref: listUrl,
+                title: it.title || "", author: it.author || "",
+                tags: it.tags || [], pageUrl: it.pageUrl || "",
+                pageCount: it.pageCount || 0 });
   }
   if (!reqs.length) return null;
   _PLAN["p" + tok] = plan;
@@ -4990,7 +7311,7 @@ function girlPanel(ctx, act, query) {
 
   // ---- 入口：选源 ----
   if (!act.src) {
-    var mode = nsfwMode(ctx.settings);
+    var mode = nsfwMode((ctx.config && ctx.config.settings) || ctx.settings);
     var c0 = [];
     var hiddenCount = 0;
     for (var si = 0; si < SOURCE_ORDER.length; si++) {
@@ -5032,7 +7353,8 @@ function girlPanel(ctx, act, query) {
   if (act.nsfwHelp) {
     var h = [
       { text: "【登录态怎么填】设置 → 梦工厂 → 图站登录", commit: "" },
-      { text: "Pixiv：填 PHPSESSID（浏览器登录后 F12 → Application → Cookie 里那条），只填值也行。有它才能读受限作品与高画质原图。", commit: "" },
+      { text: "Pixiv：填 PHPSESSID（浏览器登录后 F12 → Application → Cookie 里那条），只填值也行。也可以在解析报 403 时直接用面板里的「登录 Pixiv」窗口登一次，Cookie 自动保存。", commit: "" },
+      { text: "Pixiv R-18：光登录不够——账号的「閲覧制限」里 R-18 两档默认是「表示しない」，站方对没打开这个开关的账号整页拦（网页也是 403）。去 pixiv.net/settings/viewing 把两档改成「表示する」，回面板重试即可。", commit: "" },
       { text: "wallhaven：填 __cf_bm 之外的会话串（登录后整条 Cookie 复制过来）。不登录只能看 SFW 档，NSFW/Sketchy 由站方按账号过滤，参数给了也没内容。", commit: "" },
       { text: "yande.re：填 user_id + pass_hash（登录后 Cookie 里那两条，整串一起粘）。不登录也能抓，但有些标签要登录才列得全。", commit: "" },
       { text: "【分级档】off 不过滤 / mark 标注+过滤（默认）/ allow 标注但不过滤 / hide 标注+过滤+隐藏整站成人源", commit: "" },
@@ -5313,7 +7635,7 @@ function girlPanel(ctx, act, query) {
            整体覆盖会把它们一起抹掉。这里把不属于 kw 的条目原样带上，
            只替换 kw 那一段——「覆盖」的语义收窄到「我管辖的那部分」。 */
         var merged = [];
-        var all = ctx && ctx.store;
+        var all = ctx && ((ctx.config && ctx.config.store) || ctx.store);
         var allArr = [];
         if (Array.isArray(all)) allArr = all;
         else if (all && typeof all.length === "number") {
@@ -5427,6 +7749,7 @@ function girlPanel(ctx, act, query) {
   // ---- 有 pic 了：收图 ----
   var cells = [];
   var got = 0;
+  var dds = [];          // 与 got 同序：每张缩略图的 {ext,b64}（卡片拿它的宽高定比例）
   var plan = _PLAN["p" + tok] || [];
   for (var r = 1; r <= MAX_PICS_PER_ROUND; r++) {
     var rr = findResp(ctx, "pic" + tok + "-" + r);
@@ -5444,15 +7767,81 @@ function girlPanel(ctx, act, query) {
     } else {
       cells.push(picCell(dd, 260));
     }
+    dds.push(dd);
     got++;
   }
   if (got) {
     cells.push({ text: got > 1 ? "↑ 点图发原图（共 " + got + " 张，长按可存）" : "↑ 点图发原图", commit: "" });
+    /* ---- 画成图片卡片（自有版式，只画数据真有的：图 + 底部信息条）----
+     * 【尺寸从缩略图字节头读】面板里这张缩略图已经在手（dd.b64），拿它的
+     * 宽高定卡片主图框，卡片高度就是图片的真实比例，不会再出现 letterbox 留白。
+     * 读不到（罕见格式）时 gBuildCard 退 4:5 竖图盒 + cover 裁切，同样不留白。
+     * 【出图地址走原图】drawImage 的 url 由宿主重新下载（带 Referer），
+     * 所以给原图地址（plan.full），下不到还有宿主兜底，不黑屏。 */
+    for (var gc = 0; gc < plan.length && gc < got; gc++) {
+      var gpc = plan[gc];
+      var gUrl = (gpc && gpc.full) || "";
+      var gRef = (gpc && gpc.ref) || listUrl;
+      var gThumb = (gpc && gpc.thumb) || "";
+      var gDim = gImgDims(dds[gc] ? dds[gc].b64 : "");
+      /* 【P 站作品用 P 卡】定向抓取的 pixiv 源，每条候选都带作品号（pageUrl 里
+       * 的 /artworks/<id>）——那时版式该和「万能解析」的 P 卡一模一样：头像、
+       * 标题、作者、N 张徽章、标签胶囊、底部作品号/链接。以前一律画 gBuildCard，
+       * 结果同一个 pixiv 作品，从解析进是 P 卡、从定向抓取进是另一种卡片。 */
+      var gPxId = "";
+      if (act.src === "pixiv") {
+        var gPm = String((gpc && gpc.pageUrl) || "").match(/\/artworks\/(\d+)/);
+        if (gPm) gPxId = gPm[1];
+      }
+      if (gPxId) {
+        var gPxSpec = pBuildCard({
+          id: gPxId,
+          title: (gpc && gpc.title) || cat.name,
+          author: (gpc && gpc.author) || "",
+          pageCount: (gpc && gpc.pageCount) || 0,
+          tags: (gpc && gpc.tags) || [],
+          image: gUrl || gThumb,
+          imageRef: gRef,
+          imageW: gDim ? gDim.w : 0,
+          imageH: gDim ? gDim.h : 0,
+          images: [gUrl || gThumb],
+          imageRefs: [gRef]
+        }, 1080);
+        gPxSpec.settingChips = [
+          { key: "pCardTags", label: "标签行", options: ["true|显示", "false|隐藏"] },
+          { key: "pCardFoot", label: "链接行", options: ["true|显示", "false|隐藏"] }
+        ];
+        cells.push({
+          text: "🖼 画成卡片（图 " + (gc + 1) + "）",
+          commit: XCARD + JSON.stringify(gPxSpec),
+          span: got > 1 ? 1 : 3
+        });
+        continue;
+      }
+      var gSpec = gBuildCard({
+        site: srcName(act.src),
+        /* 【元数据从每条数据带出】标题/作者/标签/作品页都来自对应源的解析器，
+           写真站（HTML 抓取）没有这些字段就只画图 + 信息条，不硬造 */
+        title: (gpc && (gpc.title || "")) || cat.name,
+        author: (gpc && gpc.author) || "",
+        tags: (gpc && gpc.tags) || [],
+        link: (gpc && gpc.pageUrl) || (cat.kwRaw ? "" : listUrl),
+        image: gUrl || gThumb,
+        imageRef: gRef,
+        imageW: gDim ? gDim.w : 0,
+        imageH: gDim ? gDim.h : 0
+      }, 1080);
+      cells.push({
+        text: "🖼 画成卡片（图 " + (gc + 1) + "）",
+        commit: XCARD + JSON.stringify(gSpec),
+        span: got > 1 ? 1 : 3
+      });
+    }
   } else {
     cells.push({ text: "⚠ 图没取到，换个分类或再随机一次。", commit: "" });
   }
   // 分级提示：只有拿到图、且源被标为成人时才出现，不打扰普通浏览
-  var _gm = nsfwMode(ctx.settings);
+  var _gm = nsfwMode((ctx.config && ctx.config.settings) || ctx.settings);
   if (got && src.nsfw === 2 && _gm !== "off") {
     cells.push({ text: "🔞 该源整站为成人分区内容", commit: "" });
   } else if (got && src.nsfw === 1 && _gm === "allow") {
@@ -5511,14 +7900,54 @@ function girlPanel(ctx, act, query) {
   }
 
   cells.push({ text: "‹ 换个分类", commit: ACTION + JSON.stringify({ cmd: "girl", src: act.src, cp: act.cp || 0 }) });
+  /* 【接入解析历史】定向抓取抓到的 pixiv 作品也写进 72h 解析历史（k:"ap"）：
+   * 同一份 store，与「万能解析 / 自动解析」共用历史面板。以前只有万能解析和
+   * 自动解析会进历史，定向抓取看完就没了，回头想再看只能重新搜。
+   * 只在真有作品号时写；用 apStoreCommit 合并，保留 store 里的 kw（搜索历史）
+   * 与其他条目，不会整体覆盖。 */
+  var gHistItems = [];
+  for (var gh = 0; gh < plan.length && gh < got; gh++) {
+    var ghp = plan[gh];
+    var ghid = "";
+    if (act.src === "pixiv" && ghp) {
+      var ghm = String(ghp.pageUrl || "").match(/\/artworks\/(\d+)/);
+      if (ghm) ghid = ghm[1];
+    }
+    if (!ghid) continue;
+    var ght = trim(ghp.title) || cat.name;
+    var gha = trim(ghp.author);
+    gHistItems.push({
+      k: "ap", site: "pixiv", id: ghid, ts: Date.now(),
+      sum: (ght + (gha ? " —— " + gha : "")).slice(0, 200),
+      url: "https://www.pixiv.net/artworks/" + ghid
+    });
+  }
+  var gStoreCommit = null;
+  if (gHistItems.length) {
+    /* apStoreCommit 一次只吃一条 ap 与一条 apc。多条就用它的合并语义自己走一遍：
+     * 先按它清掉同 site+id 的旧记录与过期的，再把这一批一起塞回去。 */
+    gStoreCommit = apStoreCommit(ctx, gHistItems[0], null);
+    for (var gh2 = 1; gh2 < gHistItems.length; gh2++) {
+      var it2 = gHistItems[gh2];
+      var dup = false;
+      for (var gj = 0; gj < gStoreCommit.items.length; gj++) {
+        var ki = gStoreCommit.items[gj];
+        if (ki && ki.k === "ap" && ki.site === it2.site && String(ki.id) === String(it2.id)) { dup = true; break; }
+      }
+      if (!dup) gStoreCommit.items.push(it2);
+    }
+  }
+  cells.push({ text: "🕘 解析历史（72h）", commit: ACTION + JSON.stringify({ cmd: "ahist" }) });
   cells.push(backCell());
-  return {
+  var gOut = {
     type: "tabs",
     tabs: [{
       label: cat.name,
       body: { type: "grid", cols: got > 1 ? 2 : 1, cells: cells }
     }]
   };
+  if (gStoreCommit) gOut.autoStore = gStoreCommit;
+  return gOut;
 }
 /* ============================ 公共 ============================ */
 /* ══════════════════ 命令入口（manifest.commands 的别名表） ══════════════════
@@ -5559,7 +7988,9 @@ var CMD_ALIAS = {
   /* 金融二级：直接落到某一页，不用再点一次「汇率/币价/股价」 */
   "汇率": ["fx", "rate"], "rate": ["fx", "rate"],
   "币价": ["fx", "crypto"], "crypto": ["fx", "crypto"], "虚拟货币": ["fx", "crypto"],
-  "股价": ["fx", "stock"], "stock": ["fx", "stock"], "美股": ["fx", "stock"], "股票": ["fx", "stock"]
+  "股价": ["fx", "stock"], "stock": ["fx", "stock"], "美股": ["fx", "stock"], "股票": ["fx", "stock"],
+  "商品": ["fx", "cmdty"], "商品行情": ["fx", "cmdty"], "commodity": ["fx", "cmdty"], "cmdty": ["fx", "cmdty"],
+  "油价": ["fx", "cmdty"], "金价": ["fx", "cmdty"], "铜价": ["fx", "cmdty"], "银价": ["fx", "cmdty"]
 };
 /**
  * 命令名 → 面板动作。表外返回 null（不是本插件的命令）。
@@ -5567,7 +7998,18 @@ var CMD_ALIAS = {
  * 【大小写】宿主送来时已转小写，但这里再 toLowerCase 一次：面板重渲染走
  * ACTION 通道时 ctx.cmd 是宿主原样带过来的，不保证调用方都规整过。
  */
-function cmdTarget(name) {
+function cmdTarget(name, ctx) {
+  // 【优先用宿主透传的 cmdAction】命令表（commands.json）里已经写清「这条命令
+  // 打开哪一页」，宿主读得到、也原样传进来了。有了它就不必再查 CMD_ALIAS——
+  // 那一份词表已被搬进 commands.json，留着只是为了兼容旧宿主（ctx 里没有
+  // cmdAction 时仍能正常工作）。
+  //
+  // 格式 "fx/rate" -> { cmd: "fx", sub: "rate" }；"menu" -> { cmd: "menu", sub: "" }
+  var a = ctx && ctx.cmdAction ? trim(String(ctx.cmdAction)) : "";
+  if (a) {
+    var parts = a.split("/");
+    return { cmd: parts[0], sub: parts.length > 1 ? parts[1] : "" };
+  }
   var t = CMD_ALIAS[trim(name).toLowerCase()];
   if (!t) return null;
   return { cmd: t[0], sub: t.length > 1 ? t[1] : "" };
@@ -5583,6 +8025,132 @@ function cmdTarget(name) {
  * 【为什么这是安全的】只在命令入口的第一轮执行（此时 act 里还没有 sym/coin/from
  * 这些状态）。用户之后在面板里点任何格子，act 都带着 cmd，这条路径就不会再走。
  */
+/**
+ * 壁纸命令的参数：`.壁纸 danbooru 圣诞节` / `.壁纸 圣诞节`。
+ *
+ * 源可以写在参数里（key / 域名 / 中文标签都认），不写就按规则挑一个：
+ * 全站 SFW（nsfw=0）且免登录、支持标签的那个。
+ * 词是「去掉源之后剩下的部分」，原样交给 resolveTag 去映射。
+ */
+function girlGuess(a) {
+  var toks = String(a || "").split(/\s+/).filter(function (x) { return !!x; });
+  var src = "", rest = [];
+  for (var i = 0; i < toks.length; i++) {
+    var t = toks[i];
+    if (!src) {
+      var hit = "";
+      for (var k = 0; k < SOURCE_ORDER.length; k++) {
+        var key = SOURCE_ORDER[k], so = SOURCES[key];
+        if (!so) continue;
+        // 只认 key 与站名（4khd / danbooru / knit.bid…）；不认中文 label
+        // （「动漫」「壁纸」这类通用词，当源名会把用户要搜的词吞掉）
+        if (t.toLowerCase() === String(key).toLowerCase() ||
+            t.toLowerCase() === String(so.name || "").toLowerCase()) { hit = key; break; }
+      }
+      if (hit) { src = hit; continue; }
+    }
+    rest.push(t);
+  }
+  var kw = trim(rest.join(" "));
+  if (!src) {
+    for (var j = 0; j < SOURCE_ORDER.length; j++) {
+      var kk = SOURCE_ORDER[j], s2 = SOURCES[kk];
+      if (!s2 || !s2.tagSite || s2.needsLogin) continue;
+      if (s2.nsfw === 0) { src = kk; break; }
+      if (!src) src = kk;
+    }
+  }
+  if (!src || !kw) return null;
+  // 源没有标签体系（写真站只有路径分类）→ 词当分类名认，认不出就算了
+  if (!SOURCES[src].tagSite) {
+    var cats = SOURCES[src].cats || [];
+    for (var ci = 0; ci < cats.length; ci++) {
+      if (kw === cats[ci].name || kw === cats[ci].key) {
+        return { src: src, cat: cats[ci].key };
+      }
+    }
+    if (cats.length) return { src: src, cat: cats[0].key };
+    return null;
+  }
+  return { src: src, kw: kw };
+}
+/**
+ * 汇率命令的固定语法：`.汇率 USD CNY 100` / `.汇率 美元 人民币 100`。
+ *
+ * 只做「按空白切词、逐个精确对上币种表」这一件事，猜不出来的词直接跳过，
+ * 不猜意思（猜错一次比不猜更麻烦）。
+ */
+function rateGuess(a) {
+  var toks = String(a || "").split(/[\s,，\/]+/);
+  var ccy = [], amt = null;
+  for (var i = 0; i < toks.length; i++) {
+    var t = trim(toks[i]);
+    if (!t) continue;
+    var c = ccyCode(t);
+    if (!c) {
+      for (var k = 0; k < CCY.length; k++) {
+        if (CCY[k][1] === t) { c = CCY[k][0]; break; }
+      }
+    }
+    if (c) { if (ccy.indexOf(c) < 0) ccy.push(c); continue; }
+    if (/^-?\d+(\.\d+)?$/.test(t)) amt = parseFloat(t);
+  }
+  if (!ccy.length) return null;
+  return { from: ccy[0], to: ccy.length > 1 ? ccy[1] : "", amt: amt };
+}
+
+/**
+ * 单位命令的固定语法：`.单位 3米 英尺` / `.单位 3 米 英尺` / `.单位 100 摄氏度 华氏度`。
+ *
+ * 在 UNITS 表里按「单位全名 / 中文名 / 英文符号」找出现在这句话里的两个单位
+ * （取最长的先认，避免「英里」被「里」拆掉），认不出两个就不动。
+ */
+function unitGuess(a) {
+  var s = String(a || "");
+  if (!s) return null;
+  var cats = Object.keys(UNITS);
+  for (var ci = 0; ci < cats.length; ci++) {
+    var cat = cats[ci];
+    var names = Object.keys(UNITS[cat].map);
+    var cands = [];
+    for (var ni = 0; ni < names.length; ni++) {
+      var full = names[ni];
+      var parts = full.split(/\s+/);
+      var words = [full];
+      for (var pi = 0; pi < parts.length; pi++) {
+        if (parts[pi] && words.indexOf(parts[pi]) < 0) words.push(parts[pi]);
+      }
+      for (var wi = 0; wi < words.length; wi++) {
+        cands.push({ w: words[wi], name: full });
+      }
+    }
+    // 长的先认：「厘米」不能被「米」抢，「英里」不能被「里」抢
+    cands.sort(function (x, y) { return y.w.length - x.w.length; });
+    var used = [];      // 每个字符是否已被认走
+    for (var ui = 0; ui < s.length; ui++) used.push(false);
+    var hit = [];       // { pos, name }
+    for (var ii = 0; ii < cands.length; ii++) {
+      var w = cands[ii].w;
+      if (!w) continue;
+      var pos = s.indexOf(w);
+      while (pos >= 0) {
+        var free = true;
+        for (var k2 = 0; k2 < w.length; k2++) if (used[pos + k2]) { free = false; break; }
+        if (free) break;
+        pos = s.indexOf(w, pos + 1);
+      }
+      if (pos < 0) continue;
+      for (var k3 = 0; k3 < w.length; k3++) used[pos + k3] = true;
+      if (!hit.some(function (h) { return h.name === cands[ii].name; })) {
+        hit.push({ pos: pos, name: cands[ii].name });
+      }
+    }
+    if (hit.length < 2) continue;
+    hit.sort(function (x, y) { return x.pos - y.pos; });
+    return { cat: cat, from: hit[0].name, to: hit[1].name };
+  }
+  return null;
+}
 function applyCmdArg(act, query) {
   var a = trim(query);
   if (act.cmd === "fx" && act.sub === "stock" && !act.sym) {
@@ -5591,6 +8159,10 @@ function applyCmdArg(act, query) {
   } else if (act.cmd === "fx" && act.sub === "crypto" && !act.coin) {
     var cid = a ? coinSearch(a) : null;
     if (cid) act.coin = cid;
+  } else if (act.cmd === "fx" && act.sub === "cmdty" && !act.code) {
+    /* `.商品 黄金` → 直接看那一只；认不出来就照常落到总览页，让用户点。 */
+    var cc = a ? cmdtySearch(a) : "";
+    if (cc) act.code = cc;
   } else if (act.cmd === "web" && !act.fetch) {
     /* 只有长得像网址才直接抓。带空格的一律不抓：那多半是一句话，
        拼进 URL 只会得到一次 404，不如留给他自己在面板上确认。 */
@@ -5604,18 +8176,47 @@ function applyCmdArg(act, query) {
        数据源直接用设置里的那一项。 */
     act.search = 1;
   } else if (act.cmd === "parse" && !act.go) {
-    /* 合并入口之后 `.解析` 什么链接都得接住：先把 X 试一遍（15–25 位），
-       不中再看 Pixiv（5–12 位）。两个区间不重叠，顺序不影响结果。 */
-    var gid = xId(a) || pixivId(a);
-    if (gid) { act.go = 1; act.id = gid; }
+    /* 2.8.7 起严格纯链接：只认整条输入是一条白名单 URL（strictLinkId），
+       不再从「链接+正文」里捞 ID。 */
+    var hit = strictLinkId(a);
+    if (hit) { act.go = 1; act.id = hit.id; }
   } else if (act.cmd === "x" && !act.go) {
     var xid = xId(a);
     if (xid) { act.go = 1; act.id = xid; }
+  } else if (act.cmd === "girl" && !act.src) {
+    /* `.壁纸 danbooru 圣诞节` / `.壁纸 圣诞节` → 跳过「选源」「选分类」两屏，
+       直接按词搜。源由参数给出（不写就按规则挑），不再写死某一家。 */
+    if (a) {
+      var gg = girlGuess(a);
+      if (gg) {
+        act.src = gg.src;
+        act.step = 1;
+        if (gg.cat) {
+          act.cat = gg.cat;
+        } else {
+          act.cat = "@kw";
+          act.kw = gg.kw;
+        }
+      }
+    }
+  } else if (act.cmd === "fx" && act.sub === "rate" && !act.from) {
+    /* `.汇率 100 USD CNY` / `.汇率 美元 人民币 100` → 直接认两个币种 + 金额，跳过选币页。 */
+    if (a) {
+      var rg = rateGuess(a);
+      if (rg) { act.from = rg.from; act.to = rg.to; }
+    }
+  } else if (act.cmd === "unit" && !act.cat) {
+    /* `.单位 3米 英尺` → 直接认分类 + 两个单位，跳过选分类与两次点单位。 */
+    if (a) {
+      var ug = unitGuess(a);
+      if (ug) { act.cat = ug.cat; act.from = ug.from; act.to = ug.to; }
+    }
   }
   return act;
 }
 function findResp(ctx, id) {
-  var arr = ctx.netResponses || [];
+  /* 【分层】netResponses 归 cache（宿主回喂的易变数据）。 */
+  var arr = (ctx.cache && ctx.cache.netResponses) || ctx.netResponses || [];
   for (var i = 0; i < arr.length; i++) {
     if (arr[i] && arr[i].id === id) return arr[i];
   }
@@ -5624,7 +8225,8 @@ function findResp(ctx, id) {
 
 function renderPanel(query, ctx) {
   try {
-    var act = ctx.action || {};
+    /* 【分层】action 是本次点按带回来的入参，归 ctx.input。 */
+    var act = (ctx.input && ctx.input.action) || ctx.action || {};
     /* ── 命令入口：把宿主剥好的命令名翻译成本插件的面板动作 ──
      *
      * 宿主送来的 ctx.cmd 形如 "股价"（已剥前缀、已小写）。它只知道自己把命令
@@ -5640,7 +8242,7 @@ function renderPanel(query, ctx) {
      * 改调用方的入参。这一轮用完就丢的临时对象更安全。
      */
     if (!act.cmd && ctx.cmd) {
-      var tgt = cmdTarget(ctx.cmd);
+      var tgt = cmdTarget(ctx.cmd, ctx);
       if (tgt) {
         act = { cmd: tgt.cmd };
         if (tgt.sub) act.sub = tgt.sub;
@@ -5653,10 +8255,9 @@ function renderPanel(query, ctx) {
      * 这两样是「横切」所有请求头的全局量：登录态决定带不带 Cookie，
      * 分级档决定 booru/wallhaven 拼不拼 rating。设置随时可能被改，所以
      * 每轮重读一次，而不是在加载时读一次存着。 */
-    var _st = ctx.settings || {};
+    var _st = (ctx.config && ctx.config.settings) || ctx.settings || {};
     _AUTH = authOf(_st);
     _WH_KEY = trim(_st.wallhavenKey);
-    _PX_TOKEN = trim(_st.pixivToken);
     var _mode = nsfwMode(_st);
     /* 放行条件：用户选了 allow（明确要成人档）——或者 off（不管，照原样）。
        hide 与 mark 都算「过滤」。 */
@@ -5670,6 +8271,7 @@ function renderPanel(query, ctx) {
       if (act.sub === "rate") return fxPanel(ctx, act, query);
       if (act.sub === "crypto") return cryptoPanel(ctx, act, query);
       if (act.sub === "stock") return stockPanel(ctx, act, query);
+      if (act.sub === "cmdty") return commodityPanel(ctx, act, query);
       return fxMenuPanel();
     }
 
@@ -5682,6 +8284,8 @@ function renderPanel(query, ctx) {
     if (cmd === "weather") return weatherPanel(query, ctx, act);
     /* 「解析」不再直接进 Pixiv：交给 autoParsePanel 按链接认站。 */
     if (cmd === "parse") return autoParsePanel(ctx, act, query);
+    /* 解析历史：72h 内复制纯链接自动解析过的作品（宿主后台写 store，这里读） */
+    if (cmd === "ahist") return apHistPanel(ctx);
     if (cmd === "x") return xPanel(ctx, act, query);
     if (cmd === "girl") return girlPanel(ctx, act, query);
 
@@ -5697,4 +8301,345 @@ function renderPanel(query, ctx) {
   } catch (e) {
     return { type: "label", text: "面板错误: " + (e && e.message ? e.message : e) };
   }
+}
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  /* 后台自动解析（宿主 ClipboardAutoParse）：text = "autoParse:<site>:<id>"。
+     宿主只送站点与作品号，原始剪贴板从未进过插件。
+     返回 {type:"net"} 时宿主转发并回喂 netResponses 再调一次；
+     返回 {type:"result"} 时宿主收摘要写 store（插件不写库）。 */
+  if (p.action === 'probe') {
+    if (/^autoParse:/.test(trim(t))) {
+      try { return autoParseProbe(t, ctx); }
+      catch (e) { return { type: "result", ok: false, why: "err:" + (e && e.message ? e.message : e) }; }
+    }
+    return '';
+  }
+  return '';
+};
+/* ============ 严格纯链接 + 后台自动解析 + 72h 历史（2.8.7 新增） ============
+ *
+ * 【这一块解决什么】
+ * 1) 严格解析：只有「整条输入 = 一条链接」才认，带正文/带壳的复合文本一律不解析；
+ *    host 必须逐段精确命中白名单（与宿主 ClipboardAutoParse 同一张表）。
+ * 2) 后台自动解析：宿主在复制事件后调 probe，text = "autoParse:<site>:<id>"。
+ *    这里复用面板同一套取数逻辑跑完，回一个 {type:"result", ok, summary, url}，
+ *    由**宿主**写 store.json（插件拿到的只有站点+作品号，从未见原始剪贴板）。
+ * 3) 72h 历史：读 ctx.store 里 k="ap" 且 ts 在 72h 内的记录，成列表可点回复解析。
+ *
+ * 【为什么不在插件里存历史】自动解析发生在面板外（复制那一刻），插件没有"常驻
+ *  进程"可写文件；写库只有宿主能做到。而插件读得到 store（config.store），
+ *  渲染历史面板时直接过滤即可——宿主写、插件读，各管一头。
+ */
+
+/** 站点白名单（与宿主 ClipboardAutoParse.ALLOWED_HOSTS 同一张表） */
+var AP_HOSTS = [
+  "x.com", "twitter.com", "mobile.twitter.com",
+  "fixupx.com", "fxtwitter.com", "vxtwitter.com", "fixvx.com",
+  "pixiv.net", "www.pixiv.net"
+];
+/** 72h 窗口（毫秒） */
+var AP_TTL = 72 * 3600 * 1000;
+
+/**
+ * 严格纯链接认站：整条文本必须是一条 URL（无空白、无引号/书名号/括号），
+ * 且 host 精确命中白名单；再按与宿主一致的域名规则取 ID。
+ *
+ * @return {site:"x"|"pixiv", id:"123…"} 或 null
+ */
+function strictLinkId(q) {
+  var t = trim(String(q == null ? "" : q));
+  if (!t || t.length > 2048) return null;
+  // 严格：URL 里不该有这些字符，一个都不放宽（带正文的复合复制在这里被挡掉）
+  if (/[\s"'“”‘’《》()（）<>\[\]]/.test(t)) return null;
+  if (!/^(https?:\/\/|www\.|x\.com\/|twitter\.com\/)/i.test(t)) return null;
+  var candidate = /^http/i.test(t) ? t : ("https://" + t);
+  var m = candidate.match(/^https?:\/\/([^\/?#]+)([^?#]*)/i);
+  if (!m) return null;
+  var host = String(m[1] || "").toLowerCase();
+  // host 里不许有 userinfo（user@host 绕过）
+  if (host.indexOf("@") >= 0 || host.indexOf("\\") >= 0) return null;
+  if (host.indexOf(":") >= 0) host = host.split(":")[0];
+  var path = String(m[2] || "");
+  var isX = false, i;
+  for (i = 0; i < AP_HOSTS.length; i++) {
+    if (AP_HOSTS[i] === host) { isX = (host !== "pixiv.net" && host !== "www.pixiv.net"); break; }
+  }
+  if (host === "i.pximg.net") {
+    var pm = path.match(/\/(\d{5,12})_p\d+\.(?:jpg|jpeg|png|gif|webp)$/i);
+    return pm ? { site: "pixiv", id: pm[1] } : null;
+  }
+  if (i >= AP_HOSTS.length) return null;
+  if (isX) {
+    var xm = path.match(/\/(?:i\/)?status\/(\d{15,25})(?:[\/?#]|$)/);
+    return xm ? { site: "x", id: xm[1] } : null;
+  }
+  var am = path.match(/\/artworks\/(\d{5,12})(?:[\/?#]|$)/);
+  if (am) return { site: "pixiv", id: am[1] };
+  var im = path.match(/\/i\/(\d{5,12})(?:[\/?#]|$)/);
+  if (im) return { site: "pixiv", id: im[1] };
+  var qm = candidate.match(/[?&]illust_id=(\d{5,12})(?:&|#|$)/);
+  if (qm) return { site: "pixiv", id: qm[1] };
+  return null;
+}
+
+/**
+ * 后台 probe：宿主在复制事件后调用（action=probe，text="autoParse:<site>:<id>"）。
+ *
+ * 状态机与面板路径同构（没有响应 → 发 net；有响应 → 解析出摘要 → result）。
+ * 返回 {type:"net"} 时宿主自行转发并回喂 netResponses，再调一次本函数。
+ */
+function autoParseProbe(text, ctx) {
+  var s = trim(String(text == null ? "" : text));
+  var m = s.match(/^autoParse:(x|pixiv):(\d{5,25})$/);
+  if (!m) return { type: "result", ok: false, why: "bad-arg" };
+  var site = m[1], id = m[2];
+  if (site === "pixiv") {
+    var rMeta = findResp(ctx, "apmeta");
+    if (!rMeta) {
+      var hdr = pixivHeaders();
+      return {
+        type: "net", waiting: "auto pixiv " + id,
+        requests: [
+          { id: "apmeta", url: pixivMetaUrl(id), method: "GET", headers: hdr },
+          { id: "appages", url: pixivPagesUrl(id), method: "GET", headers: hdr }
+        ]
+      };
+    }
+    if (rMeta.status !== 200) return { type: "result", ok: false, why: "http " + rMeta.status };
+    var jm = pixivJson(rMeta);
+    var b = pixivNorm(jm);
+    if (!b || !trim(b.illustTitle)) return { type: "result", ok: false, why: "not-found" };
+    var title = trim(b.illustTitle) || "（无题）";
+    var author = trim(b.userName) || "（佚名）";
+    var cnt = Number(b.pageCount) || 1;
+    return {
+      type: "result", ok: true,
+      site: "pixiv", id: id,
+      summary: title + " — " + author + (cnt > 1 ? " · 共 " + cnt + " 张" : ""),
+      url: "https://www.pixiv.net/artworks/" + id
+    };
+  }
+  // ---- X / 推文 ----
+  var rX = findResp(ctx, "apxmeta");
+  if (!rX) {
+    return {
+      type: "net", waiting: "auto x " + id,
+      requests: [{
+        id: "apxmeta",
+        url: FX_WEB + "/i/status/" + id,
+        method: "GET",
+        headers: {
+          "User-Agent": FX_BOT_UA,
+          "Accept": "text/html",
+          "Accept-Encoding": "identity"
+        }
+      }]
+    };
+  }
+  var tw = xOgTweet(rX, id);
+  if (!tw) return { type: "result", ok: false, why: "not-found" };
+  var au = tw.author || {};
+  var nm = trim(au.name) || "（佚名）";
+  var hd = trim(au.screen_name) || "";
+  var body = xText(tw);
+  var pics = xPhotos(tw);
+  var brief = String(body || "").replace(/\s+/g, " ").trim();
+  if (brief.length > 80) brief = brief.slice(0, 80) + "…";
+  var sum = nm + (hd ? " (@" + hd + ")" : "");
+  if (brief) sum += "：" + brief;
+  else if (pics && pics.length) sum += " · " + pics.length + " 张图";
+  return {
+    type: "result", ok: true,
+    site: "x", id: id,
+    summary: sum.slice(0, 200),
+    url: "https://x.com/i/status/" + id
+  };
+}
+
+/** 读 store 里的自动解析记录（72h 内，新→旧） */
+function apHistList(ctx) {
+  var s = ctx && ((ctx.config && ctx.config.store) || ctx.store);
+  var arr = [];
+  if (Array.isArray(s)) arr = s;
+  else if (s && typeof s.length === "number") {
+    for (var i = 0; i < s.length; i++) arr.push(s[i]);
+  }
+  var now = Date.now();
+  var out = [];
+  for (var j = 0; j < arr.length; j++) {
+    var it = arr[j];
+    if (it && it.k === "ap" && it.ts && (now - Number(it.ts)) < AP_TTL) out.push(it);
+  }
+  out.sort(function (a, b) { return Number(b.ts) - Number(a.ts); });
+  return out;
+}
+
+/** 清空自动解析历史：只清 k="ap"，保留 store 里其他类型的数据 */
+function apHistClearCommit(ctx) {
+  var s = ctx && ((ctx.config && ctx.config.store) || ctx.store);
+  var arr = [];
+  if (Array.isArray(s)) arr = s;
+  else if (s && typeof s.length === "number") {
+    for (var i = 0; i < s.length; i++) arr.push(s[i]);
+  }
+  var keep = [];
+  for (var j = 0; j < arr.length; j++) {
+    if (!(arr[j] && arr[j].k === "ap")) keep.push(arr[j]);
+  }
+  return "\uE008STORE\uE008" + JSON.stringify({ op: "setAll", items: keep });
+}
+
+/** 读 store 原始数组（任意 kind）。与 apHistList 同一形状，只是不过滤 k。 */
+function apStoreArr(ctx) {
+  var s = ctx && ((ctx.config && ctx.config.store) || ctx.store);
+  var arr = [];
+  if (Array.isArray(s)) arr = s;
+  else if (s && typeof s.length === "number") {
+    for (var i = 0; i < s.length; i++) arr.push(s[i]);
+  }
+  return arr;
+}
+
+/** 找 72h 内某 site+id 的解析缓存记录（k="apc"）。找不到返回 null。 */
+function apCacheGet(ctx, site, id) {
+  if (!id) return null;
+  var arr = apStoreArr(ctx);
+  var now = Date.now();
+  for (var i = arr.length - 1; i >= 0; i--) {
+    var it = arr[i];
+    if (it && it.k === "apc" && it.site === site &&
+        String(it.id) === String(id) && it.ts && (now - Number(it.ts)) < AP_TTL) return it;
+  }
+  return null;
+}
+
+/**
+ * 把缓存的响应塞进 ctx.netResponses，让 findResp 直接命中。
+ * 【为什么这样就能加速】面板的每一阶段都是「findResp 有就往下走，没有就 type:"net"」。
+ * 把上一轮成功拿到的响应原样放回去，整条流程就走「已抓到」分支 —— 零请求、直接出结果。
+ * 返回 true 表示真的塞了新响应（即这次命中了历史缓存）。
+ */
+function apCacheInject(ctx, rec) {
+  if (!rec || !rec.res || !rec.res.length) return false;
+  var arr = (ctx.cache && ctx.cache.netResponses) || ctx.netResponses;
+  if (!arr) {
+    arr = [];
+    if (ctx.cache) ctx.cache.netResponses = arr; else ctx.netResponses = arr;
+  }
+  var added = false;
+  for (var i = 0; i < rec.res.length; i++) {
+    var r = rec.res[i];
+    if (!r || !r.id) continue;
+    /* 【2.8.10 译文不注入】旧缓存里可能存着空译文（xttr → [[""]]）。
+     * 把它塞回 netResponses 会让 findResp 永远命中那条空响应，译文再也
+     * 出不来。译文每次重抓一次就好，从缓存里剔掉。 */
+    if (String(r.id).indexOf("xttr") === 0) continue;
+    var exists = false;
+    for (var j = 0; j < arr.length; j++) if (arr[j] && arr[j].id === r.id) { exists = true; break; }
+    if (!exists) { arr.push(r); added = true; }
+  }
+  return added;
+}
+
+/** 解析缓存最多留几条（store.json 会被整份注入每个轮次，不能无上限长胖） */
+var AP_CACHE_MAX = 8;
+/** 单条缓存里所有响应 body 的字符数上限；超了就不缓存（宁可下次重抓） */
+var AP_CACHE_BODY_MAX = 160000;
+
+/** 组装一条 autoStore 指令（setAll）：把「解析历史 ap」与「解析缓存 apc」一起写回 store。
+ *  - 同 site+id 的旧 ap 去重（新的顶掉旧的，与宿主 writeRecord 同规则）
+ *  - 超 72h 的 ap / apc 清掉
+ *  - apc 只留最新的 AP_CACHE_MAX 条
+ *  同时保留 store 里其它 kind 的全部数据。 */
+function apStoreCommit(ctx, apItem, cacheRes) {
+  var arr = apStoreArr(ctx);
+  var now = Date.now();
+  var keep = [];
+  for (var i = 0; i < arr.length; i++) {
+    var it = arr[i];
+    if (!it) continue;
+    if (it.k === "ap" && apItem && it.site === apItem.site && String(it.id) === String(apItem.id)) continue;
+    if (it.k === "apc" && cacheRes && it.site === cacheRes.site && String(it.id) === String(cacheRes.id)) continue;
+    if ((it.k === "ap" || it.k === "apc") && it.ts && (now - Number(it.ts)) >= AP_TTL) continue;
+    keep.push(it);
+  }
+  if (cacheRes) keep.push(cacheRes);
+  if (apItem) keep.push(apItem);
+  var apcs = [], rest = [];
+  for (var j = 0; j < keep.length; j++) (keep[j].k === "apc" ? apcs : rest).push(keep[j]);
+  apcs.sort(function (a, b) { return Number(b.ts) - Number(a.ts); });
+  if (apcs.length > AP_CACHE_MAX) apcs = apcs.slice(0, AP_CACHE_MAX);
+  return { op: "setAll", items: rest.concat(apcs) };
+}
+
+/** 把几条 net 响应打成一个 apc 记录；body 太大就返回 null（不缓存）。 */
+function apCacheRec(site, id, list) {
+  var res = [];
+  var total = 0;
+  for (var i = 0; i < list.length; i++) {
+    var r = list[i];
+    if (!r || !r.id || r.status !== 200) continue;
+    var body = String(r.body == null ? "" : r.body);
+    total += body.length;
+    res.push({ id: r.id, status: r.status, body: body });
+  }
+  if (!res.length || total > AP_CACHE_BODY_MAX) return null;
+  return { k: "apc", site: site, id: String(id), ts: Date.now(), res: res };
+}
+
+/** 相对时间：刚刚 / N 分钟前 / N 小时前 */
+function apAgo(ts) {
+  var d = Math.max(0, Date.now() - Number(ts || 0));
+  var mn = Math.floor(d / 60000);
+  if (mn < 1) return "刚刚";
+  if (mn < 60) return mn + " 分钟前";
+  return Math.floor(mn / 60) + " 小时前";
+}
+
+/** 解析历史面板：72h 内自动解析过的作品 */
+function apHistPanel(ctx) {
+  var list = apHistList(ctx);
+  var cells = [];
+  if (!list.length) {
+    cells.push({ text: "暂无解析记录（72 小时内复制过的 X / Pixiv 链接会自动出现在这里）", commit: "", span: 1 });
+  } else {
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      var siteName = it.site === "x" ? "X" : "Pixiv";
+      var line = "[" + siteName + "] " + (it.sum || ("作品 " + it.id)) + "　· " + apAgo(it.ts);
+      cells.push({
+        text: line,
+        commit: ACTION + JSON.stringify(
+          it.site === "x"
+            ? { cmd: "x", go: 1, id: it.id }
+            : { cmd: "parse", go: 1, id: it.id }
+        ),
+        span: 1
+      });
+    }
+    cells.push({ text: "🗑 清空解析历史", commit: apHistClearCommit(ctx), span: 1 });
+  }
+  cells.push(backCell());
+  return { type: "tabs", tabs: [{ label: "解析历史", body: { type: "grid", cols: 1, cells: cells } }] };
 }

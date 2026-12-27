@@ -60,10 +60,15 @@ function fmtDate(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-"
 
 function renderPanel(query, ctx) {
   ctx = ctx || {};
+  /* 【agent 适配】显式读 ctx.arg，不再靠 query 恰好等于参数。 */
+  if (ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
   var editor = query || "";
   var count = countChars(editor);
   var tokens = estimateTokens(editor);
-  var price = parseFloat((ctx.settings && ctx.settings.pricePerToken) || "0.00003");
+  /* 【ctx 读法已分层】单价是用户在设置页填的配置，归 ctx.config.settings。
+   * 先读分层路径、再回退顶层旧名：顶层 settings 是过渡期别名，旧宿主上仍在。 */
+  var cfgSettings = (ctx.config && ctx.config.settings) || ctx.settings || {};
+  var price = parseFloat(cfgSettings.pricePerToken || "0.00003");
   if (isNaN(price) || price < 0) price = 0.00003;
   var cost = tokens * price;
   var now = new Date();
@@ -305,3 +310,27 @@ function renderPanel(query, ctx) {
     ]
   };
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

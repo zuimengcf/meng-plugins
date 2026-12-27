@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "表情",
+      "aliases": [
+        "bd",
+        "biaoqing"
+      ],
+      "action": "panel",
+      "label": "贴吧表情",
+      "hint": "93 张贴纸，点按直接发送"
+    }
+  ]
+}

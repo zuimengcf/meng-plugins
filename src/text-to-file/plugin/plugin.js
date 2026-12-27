@@ -94,7 +94,16 @@ function previewName(source) {
 }
 
 function renderPanel(query, ctx) {
-  var settings = (ctx && ctx.settings) || {};
+  /* 【agent 适配】显式读 ctx.arg，不再靠 query 恰好等于参数。 */
+  ctx = ctx || {};
+  if (ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
+  /* 【ctx 读法已分层】settings 归 config（要落盘的配置），clipboard 归 cache
+   * （每次渲染现取的易变数据）。两处都先走分层路径、再回退顶层旧名：
+   * 分层是宿主 CtxLayout 的正式形态，顶层同名只是过渡期别名。
+   * 回退不是可有可无——宿主版本可能比插件旧，硬只读新路径会让设置全丢。 */
+  var cfg = (ctx && ctx.config) || {};
+  var cache = (ctx && ctx.cache) || {};
+  var settings = cfg.settings || (ctx && ctx.settings) || {};
   var defaultFormat = settings.defaultFormat || "auto";
   var typed = (query || "");
   // 【不能对输入框做 trim】用户可能就是想要一段空白（缩进、留白、空格排的图形字符画），
@@ -104,7 +113,7 @@ function renderPanel(query, ctx) {
   // 【必须和宿主取同一个来源】宿主导出时：输入框有内容用输入框，空则读剪贴板。
   // 面板若只认输入框，输入框空着时预览的「文件名」就是凭空编的——
   // 用户看到的和真正落盘的会是两个名字。所以这里同步走同一条回退。
-  var clipped = String((ctx && ctx.clipboard) || "").trim();
+  var clipped = String(cache.clipboard || (ctx && ctx.clipboard) || "").trim();
   var text = typedHas ? typed : clipped;
   var fromClipboard = !typedHas && !!clipped;
 
@@ -208,6 +217,21 @@ function parseGradient(raw) {
   // 现在按 width / 1080 等比缩放：缩窄画布 = 整体缩小（字、行距、留白同比），
   // 排版完全不变，只是成品尺寸变小——这才是「调宽度」该有的语义。
   var BASE_WIDTH = 1080;
+  // 【画面比例】值是「高 ÷ 宽」。
+  // 空 = 跟内容走（auto），其余按常用比例锁死画布。
+  // 2:1 是横卡（宽是高的两倍），1:2 是竖卡（高是宽的两倍）。
+  var RATIOS = {
+    "1:1": 1, "4:3": 0.75, "3:4": 4 / 3, "16:9": 9 / 16, "9:16": 16 / 9,
+    "2:1": 0.5, "1:2": 2, "3:1": 1 / 3, "1:3": 3
+  };
+  // 【auto 模式的天花板】自适应时宽度跟着最长行收窄，高度却由行数决定，
+  // 两者不联动就会出「400 宽、6000 高」的细长条。2 是长图还能一眼看完的分界，
+  // 超过它就缩字号重排，再不行才截断——绝不生成一根条。
+  var AUTO_MAX_ASPECT = 2;
+  function ratioOf() {
+    var k = String(settings.imgRatio || "").trim();
+    return RATIOS[k] || 0;
+  }
   function clampedParams() {
     var width = Math.round(clamp(num("imgWidth", BASE_WIDTH), 320, 2160));
     // 用户填的字号先按 1080 基准理解，再按实际宽度等比缩放
@@ -643,6 +667,10 @@ function parseGradient(raw) {
     // 【默认自适应】短句收缩画布、长文占满设定宽度——不强制撑满也不强制收窄，
     // 只有显式选「固定宽度」才关掉收缩（做统一尺寸封面时用）。
     if (settings.imgFit === "off") o.pngAutoFit = "off";
+    // 【比例】锁比例时传固定高宽比，宿主按它定画布高并缩字号塞进去；
+    // auto 时传天花板比例，宿主只拿它当"不许长过"的闸。
+    var r = ratioOf();
+    if (r) o.pngAspect = r; else o.pngMaxAspect = AUTO_MAX_ASPECT;
     return o;
   }
   // 整体 JSON 编码一次：色值带 #，手拼容易漏引号或转义
@@ -716,6 +744,9 @@ function parseGradient(raw) {
   var styleBrief = (cp.width + "px · " +
     Math.round(cp.textSize) + "号 · " +
     cp.lineSpacing + "倍行距");
+  // 比例也写在格子上：选了 1:2 却没看到效果时，一眼就知道是设置没生效
+  var ratioKey = String(settings.imgRatio || "").trim();
+  styleBrief += " · " + (RATIOS[ratioKey] ? ratioKey : "自适应最高 1:2");
   cells.push({
     text: "发成图片 png（" + styleBrief + "，先看预览）",
     commit: commitFor("png")
@@ -839,3 +870,27 @@ function parseGradient(raw) {
 
   return { type: "grid", cols: 1, cells: cells };
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

@@ -605,7 +605,9 @@ function eraTransform(text, settings, data) {
 function transform(text, ctx) {
   if (typeof text !== "string" || text.length === 0) return text;
   ctx = ctx || {};
-  var settings = ctx.settings || {};
+  /* 【ctx 读法已分层】这一长串 enableXxx 开关全部是用户在设置页勾的配置，
+   * 归 ctx.config.settings。先读分层路径、再回退顶层旧名（过渡期别名）。 */
+  var settings = (ctx.config && ctx.config.settings) || ctx.settings || {};
   var pinyin = (typeof __PINYIN__ !== "undefined") ? __PINYIN__ : null;
   var data = (typeof __DATA__ !== "undefined") ? __DATA__ : null;
 
@@ -633,3 +635,17 @@ function transform(text, ctx) {
   }
   return changed ? out : text;
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名。它只调这一个入口，用 payload.action
+// 说明本次是哪种调用。缺了这个赋值，宿主在装载期就拒用本插件。
+//
+// 上面的 transform 保留原样，它是实现细节，不再是对外接口。
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'transform') return transform(t, ctx);
+  return '';
+};

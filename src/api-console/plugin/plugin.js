@@ -36,6 +36,7 @@ var _P = {
   musicref: "332f2f2b28617474362e283238756a6d687538343674",
   musicurl: "332f2f2b28617474362e283238756a6d6875383436743a2b32742834353c743e35333a35383e742b373a223e29742e2937",
   musicouter: "332f2f2b28617474362e283238756a6d6875383436742834353c74363e3f323a74342e2f3e29742e293764323f66",
+  musicdetail: "332f2f2b28617474362e283238756a6d6875383436743a2b32742834353c743f3e2f3a323774",
   script: "332f2f2b286174743a2b32753c293e3a28223d3429307534293c74213376181574283829322b2f287531283435642a66",
   mcpdw: "332f2f2b2861747436382b753f3e3e2b2c323032753834367436382b",
   mcpctx: "332f2f2b2861747436382b753834352f3e232f6c753834367436382b",
@@ -78,6 +79,13 @@ var OPEN_URL = "\uE00FOPENURL\uE00F";
 
 // 宿主通道前缀（与 PluginPanelRenderer / PluginPanelWindow 对齐）
 var SOUND = "\uE00ESOUND\uE00E";
+/* 写剪贴板通道（与宿主 PluginPanelWindow.CLIPBOARD_PREFIX 逐字符一致）。
+ * 前缀之后的原文直接进系统剪贴板，不上屏、也不经过占位符求值。
+ *
+ * 【什么时候用它】内容本身就是「要拿去粘到别处」的东西：长地址、
+ * 一整段原始响应、歌名＋直链。这类文本上屏会把输入框冲掉，
+ * 而且用户下一步动作本来就是「切到别的 App 粘贴」——上屏再复制是白走一趟。 */
+var CLIP = "\uE016CLIP\uE016";
 
 /**
  * 预置接口表：一批「不用配置、点一下就能用」的公开接口。
@@ -278,7 +286,7 @@ var PRESETS = [
   {
     key: "pic", name: "随机图片", panel: "image",
     argHint: "种子词（留空=纯随机）",
-    endpoint: u(_P.picsum) + "{arg:url}/900/600",
+    endpoint: u(_P.picsum) + "{randSeed}/900/600",
     pickPath: ""
   },
   {
@@ -689,14 +697,14 @@ function detectImage(raw) {
     if (head.indexOf("iVBOR") === 0) return { kind: "data", data: m[2], ext: "png" };
     if (head.indexOf("/9j/") === 0) return { kind: "data", data: m[2], ext: "jpg" };
     if (head.indexOf("R0lGOD") === 0) return { kind: "data", data: m[2], ext: "gif" };
-    if (head.indexOf("UklGR") === 0) return { kind: "data", data: m[2], ext: "webp" };
+    if (head.indexOf("UklGR") === 0) return { kind: "data", data: m[2], ext: "png" };  /* webp → png：接收端不认 webp */
     // 前缀对不上图片魔数就不猜——base64 不一定是图
   }
 
   // data URI 中间被 JSON 转义（带 \n）也认
   if (s.indexOf("data:image/") === 0 && s.indexOf("base64,") > 0) {
     var b64 = s.slice(s.indexOf("base64,") + 7).replace(/\\n|\s/g, "");
-    return { kind: "data", data: b64, ext: (s.match(/data:image\/(png|jpe?g|webp|gif)/) || [])[1] || "png" };
+    return { kind: "data", data: b64, ext: (s.match(/data:image\/(png|jpe?g|webp|gif)/) || [])[1] === "webp" ? "png" : ((s.match(/data:image\/(png|jpe?g|webp|gif)/) || [])[1] || "png") };
   }
 
   // 整个响应就是一个图片 URL
@@ -1077,6 +1085,8 @@ function latestByPrefix(list, prefix) {
 }
 
 function netOne(req) { return { type: "net", requests: [req] }; }
+/* 并发发多条请求：面板下次渲染时 findResp 各按自己的 id 取。 */
+function netMany(reqs) { return { type: "net", requests: reqs }; }
 
 function reqOf(id, url, method, headers, body) {
   var o = { id: id, url: url, method: method || "GET" };
@@ -1154,8 +1164,13 @@ function presetUrl(p, arg, limit, chosen) {
   var tag = c.tag == null ? "" : String(c.tag);
   var tagPath = tag ? "/" + encodeURIComponent(tag) : "";
 
+  /* 【{randSeed} = 有词用词，没词抽一个随机 seed】picsum 的 /seed/<x>/ 路径在 x 为空时
+     会把空串当成同一个固定种子——用户留空想「纯随机」，结果每次都是同一张图。
+     所以留空时现抽一个数字，让每次请求都落到不同的 seed 上。 */
+  var randSeed = a ? encodeURIComponent(a) : String(Math.floor(Math.random() * 1000000));
   var url = rtrim(String(p.endpoint || "")
     .split("{tagPath}").join(tagPath)
+    .split("{randSeed}").join(randSeed)
     .split("{arg:json}").join(jsonEscape(a))
     .split("{arg:url}").join(encodeURIComponent(a))
     .split("{arg}").join(a)
@@ -1636,7 +1651,7 @@ function imageFlow(p, arg, act, nr) {
   var dataUri = raw.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,([\s\S]+)$/);
   if (dataUri) {
     var ext = dataUri[1].toLowerCase().replace("jpeg", "jpg");
-    if (!/^(png|jpg|gif|webp)$/.test(ext)) ext = "png";
+    if (!/^(png|jpg|gif)$/.test(ext)) ext = "png";  /* webp 也归 png */
     var cellsD = [
       { text: p.name + " · 点图片直插原图", commit: "", span: 2 },
       { imageData: dataUri[2].replace(/\s/g, ""), imageExt: ext, imageHeight: 220, span: 2 }
@@ -1684,8 +1699,13 @@ function imageFlow(p, arg, act, nr) {
 
   cells.push({ text: "↻ 再来一张", commit: actWith({ p: p.key, arg: arg, opts: JSON.stringify(chosen) }) });
   if (imgs[0]) cells.push({ text: "↗ 打开原图", commit: OPEN_URL + imgs[0] });
-  if (imgs[0]) cells.push({ text: "复制地址", commit: imgs[0] });
-  if (imgs.length > 1) cells.push({ text: "复制全部地址", commit: imgs.join("\n") });
+  if (imgs[0]) cells.push({ text: "📋 复制地址", commit: CLIP + imgs[0] });
+  if (imgs.length > 1) {
+    /* 【多地址必须走剪贴板】一条地址就是一行，三张图就是三行 URL。
+     * 上屏会把这段话塞进输入框，用户还得全选再复制一遍；直接用剪贴板通道，
+     * 点一下就能切到聊天窗粘出去。 */
+    cells.push({ text: "📋 复制全部 " + imgs.length + " 条地址", commit: CLIP + imgs.join("\n") });
+  }
   cells.push(backCell());
 
   return { type: "tabs", tabs: [{ label: "图片", body: { type: "grid", cols: 2, cells: cells } }] };
@@ -1816,7 +1836,7 @@ function newsFlow(p, arg, act, nr) {
   var avail = items.length;
   var n = avail > lim ? lim : avail;
   var cells = [{
-    text: (src ? src.name : srcId) + " · 显示 " + n + "/" + avail + " 条 · 点标题复制",
+    text: (src ? src.name : srcId) + " · 显示 " + n + "/" + avail + " 条 · 点标题上屏",
     commit: "", span: 3
   }];
   for (var i = 0; i < n; i++) {
@@ -1864,17 +1884,23 @@ function newsFlow(p, arg, act, nr) {
  *
  * @param why 具体是哪种失败（HTTP 码 / 没拿到跳转地址）
  */
+/* 歌曲的网页版地址：成功页与失败页都给，用户至少有一条能走的路。 */
+function musicWebUrl(sid) {
+  return u(_P.musicref) + "#/song?id=" + encodeURIComponent(sid);
+}
 function urlFailPanel(p, q, lim, chosen, act, sid, why) {
   var cellsU = [
     { text: String(act.sname || "（未知曲目）"), commit: "" },
     { text: String(act.sartist || ""), commit: "" },
     {
-      text: "⚠ 这首没有公开外链（" + why + "）\n" +
-        "常见于会员曲目或版权受限；普通曲目一般都能拿到。",
+      text: "⚠ 这首拿不到直链（" + why + "）\n" +
+        "网易对外链管得严：会员曲目（fee=1）和大量版权曲一律不给。\n" +
+        "网页版不受影响，点下面的按钮直接听。",
       commit: "", span: 2
     },
-    { text: "↗ 去网页版听", commit: OPEN_URL + u(_P.musicref) + "#/song?id=" + encodeURIComponent(sid), span: 2 },
-    { text: "复制曲目 id：" + sid, commit: sid }
+    { text: "↗ 网页版听这一首", commit: OPEN_URL + musicWebUrl(sid), span: 2 },
+    { text: "📋 复制网页链接", commit: CLIP + musicWebUrl(sid), span: 2 },
+    { text: "📋 复制曲目 id：" + sid, commit: CLIP + sid }
   ];
   cellsU.push({
     text: "← 回搜索结果",
@@ -1897,57 +1923,83 @@ function musicFlow(p, arg, act, nr) {
     var tokU = tokOf(act), ridU = "u" + tokU;
     var rU = findResp(nr, ridU);
     if (!rU) {
-      /* 【用外链重定向拿直链】
+      /* 【两层拿直链：enhance API 优先，outer/url 兜底】
        *
-       * 网易有一个对外的「媒体外链」：/song/media/outer/url?id=<id>.mp3。
-       * 它本身不含音频，只回一个 302，Location 指向 CDN 上真正的 mp3。
+       * 第一层 /api/song/enhance/player/url：实测匿名可调（只要 Referer 对），
+       * 返回 JSON 里 data[0].url 就是 CDN 直链，还能拿到码率/体积/格式。
+       * code=200 且 url 非空 = 成功；code=-110 / 404 = 这首不给外链。
        *
-       * 为什么不用 /api/song/enhance/player/url：那个接口要登录态
-       * （带 cookie 才给数据，匿名回空 body）。而 outer/url 不需要登录，
-       * 是网易自己给「外站引用」留的口子，会员曲目会 404，普通曲目能拿到。
+       * 第二层 /song/media/outer/url?id=<id>.mp3：302 跳 CDN，作为兜底——
+       * 少数歌 enhance 不给但 outer 给（反之亦然），两层互补。
        *
-       * 宿主的 NetForwarder 会**手动跟随 302** 并把跳过的地址记进 redirectedFrom，
-       * 所以这里只要发一次 outer/url，回来后自己挑最终地址。
-       * 不直接读 Location，是因为宿主的响应体里没有响应头。 */
-      return netOne(reqOf(ridU, u(_P.musicouter) + encodeURIComponent(sid) + ".mp3",
-        "GET", musicHeaders()));
+       * 【坑：outer 的 302 可能跳到 /404，宿主跟随后终态是 200 + HTML】
+       * 所以解析时必须排除「跳转链含 /404」和「body 以 <!DOCTYPE 开头」两种假成功。 */
+      return netMany([
+        reqOf(ridU, u(_P.musicurl) + "?id=" + encodeURIComponent(sid) +
+          "&ids=%5B" + encodeURIComponent(sid) + "%5D&br=320000", "GET", musicHeaders()),
+        reqOf("o" + tokU, u(_P.musicouter) + encodeURIComponent(sid) + ".mp3",
+          "GET", musicHeaders())
+      ]);
     }
-    if (rU.status !== 200) {
-      // 非 200 基本就是「这首没有公开外链」（会员曲 / 版权受限）
-      return urlFailPanel(p, q, lim, chosen, act, sid, "HTTP " + rU.status);
+    /* ── 解析第一层 enhance API ──
+     * code===200 且 url 非空才认；HTTP 非 200 或解析不出对象都当「这首不给」。
+     * 成功时顺带留 br/type/size，分享文件名与面板说明都用得上。 */
+    var play = "", playBr = 0, playType = "";
+    if (rU.status === 200) {
+      var jE = tryJson(rU.body == null ? "" : String(rU.body));
+      var dE = jE && jE.data instanceof Array && jE.data.length ? jE.data[0] : null;
+      if (dE && dE.code === 200 && dE.url) {
+        play = String(dE.url);
+        playBr = parseInt(dE.br, 10) || 0;
+        playType = String(dE.type || "");
+      }
     }
-
-    /* 【从 redirectedFrom 里挑真正的音频地址】
-     * 宿主按跳转顺序记录每一跳的 URL。最后一跳就是 CDN 上的 mp3
-     * （域名形如 m701.music.126.net、带一大串签名参数）。
-     * 拿不到跳转记录时，退一步：body 若本身是个 URL 也认。 */
-    var chain = rU.redirectedFrom;
-    var play = "";
-    if (chain && chain.length) {
-      for (var ci = chain.length - 1; ci >= 0; ci--) {
-        var hop = String(chain[ci] || "");
-        // 跳过 outer/url 这一跳本身，要的是它的下一站
-        if (hop.indexOf("outer/url") >= 0) continue;
-        if (/^https?:\/\//i.test(hop)) { play = hop; break; }
+    /* ── 第二层 outer/url：仅当 enhance 没给时才看 ──
+     * 宿主手动跟随 302 后 redirectedFrom 记着每一跳。终态 200 但 body 是 HTML、
+     * 或跳转链末站是 /404，都是「网易不给外链」的假成功，必须剔除。 */
+    if (!play) {
+      var rO = findResp(nr, "o" + tokU);
+      if (rO && rO.status === 200) {
+        var bodyO = rtrim(rO.body == null ? "" : String(rO.body));
+        var hit404 = bodyO.indexOf("<!DOCTYPE") === 0 || bodyO.indexOf("<html") === 0;
+        var chain = rO.redirectedFrom;
+        if (chain && chain.length) {
+          for (var ci = chain.length - 1; ci >= 0; ci--) {
+            if (String(chain[ci] || "").indexOf("/404") >= 0) { hit404 = true; break; }
+          }
+        }
+        if (!hit404) {
+          if (chain && chain.length) {
+            for (var cj = chain.length - 1; cj >= 0; cj--) {
+              var hop = String(chain[cj] || "");
+              if (hop.indexOf("outer/url") >= 0) continue;
+              if (/^https?:\/\//i.test(hop)) { play = hop; break; }
+            }
+          }
+          if (!play && /^https?:\/\/\S+$/i.test(bodyO)) play = bodyO;
+        }
       }
     }
     if (!play) {
-      var b = rtrim(rU.body == null ? "" : String(rU.body));
-      if (/^https?:\/\/\S+$/i.test(b)) play = b;
+      /* 两层都没给：如实报原因。enhance 回过 -110/404 的是「网易不给」，
+       * 连响应都没有的是「网络失败」——两种失败用户能做的事不一样。 */
+      var jF = tryJson(rU.body == null ? "" : String(rU.body));
+      var dF = jF && jF.data instanceof Array && jF.data.length ? jF.data[0] : null;
+      if (dF && dF.code) return urlFailPanel(p, q, lim, chosen, act, sid, "网易不给外链 code " + dF.code);
+      return urlFailPanel(p, q, lim, chosen, act, sid, rU.status ? "HTTP " + rU.status : "两层通道都没响应");
     }
-    if (!play) return urlFailPanel(p, q, lim, chosen, act, sid, "没拿到跳转地址");
-
     var cellsU = [
       { text: String(act.sname || "（未知曲目）"), commit: "" },
-      { text: String(act.sartist || ""), commit: "" }
+      { text: String(act.sartist || "") + (playBr ? "\n" + Math.round(playBr / 1000) + "k · " + (playType || "mp3") : ""), commit: "" }
     ];
-    /* 【上屏内容 = 歌名 + 歌手 + 直链】
-     * 直链是带签名的长地址，用户多半不会手抄，但发到聊天里对方能直接点开听。
-     * 所以做成两行：第一行给人看，第二行给播放器用。 */
+    /* 【上屏内容 = 歌名 + 歌手 + 直链 + 网页链接】
+     * 直链是带签名的长地址，发到聊天里对方能直接点开听；网页链接是稳定入口，
+     * 直链过期（expi=1200 秒）后仍能走。两行都进剪贴板。 */
     var share = String(act.sname || "") +
-      (act.sartist ? " —— " + String(act.sartist) : "") + "\n" + play;
-    cellsU.push({ text: "点一下复制「歌名 + 播放地址」", commit: share, span: 2 });
-    cellsU.push({ text: "▶ 打开地址直接播放", commit: OPEN_URL + play, span: 2 });
+      (act.sartist ? " —— " + String(act.sartist) : "") + "\n" + play + "\n" + musicWebUrl(sid);
+    /* 歌名 + 直链 + 网页链接是典型的「拿去粘到别处」：进聊天窗发给别人、或粘进备忘录。 */
+    cellsU.push({ text: "📋 复制「歌名 + 播放地址 + 网页链接」", commit: CLIP + share, span: 2 });
+    cellsU.push({ text: "▶ 打开直链直接播放", commit: OPEN_URL + play, span: 2 });
     /* 【把音频文件本身分享出去】
      *
      * 复制链接只能「点开听」，要真正发给别人还得是文件。宿主已有
@@ -1961,11 +2013,23 @@ function musicFlow(p, arg, act, nr) {
       text: "📤 分享这首歌（下载后发出去）", span: 2,
       commit: "\uE008IMGSHARE\uE008" + JSON.stringify({
         url: play,
-        cap: String(act.sname || "") + (act.sartist ? " —— " + String(act.sartist) : ""),
-        name: (String(act.sname || "") + (act.sartist ? " —— " + String(act.sartist) : ""))
+        ref: u(_P.musicref),
+        cap: String(act.sname || "") + (act.sartist ? " —— " + String(act.sartist) : "") +
+          "\n" + musicWebUrl(sid),
+        name: (String(act.sname || "") + (act.sartist ? " —— " + String(act.sartist) : "")) +
+          (playBr ? " " + Math.round(playBr / 1000) + "k" : ""),
+        /* 【ID3 标签】宿主在落盘后写进 mp3：歌名/歌手/专辑。
+         * 不写的话接收方看到的是网易 CDN 原始标签（常常是空或英文别名）。 */
+        meta: {
+          title: String(act.sname || ""),
+          artist: String(act.sartist || ""),
+          album: String(act.salbum || "")
+        }
       })
     });
-    cellsU.push({ text: "只复制地址", commit: play });
+    cellsU.push({ text: "↗ 网页版听这一首", commit: OPEN_URL + musicWebUrl(sid), span: 2 });
+    cellsU.push({ text: "📋 复制网页链接", commit: CLIP + musicWebUrl(sid) });
+    cellsU.push({ text: "📋 只复制地址", commit: CLIP + play });
     cellsU.push({
       text: "← 回搜索结果",
       commit: actWith({ p: p.key, arg: q, limit: lim, opts: JSON.stringify(chosen) })
@@ -2045,7 +2109,7 @@ function musicFlow(p, arg, act, nr) {
       text: (i + 1) + ". " + name + "\n" + artist + (alb ? " · " + alb : ""),
       commit: actWith({
         p: p.key, stage: "url", arg: q, limit: lim, opts: JSON.stringify(chosen),
-        sid: String(s.id == null ? "" : s.id), sname: name, sartist: artist
+        sid: String(s.id == null ? "" : s.id), sname: name, sartist: artist, salbum: alb
       }),
       span: 2
     });
@@ -2085,7 +2149,7 @@ function scriptFlow(p, arg, act, nr) {
   // 接口一次给 100 条，接口不带条数参数，所以这里只是「少看几条」。
   var avail = arr.length;
   var n = avail > lim ? lim : avail;
-  var cells = [{ text: "「" + q + "」· 显示 " + n + "/" + avail + " 个 · 点名字复制", commit: "", span: 3 }];
+  var cells = [{ text: "「" + q + "」· 显示 " + n + "/" + avail + " 个 · 点名字上屏", commit: "", span: 3 }];
   for (var i = 0; i < n; i++) {
     var s = arr[i] || {};
     var name = String(s.name == null ? "?" : s.name);
@@ -2328,7 +2392,9 @@ function mcpFlow(p, arg, act, nr) {
 
 /** 按 panel 分派 */
 function presetFlow(p, arg, act, ctx) {
-  var nr = ctx.netResponses || [];
+  /* 【ctx 读法已分层】netResponses 是宿主回喂的易变缓存，归 ctx.cache。
+   * 先读分层路径再回退顶层旧名。 */
+  var nr = (ctx.cache && ctx.cache.netResponses) || ctx.netResponses || [];
   var panel = rtrim(p.panel);
   if (panel === "mcp") return mcpFlow(p, arg, act, nr);
   if (panel === "news") return newsFlow(p, arg, act, nr);
@@ -2401,9 +2467,14 @@ function textFlow(p, arg, act, nr) {
   var cells = [];
   if (!rtrim(body)) {
     cells.push({ text: "⚠ 接口回了空内容", commit: "" });
+    /* 【原始响应正是剪贴板通道的教科书用法】
+     *
+     * 这里是「接口回了空内容」的排障态：用户要的是把整段响应发给开发者。
+     * 原来截前 800 字上屏，一是长、二是被截断的那半截正是最要紧的错误堆栈。
+     * 走剪贴板之后全文都能给出去，也不再占用输入框。 */
     cells.push({
-      text: "原始响应（点按复制）",
-      commit: raw.slice(0, 800)
+      text: "📋 复制原始响应（" + raw.length + " 字）",
+      commit: CLIP + raw
     });
   } else {
     /* 【一格就是结果】点这段文字 = 上屏（带模板的话带出处）。
@@ -2702,10 +2773,18 @@ function homePanel(cfg, editorText) {
  */
 function renderPanel(query, ctx) {
   try {
-    var st = ctx.settings || {};
+    /* 【agent 适配】显式读 ctx.arg，不再靠 query 恰好等于参数。 */
+    if (ctx && ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
+    /* 【ctx 读法已分层】三类字段各归其位：
+     *   settings     → config（用户配置，跨调用不变）
+     *   netResponses → cache（宿主回喂，按需填充）
+     *   action       → input（本次点按带回来的入参，每次点都不同）
+     * action 这层留了回退：宿主 CtxLayout 的归类表里原本漏了它，那一版宿主上
+     * 只有顶层 ctx.action 可用；插件先读 input.action 再回退顶层，两边都能跑。 */
+    var st = (ctx.config && ctx.config.settings) || ctx.settings || {};
     var editorText = query || "";
-    var act = ctx.action || {};
-    var nr = ctx.netResponses || [];
+    var act = (ctx.input && ctx.input.action) || ctx.action || {};
+    var nr = (ctx.cache && ctx.cache.netResponses) || ctx.netResponses || [];
     var cfg = readApis(st);
 
     // ① 口令优先
@@ -2767,3 +2846,27 @@ function renderPanel(query, ctx) {
     return { type: "label", text: "面板错误: " + (e && e.message ? e.message : e) };
   }
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "待办",
+      "aliases": [
+        "db",
+        "todo"
+      ],
+      "action": "panel",
+      "label": "待办提醒",
+      "hint": "到期提醒与每日打卡"
+    }
+  ]
+}

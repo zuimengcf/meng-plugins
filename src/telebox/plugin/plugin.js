@@ -760,7 +760,7 @@ function yinglishPanel(arg) {
 
 function httpcatPanel(arg, ctx) {
   // 状态码：命令参数优先，其次输入框里那三个数字（主页点入）
-  var code = s(arg).trim() || argFromEditor(ctx && ctx.query, ["httpcat", "猫图"]);
+  var code = s(arg).trim() || argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["httpcat", "猫图"]);
   if (!/^\d{3}$/.test(code)) {
     var cells = [textCell("HTTP 状态码猫图，例：.httpcat 404")];
     ["200", "301", "403", "404", "418", "500", "503"].forEach(function (c) {
@@ -829,7 +829,7 @@ function hitokotoPanel(arg, ctx) {
  * 严格匹配即可，判错就重试比拿错数据强。
  */
 function readNetResponse(ctx, id) {
-  var arr = ctx && ctx.netResponses;
+  var arr = (ctx && ctx.cache && ctx.cache.netResponses) || (ctx && ctx.netResponses);
   if (!arr || !arr.length) return null;
   for (var i = 0; i < arr.length; i++) {
     var r = arr[i];
@@ -878,8 +878,8 @@ function windDir(deg) {
 
 function weatherPanel(arg, ctx) {
   // 城市优先级：ctx.arg（命令入口）→ 输入框（主页点入，输入框里已写城市）
-  var city = s(arg).trim() || argFromEditor(ctx && ctx.query, ["weather", "天气", "tq"]);
-  var act = (ctx && ctx.action) || {};
+  var city = s(arg).trim() || argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["weather", "天气", "tq"]);
+  var act = (ctx && ctx.input && ctx.input.action) || (ctx && ctx.action) || {};
   var keepName = s(act.city) || s(act.name);
   // 【先看响应，再判菜单】第二轮进来时 arg 可能为空（net 轮询不带参数），
   // 若先判 !city 就会退回菜单，用户点了城市却看到菜单原地不动。
@@ -963,7 +963,7 @@ function weatherReport(resp, name) {
 // 宿主 imageUrl 格子自己下载，不占 net 配额 → 首帧直接出图
 function jupaiPanel(arg, ctx) {
   // 举牌文本：命令参数优先，其次输入框里那段字（主页点入时用户在输入框写好了正文）
-  var t = s(arg).trim() || argFromEditor(ctx && ctx.query, ["jupai", "举牌"]);
+  var t = s(arg).trim() || argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["jupai", "举牌"]);
   if (!t) {
     return grid([
       textCell("举牌小人：.jupai 文本"),
@@ -1362,9 +1362,9 @@ function javdbPanel(arg, ctx) {
   //   ② action.arg —— 第二轮 net 轮询回来时 arg 常为空，参数在上一轮动作里
   //   ③ 输入框 —— 从主页点「🎬 番号查询」进来时 ① ② 都是空的，
   //      而输入框里通常就写着番号。缺了这一条，用户会以为「插件根本没接输入框」。
-  var act = (ctx && ctx.action) || {};
+  var act = (ctx && ctx.input && ctx.input.action) || (ctx && ctx.action) || {};
   var rawCode = s(arg).trim() || s(act.arg).trim()
-    || argFromEditor(ctx && ctx.query, ["javdb", "番号", "jv"]);
+    || argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["javdb", "番号", "jv"]);
   var code = jvCode(rawCode);
 
   // 第二轮：搜索页
@@ -1584,7 +1584,7 @@ function binTier(v) {
 function binPanel(arg, ctx) {
   // 卡头可能写在命令参数里，也可能就是输入框里那串数字（主页点入）
   var bin = s(arg).replace(/\D/g, "")
-    || argFromEditor(ctx && ctx.query, ["bin", "卡头"]).replace(/\D/g, "");
+    || argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["bin", "卡头"]).replace(/\D/g, "");
   var r1 = readNetResponse(ctx, "b1");
   var r2 = readNetResponse(ctx, "b2");
   if (r1 || r2) {
@@ -1787,7 +1787,7 @@ function ipHostOf(v) {
 }
 function ipPanel(arg, ctx) {
   // IP 优先取命令参数，其次取输入框里那串地址（主页点入）
-  var q = ipHostOf(arg) || ipHostOf(argFromEditor(ctx && ctx.query, ["ip", "归属"]));
+  var q = ipHostOf(arg) || ipHostOf(argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["ip", "归属"]));
   var r1 = readNetResponse(ctx, "i1");
   var r2 = readNetResponse(ctx, "i2");
   if (r1 || r2) {
@@ -1933,9 +1933,9 @@ function fmtAmount(v) {
 }
 function ratePanel(arg, ctx) {
   // 汇率对：命令参数优先，其次输入框里写的「btc cny」（主页点入）
-  var parts = (s(arg) || argFromEditor(ctx && ctx.query, ["rate", "汇率"]))
+  var parts = (s(arg) || argFromEditor((ctx && ((ctx.input && ctx.input.query) || ctx.query)), ["rate", "汇率"]))
     .split(/\s+/).filter(function (x) { return x.length > 0; });
-  var act = (ctx && ctx.action) || {};
+  var act = (ctx && ctx.input && ctx.input.action) || (ctx && ctx.action) || {};
   var resp = readNetResponse(ctx, "rt");
   if (resp) {
     // 第二轮：ctx.arg 可能为空（net 轮询不重放参数），优先取 action 里存的
@@ -2207,7 +2207,8 @@ function qtParse(arg) {
  *
  *  坏 JSON 一律当没配：宁可退回「只有名字」的老行为，也不能让面板崩掉。 */
 function qtPeopleOf(ctx) {
-  var raw = s((ctx && ctx.settings && ctx.settings.people) || "").trim();
+  var _cfgS = (ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {};
+  var raw = s(_cfgS.people).trim();
   var list = [];
   if (!raw) return list;
   try {
@@ -2243,7 +2244,86 @@ function qtPersonOf(ctx, name) {
 
 /** 用名字色做名字行、正文色做正文行的 pngSpans 构造（宿主逐段上色+粗体）。
  *  [colorOverride] 非空时用它代替自动取色（人物模板里指定的那一色）。 */
-function qtSpans(name, text, light, colorOverride) {
+/* ── 行内 Markdown（与 text-to-file 同一套规则，只做不改度量的五项）──
+ * 粗体/斜体在 Android 是合成字形、删除线纯装饰、行内代码只加底色——
+ * 全都不改字符前进宽度，宿主「先按纯文本量宽」的账不会错位。
+ * 标题/列表/引用/代码块会改字号与缩进，不做（理由同 text-to-file）；
+ * 链接在静态图上点不了，`[文字](url)` 降级成纯文字、url 丢弃。
+ * 【未闭合的标记原样保留】`**粗体` 少右半边原样显示，用户一眼能看出。 */
+var QT_MD_PATTERNS = [
+  { re: /`([^`\n]+)`/g,           st: { code: true },      prio: 9 },
+  { re: /\*\*\*([^*\n]+)\*\*\*/g, st: { b: true, i: true }, prio: 8 },
+  { re: /___([^_\n]+)___/g,       st: { b: true, i: true }, prio: 8, ub: true },
+  { re: /\*\*((?:[^*\n]|\*(?!\*))+?)\*\*/g, st: { b: true }, prio: 7 },
+  { re: /__([^_\n]+)__/g,         st: { b: true },          prio: 7, ub: true },
+  { re: /~~([^~\n]+)~~/g,         st: { s: true },          prio: 6 },
+  { re: /\*([^*\n]+)\*/g,         st: { i: true },          prio: 5 },
+  { re: /_([^_\n]+)_/g,           st: { i: true },          prio: 4, ub: true }
+];
+function qtMdBoundaryOk(src, st, e) {
+  function word(ch) { return /[0-9A-Za-z_\u4e00-\u9fff]/.test(ch); }
+  if (st > 0 && word(src.charAt(st - 1))) return false;
+  if (e < src.length && word(src.charAt(e))) return false;
+  return true;
+}
+function qtFindMd(src, from) {
+  var best = null;
+  for (var k = 0; k < QT_MD_PATTERNS.length; k++) {
+    var p = QT_MD_PATTERNS[k];
+    p.re.lastIndex = from;
+    var m;
+    while ((m = p.re.exec(src)) !== null) {
+      var ss = m.index, e = m.index + m[0].length;
+      if (p.ub && !qtMdBoundaryOk(src, ss, e)) { p.re.lastIndex = ss + 1; continue; }
+      if (!best || ss < best.s || (ss === best.s && p.prio > best.prio)) {
+        best = { s: ss, e: e, inner: m[1], st: p.st };
+      }
+      break;
+    }
+  }
+  return best;
+}
+/** 把一段正文拆成带样式的 run；base 是继承样式（名字段无 md，正文段用）。 */
+function qtParseInlineMd(text, base) {
+  var src = String(text == null ? "" : text);
+  var out = [];
+  function style(t, extra) {
+    if (!t) return;
+    var sp = { t: t };
+    if (base.c) sp.c = base.c;
+    if (base.b || (extra && extra.b)) sp.b = true;
+    if (base.i || (extra && extra.i)) sp.i = true;
+    if (base.s || (extra && extra.s)) sp.s = true;
+    if (base.code || (extra && extra.code)) sp.code = true;
+    var last = out[out.length - 1];
+    if (last && last.c === sp.c && !!last.b === !!sp.b && !!last.i === !!sp.i &&
+        !!last.s === !!sp.s && !!last.code === !!sp.code) {
+      last.t += sp.t;
+    } else {
+      out.push(sp);
+    }
+  }
+  var pos = 0;
+  while (pos < src.length) {
+    var m = qtFindMd(src, pos);
+    if (!m) break;
+    if (m.s > pos) style(src.slice(pos, m.s), null);
+    if (m.st.code) {
+      style(m.inner, { code: true });
+    } else {
+      var sub = qtParseInlineMd(m.inner, {
+        c: base.c, b: base.b || !!m.st.b, i: base.i || !!m.st.i,
+        s: base.s || !!m.st.s, code: base.code
+      });
+      for (var q = 0; q < sub.length; q++) style(sub[q].t, sub[q]);
+    }
+    pos = m.e;
+  }
+  if (pos < src.length) style(src.slice(pos), null);
+  return out;
+}
+
+function qtSpans(name, text, light, colorOverride, md) {
   var spans = [];
   if (name) {
     var table = light ? QT_NAME_LIGHT : QT_NAME_DARK;
@@ -2251,7 +2331,26 @@ function qtSpans(name, text, light, colorOverride) {
     spans.push({ t: name, c: color, b: true });
     spans.push({ t: "\n\n" });
   }
-  spans.push({ t: s(text) });
+  var body = s(text);
+  /* 【正文走行内 Markdown】md=false（设置关）或没有标记时与老版逐字节一致。
+   * 名字行不解析 md：它是身份不是内容，`**` 原样印。 */
+  if (md === false) {
+    spans.push({ t: body });
+  } else {
+    var runs = qtParseInlineMd(body, {});
+    if (runs.length === 1 && !runs[0].b && !runs[0].i && !runs[0].s && !runs[0].code) {
+      spans.push({ t: body });   // 没有任何标记：保持老版单段，零开销
+    } else {
+      for (var ri = 0; ri < runs.length; ri++) {
+        var rs = runs[ri], sp = { t: rs.t };
+        if (rs.b) sp.b = true;
+        if (rs.i) sp.i = true;
+        if (rs.s) sp.s = true;
+        if (rs.code) sp.code = true;
+        spans.push(sp);
+      }
+    }
+  }
   return spans;
 }
 // ── quote 头像（宿主 pngAvatar + ASSET 导图 + settings 三档一临时）──
@@ -2260,15 +2359,15 @@ function qtSpans(name, text, light, colorOverride) {
 // 拿不到用户相册里的图；唯一能把图弄进插件目录的是宿主的 ASSET 通道，
 // 而那条通道按「固定文件名落盘 + 写回 setting 键」工作——换图即覆盖，
 // 目录不会堆成几十个 logo_时间戳.png。所以头像天然就是「几个命名槽位」，
-// 不是一份图库。三个档给常用身份（自己/小号/素材），临时槽给「就这一张」。
+// 不是一份图库。三个档给常用身份（自己/小号/素材），临时档给「就这一张」。
 //
 // 槽位语义：
 //   avatar1/2/3  三个固定档，值 = 档位文件名（由 ASSET 通道写入设置键）
-//   avatarTmp    临时槽，只有 .quote t <名>: <文> 用一次，不改变默认档位
+//   avatarTmp    临时档，只有 .quote t <名>: <文> 用一次，不改变默认档位
 //   avatarSel    当前默认档（1/2/3/none），出图时读它决定用哪个文件名
 //
-// 【为什么临时槽单独一个键】「这次换这张头像发一张图」是高频小动作，
-// 若走 avatarSel 切档，发完还得记得切回来；临时槽只被带 t 的调用读取，
+// 【为什么临时档单独一个键】「这次换这张头像发一张图」是高频小动作，
+// 若走 avatarSel 切档，发完还得记得切回来；临时档只被带 t 的调用读取，
 // 默认档纹丝不动，用完不用清理。
 var P_ASSET = "\uE00DASSET\uE00D";
 // 通用写设置通道（与宿主 PluginPanelWindow.SETTINGS_PREFIX 逐字符一致）：
@@ -2276,11 +2375,17 @@ var P_ASSET = "\uE00DASSET\uE00D";
 var P_SET_CH = "\uE003SETTING\uE003";
 
 /** 从 settings 读档位头像文件名（读不到返回空串）。
- *  settings 值一律是字符串，缺省由 manifest 的 defaultValue 兜底。 */
+ *  settings 值一律是字符串，缺省由 manifest 的 defaultValue 兜底。
+ *
+ *  【键名大小写】档位 1/2/3 的键是 avatar1/avatar2/avatar3，临时档的键是
+ *  avatarTmp（大写 T）——不能简单拼 "avatar"+sel，那样临时档会去读
+ *  avatartmp，永远读到空。这里把映射写死一处，调用方只管传 "1"/"2"/"3"/"tmp"。 */
 function qtAvatarOf(ctx, sel) {
-  var st = (ctx && ctx.settings) || {};
-  var k = "avatar" + sel;
-  var f = s(st[k] || "").trim();
+  var st = (ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {};
+  var key;
+  if (sel === "tmp" || sel === "Tmp") key = "avatarTmp";
+  else key = "avatar" + sel;
+  var f = s(st[key] || "").trim();
   if (!f || f === "false") return "";
   // 宿主 imageFile() 只认 basename（防穿越），这里同规则先剥一道，
   // 免得设置里存了带目录的值注册到宿主那边被当成越界直接忽略。
@@ -2298,20 +2403,26 @@ function qtAvatarOf(ctx, sel) {
 //
 // 三个页面：
 //   home  无正文 → 用法速查 + 头像状态 + 示例 + 头像入口
-//   av    头像页 → 三档 + 临时槽的现状与导图入口
+//   av    头像页 → 三档 + 临时档的现状与导图入口
 //   gen   有正文 → 出图确认页：摘要 + 「生成 webp」按钮 + 换主题 + 改正文
 // 另有 set / use 两个窄页，只做一件事（选图 / 切档）。
 
 /** 头像状态一句话（首页用） */
 function qtAvatarStatus(ctx, sel, tmpMode) {
-  if (tmpMode) {
-    var ft = qtAvatarOf(ctx, "Tmp");
-    return ft ? ("头像：临时槽（" + ft + "）") : "头像：临时槽为空（点下面「头像」去设）";
+  /* tmp 已是正式档位，和 1/2/3 一样「有图用图、没图用首字」；
+   * 唯一的区别是它常被 `.quote t` 临时借用，所以状态行顺带点一句。 */
+  if (sel === "none") {
+    /* 【none 要把结果说出来，不能只说「已关闭」】实际效果是左侧一列整片留空——
+     * 那是用户看到图之后最容易当成「排版坏了」的一种状态。状态行是首页第一眼
+     * 看到的地方，必须说清「这是你选的，不是没生效」。 */
+    return "头像：不用头像（左侧头像列整片留空，不画圆也不画首字）";
   }
-  if (sel === "none") return "头像：已关闭（在头像页可打开）";
+  var isTmp = (sel === "tmp");
   var f = qtAvatarOf(ctx, sel);
-  return f ? ("头像：档 " + sel + "（" + f + "）")
-           : ("头像：档 " + sel + " 未设图，用名字首字");
+  var name = isTmp ? "临时档" : ("档 " + sel);
+  var tail = isTmp ? "，来自 .quote t 或切档位" : "";
+  return f ? ("头像：" + name + "（" + f + "）" + tail)
+           : ("头像：" + name + " 未设图，用名字首字" + tail);
 }
 
 /** 解析出「这次出图真正生效的那一套」——主题、头像来源、名字色、头衔。
@@ -2326,7 +2437,7 @@ function qtAvatarStatus(ctx, sel, tmpMode) {
  *  一次，而不是散在两个函数里各写一半。
  */
 function qtResolve(ctx, q, sel, tmpMode) {
-  var st = (ctx && ctx.settings) || {};
+  var st = (ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {};
   var per = q.person || null;
   // 主题：命令行 > 模板 > 设置里的默认主题 > 紫
   var th = q.theme || null;
@@ -2345,20 +2456,31 @@ function qtResolve(ctx, q, sel, tmpMode) {
     }
   }
   if (!th) th = QT_THEMES[0];
-  // 头像来源：模板的 avatar 覆盖默认档；tmp 等于临时槽模式
+  // 头像来源：模板的 avatar 覆盖默认档
+  /* 【临时档是第四个完整档位，不是「不画图」】它和档 1/2/3 地位相同：
+   * 有自己的图片（avatarTmp）、可以用 `.quote set tmp` 临时换图、
+   * 可以设成默认档（avatarSel=tmp）、模板与命令行同样能指定它。
+   * 区别只在「谁在用它」——临时档通常是「这次临时换一张」，用完切回档位。
+   *
+   * 早先这里写过两个错版本，都记在这：
+   *   ① 把 tmp 当成「不取任何图片、只画首字」的开关 —— 于是选中临时档
+   *      永远不会出图，与「可以临时设置图像」正相反。
+   *   ② 让 tmp 分支抢在档位判断之前 —— 于是选了档 1 却画出临时档的内容。
+   * 现在 selEff 原样传下去，取图统一走 qtAvatarOf(ctx, selEff)，
+   * tmp 会拼出 avatarTmp 这个键，与 avatar1/2/3 同一个读法。 */
   var selEff = sel;
-  var tmpEff = tmpMode;
-  if (per && per.avatar) {
-    if (per.avatar === "tmp") tmpEff = true;
-    else if (per.avatar !== "auto") selEff = per.avatar;
-  }
+  /* `.quote t` 是「这一次借临时档」，它不改默认档（avatarSel），只在本次生效。
+   * 传进来的是 tmpMode 布尔值，这里折算成 selEff="tmp"——之后所有取图逻辑
+   * 都只看 selEff，不必再区分「默认选的是临时档」和「这次借临时档」。 */
+  if (tmpMode) selEff = "tmp";
+  if (per && per.avatar && per.avatar !== "auto") selEff = per.avatar;
   // 头衔：命令行 > 模板
   var badge = q.badge || (per && per.badge ? per.badge : "");
   // 名字色：只有模板会给（命令行的 `名字[头衔]` 语法里没有颜色位）
   var nameColor = per && per.color ? per.color : "";
   return {
     th: th, thFrom: thFrom, light: th.light,
-    selEff: selEff, tmpEff: tmpEff,
+    selEff: selEff,
     badge: badge,
     nameColor: nameColor,
     person: per
@@ -2372,10 +2494,12 @@ function qtExportPayload(ctx, q, sel, tmpMode) {
   var th = eff.th;
   var light = eff.light;
   var selEff = eff.selEff;
-  var tmpEff = eff.tmpEff;
   var avatar = "";
-  if (tmpEff) avatar = qtAvatarOf(ctx, "Tmp");
-  else if (selEff !== "none") avatar = qtAvatarOf(ctx, selEff);
+  /* 取图只有一个口径：qtAvatarOf(ctx, selEff)。
+   * selEff 是 "1"/"2"/"3" 就照 avatar1/2/3 取，"tmp" 就照 avatarTmp 取——
+   * 四个档位同一条路，不再有「临时档单独一条分支」这种特权路径。
+   * none = 连首字都不画；其余档位没设图时，宿主按「图读不到就用文字头像」兜底。 */
+  if (selEff !== "none") avatar = qtAvatarOf(ctx, selEff);
   // 头像圆永远占位：没导图就用首字画文字头像。
   // 不让「没导图 = 不画」是因为那样左侧留一块空白，看着像排版塌了；
   // 而且用户从「没导图」到「导了图」会看到文字区整体跳一下。
@@ -2383,7 +2507,7 @@ function qtExportPayload(ctx, q, sel, tmpMode) {
   var avatarText = "";
   var avatarColor = "";
   var avatarColor2 = "";
-  if (selEff !== "none" || tmpEff) {
+  if (selEff !== "none") {
     var seed = q.name || q.text;
     if (seed) avatarText = String.fromCodePoint(seed.codePointAt(0));
     /* 【头像色与名字色是两套表，别混用】名字用 accent-colors.js 的
@@ -2409,7 +2533,7 @@ function qtExportPayload(ctx, q, sel, tmpMode) {
    * 【读不到就用原来的值】ctx.settings 缺失（老宿主 / 单测）时全部落回
    * 默认，行为和接设置之前完全一致——不能让「设置没注入」变成出图失败。
    */
-  var st = (ctx && ctx.settings) || {};
+  var st = (ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {};
   function numOf(k, dflt, lo, hi) {
     var v = parseFloat(s(st[k]));
     if (isNaN(v)) v = dflt;
@@ -2455,10 +2579,22 @@ function qtExportPayload(ctx, q, sel, tmpMode) {
      * 开了之后 pngPadding / pngLineSpacing 不再生效（气泡有自己的 inset 16k
      * 与原项目固定的 1.2em 行高），上面那两个值留着不影响，只是不参与。 */
     pngBubble: "on",
-    pngSpans: qtSpans(q.name, q.text, light, nameColor)
+    pngSpans: qtSpans(q.name, q.text, light, nameColor, s(st.quoteMarkdown) !== "false")
   };
+  /* 【图与字两个一起发，不能二选一】这一行曾经是 `if (avatar) … else if (avatarText) …`，
+   * 看上去是「有图用图、没图用字」，实际是个死局：
+   *   · avatar 是设置里存的文件名，**插件沙箱没有文件系统**，判断不了那个文件还在不在；
+   *   · 而宿主侧 imageFile() 会校验 isFile && canRead，读不到就返回 null。
+   * 于是「设置里还留着 avatar1.webp、目录里那个文件已经没了」这一态下，插件发的是
+   * pngAvatar（图片），宿主解析成 null，pngAvatarText 又因为走了 else 分支而根本没发，
+   * 两边的兜底同时失效——左侧头像列整片空白，连个圆都没有。
+   * 什么时候会这样：插件升级/重装整目录替换、用户清理存储、ASSET 导入失败但设置
+   * 键已经被写过。这不是边角情况。
+   * 现在两个都发：有图时宿主画图并提前 return，pngAvatarText 自然不被使用；
+   * 图读不到时宿主手上还有首字，退回文字头像。两条路只有宿主知道该走哪条，
+   * 「用哪个」这个判断本就属于能看见磁盘的那一侧。 */
   if (avatar) p.pngAvatar = avatar;
-  else if (avatarText) {
+  if (avatarText) {
     p.pngAvatarText = avatarText;
     if (avatarColor) p.pngAvatarColor = avatarColor;
     if (avatarColor2) p.pngAvatarColor2 = avatarColor2;
@@ -2490,7 +2626,7 @@ function qtExportPayload(ctx, q, sel, tmpMode) {
 }
 
 /**
- * 头像页：三档 + 临时槽 + 切档入口
+ * 头像页：三档 + 临时档 + 切档入口
  *
  * 【为什么每档都画缩略图】早先这里写的是「档 1：avatar1.png」——
  * 文件名对用户毫无信息：他不知道那张图是谁、是狗还是风景，只能一个个点进去看。
@@ -2498,7 +2634,7 @@ function qtExportPayload(ctx, q, sel, tmpMode) {
  * 没设图的档显示「未设图」文字格，不做空图框（空格子看起来像坏了）。
  */
 function qtAvatarPage(ctx, sel) {
-  var c = [textCell("头像：三个常用档 + 一个临时槽。点档位进去换图，点「切档位」选默认用哪个")];
+  var c = [textCell("头像：三个常用档 + 一个临时档。点档位进去换图，点「切档位」选默认用哪个")];
   var slots = ["1", "2", "3"];
   for (var i = 0; i < slots.length; i++) {
     var n = slots[i];
@@ -2516,15 +2652,27 @@ function qtAvatarPage(ctx, sel) {
       c.push({ text: (sel === n ? "✓ " : "") + "档 " + n + "：未设图\n点这里选一张", commit: act });
     }
   }
+  /* 【临时档也是完整档位】它有自己的图片（avatarTmp）、自己的导入入口，
+   * 和档 1/2/3 一样「有图用图、没图用名字首字」。区别只在用途：
+   * 它是给「这次临时换一张」准备的，`.quote t` 会借用它，用完不用清理档位。
+   * 所以这里要照常画图、照常给「点这里选一张」的入口——把它画成没有图的
+   * 说明文字，用户就没法临时设置图像了。 */
   var ft = qtAvatarOf(ctx, "Tmp");
   var tmpAct = ACTION + JSON.stringify({ cmd: "quote", arg: "set tmp" });
   if (ft) {
-    c.push({ text: "临时槽（只有 .quote t 用）", image: ft, imageHeight: 64, commit: tmpAct });
+    c.push({
+      text: (sel === "tmp" ? "✓ " : "") + "临时档",
+      image: ft,
+      imageHeight: 64,
+      span: 1,
+      commit: tmpAct
+    });
   } else {
-    c.push({ text: "临时槽：未设图\n只有 .quote t 用", commit: tmpAct });
+    c.push({ text: (sel === "tmp" ? "✓ " : "") + "临时档：未设图\n点这里选一张", commit: tmpAct });
   }
   c.push({
-    text: "🔀 切档位（当前：" + (sel === "none" ? "不用头像" : "档 " + sel) + "）",
+    text: "🔀 切档位（当前："
+      + (sel === "none" ? "不用头像" : (sel === "tmp" ? "临时档" : "档 " + sel)) + "）",
     commit: ACTION + JSON.stringify({ cmd: "quote", arg: "use" })
   });
   c.push({ text: "← 回语录首页", commit: ACTION + JSON.stringify({ cmd: "quote", arg: "" }) });
@@ -2540,7 +2688,7 @@ function qtSetPage(ctx, slot) {
     ]);
   }
   var isTmp = slot === "tmp";
-  var label = isTmp ? "临时槽" : "档 " + slot;
+  var label = isTmp ? "临时档" : "档 " + slot;
   var cur = qtAvatarOf(ctx, isTmp ? "Tmp" : slot);
   var key = isTmp ? "avatarTmp" : "avatar" + slot;
   var c = [textCell(label + "：现在 " + (cur ? cur : "还未设图"))];
@@ -2553,9 +2701,10 @@ function qtSetPage(ctx, slot) {
   return grid(c);
 }
 
-/** 切档页：四个选项，当前档打勾 */
+/** 切档页：四个档位 + 「不用头像」，当前档打勾 */
 function qtUsePage(ctx, sel) {
-  var c = [textCell("当前默认档：" + (sel === "none" ? "不用头像" : "档 " + sel))];
+  var c = [textCell("当前默认档：" + (sel === "none" ? "不用头像" : (sel === "tmp" ? "临时档" : "档 " + sel)) + "\n"
+    + "选档位 = 有图用图、没图用名字首字；选「不用头像」= 左侧一列全空。")];
   var slots = ["1", "2", "3"];
   for (var i = 0; i < slots.length; i++) {
     var n = slots[i];
@@ -2566,10 +2715,23 @@ function qtUsePage(ctx, sel) {
       commit: P_SET_CH + JSON.stringify({ set: [{ key: "avatarSel", value: n }] })
     });
   }
+  /* 【临时档也是一档，不是一次性开关】它以前只能靠 `.quote t` 或模板里写
+   * avatar: tmp 触发，想过「这几天都用这张图」就得每次都带 t。列在这里之后
+   * 它就和档 1/2/3 平级：选中即默认生效，出图时同样「有图用图、没图回退首字」。
+   * 与三档的区别只在于素材从哪来（临时档是「就这一张」的槽位），不影响画法。 */
+  var ft = qtAvatarOf(ctx, "Tmp");
+  c.push({
+    text: (sel === "tmp" ? "✓ " : "") + "用临时档" + (ft ? "（" + ft + "）" : "（未设图，用名字首字）"),
+    commit: P_SET_CH + JSON.stringify({ set: [{ key: "avatarSel", value: "tmp" }] })
+  });
   c.push({
     text: (sel === "none" ? "✓ " : "") + "不用头像",
+    /* 【这一格必须写清后果】文案只写「不用头像」时，用户会以为意思是「不画照片」，
+     * 实际是连文字首字也不画——左侧头像列整片留空，看着像排版塌了。
+     * 选中它之后出图页和首页都会复述同一句结论，避免再靠猜。 */
     commit: P_SET_CH + JSON.stringify({ set: [{ key: "avatarSel", value: "none" }] })
   });
+  c.push({ text: "不用头像 = 左侧头像列整片留空（不画圆、不画首字）", commit: "" });
   c.push({ text: "← 回头像页", commit: ACTION + JSON.stringify({ cmd: "quote", arg: "avatar" }) });
   return grid(c);
 }
@@ -2649,14 +2811,16 @@ function qtGenPage(ctx, q, sel, tmpMode) {
   var brief = s(q.text).replace(/\s+/g, " ");
   if (brief.length > 40) brief = brief.slice(0, 40) + "…";
   var avDesc;
-  if (eff.tmpEff) {
-    var ft = qtAvatarOf(ctx, "Tmp");
-    avDesc = ft ? ("临时槽 " + ft) : "临时槽空（用首字）";
-  } else if (eff.selEff === "none") {
-    avDesc = "已关闭";
+  /* selEff 已经包含了模板与命令行的覆盖结果（"tmp" 就是临时档）。
+   * 所以这里不需要单独判 tmp——四个档位同一套说法，摘要和实际出图必然一致。 */
+  if (eff.selEff === "none") {
+    /* 【写结论，不写状态词】「已关闭」三个字让人以为只是不画照片，实际整列都空。
+     * 出图页是用户点「生成」前最后一眼，这里必须预先告诉他图会长什么样。 */
+    avDesc = "不用头像 → 左侧整列留空";
   } else {
+    var avName = (eff.selEff === "tmp") ? "临时档" : ("档 " + eff.selEff);
     var f = qtAvatarOf(ctx, eff.selEff);
-    avDesc = f ? ("档 " + eff.selEff + " " + f) : ("档 " + eff.selEff + "（首字）");
+    avDesc = f ? (avName + " " + f) : (avName + " 未设图 → 用名字首字");
   }
   var c = [];
   c.push(textCell("正文：" + brief));
@@ -2750,7 +2914,7 @@ function qtGenPage(ctx, q, sel, tmpMode) {
 }
 
 function quotePanel(arg, ctx) {
-  var st = (ctx && ctx.settings) || {};
+  var st = (ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {};
   var sel = s(st.avatarSel || "1");
   var parts = s(arg).trim().split(/\s+/);
   var sub = (parts[0] || "").toLowerCase();
@@ -2761,7 +2925,7 @@ function quotePanel(arg, ctx) {
   if (sub === "use") return qtUsePage(ctx, sel);
   if (sub === "people") return qtPeoplePage(ctx, s(arg).trim().slice(6).trim());
 
-  // .quote t <名>: <文> —— 这一次用临时槽头像
+  // .quote t <名>: <文> —— 这一次用临时档头像
   var tmpMode = false;
   if (sub === "t") {
     tmpMode = true;
@@ -2795,7 +2959,7 @@ function quotePanel(arg, ctx) {
  */
 function qtPeoplePage(ctx, arg) {
   var list = qtPeopleOf(ctx);
-  var sel = s((ctx && ctx.settings && ctx.settings.avatarSel) || "1");
+  var sel = s(((ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {}).avatarSel || "1");
   // 约定：`.quote people` 只看；`.quote people <正文>` 是带着正文来选人。
   // 面板重渲染时 arg 里就是用户手里那段话，用它替换掉示例。
   var body = s(arg).replace(/^\s+|\s+$/g, "");
@@ -2810,7 +2974,7 @@ function qtPeoplePage(ctx, arg) {
       var p = list[i];
       var av = p.avatar === "auto" ? ("跟随默认（档 " + sel + "）")
              : (p.avatar === "none" ? "不画头像"
-             : (p.avatar === "tmp" ? "临时槽" : ("档 " + p.avatar)));
+             : (p.avatar === "tmp" ? "临时档" : ("档 " + p.avatar)));
       var line = "👤 " + p.name
         + (p.badge ? "  [" + p.badge + "]" : "  （无头衔）")
         + "\n头像：" + av + " · 色：" + (p.color || "自动") + " · 主题：" + (p.theme || "默认");
@@ -2918,7 +3082,7 @@ function qtPickPage(ctx, body) {
   var txt = s(body);
   if (!txt.trim()) return grid([textCell("输入框里先写一句话，再来挑名字")]);
   var list = qtPeopleOf(ctx);
-  var sel = s((ctx && ctx.settings && ctx.settings.avatarSel) || "1");
+  var sel = s(((ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings) || {}).avatarSel || "1");
   var brief = txt.replace(/\s+/g, " ");
   if (brief.length > 30) brief = brief.slice(0, 30) + "…";
   var c = [textCell("这段话挂谁的名字？正文：" + brief)];
@@ -2926,7 +3090,7 @@ function qtPickPage(ctx, body) {
     var p = list[i];
     var av = p.avatar === "auto" ? ("档 " + sel)
            : (p.avatar === "none" ? "无头像"
-           : (p.avatar === "tmp" ? "临时槽" : ("档 " + p.avatar)));
+           : (p.avatar === "tmp" ? "临时档" : ("档 " + p.avatar)));
     c.push({
       text: "👤 " + p.name + (p.badge ? "（" + p.badge + "）" : "")
             + "\n" + av + " · " + (p.color || "自动色") + " · " + (p.theme || "默认主题"),
@@ -3113,7 +3277,10 @@ function renderPanel(query, ctx) {
       return homePanel(query, ctx);
     }
 
-    var cmd = canon(rawCmd);
+    // 【优先用宿主透传的 cmdAction】命令表（commands.json）里写清了「这条命令
+    // 对应哪个动作」，宿主读得到也传进来了。有此值就直接用，不再查 ALIAS——
+    // 那份词表已搬进 commands.json，留着只为兼容不传 cmdAction 的旧宿主。
+    var cmd = s(ctx.cmdAction) || canon(rawCmd);
 
     if (cmd === "calc") return calcPanel(arg);
     if (cmd === "pangu") return panguPanel(arg);
@@ -3160,3 +3327,27 @@ function renderPanel(query, ctx) {
     ]);
   }
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

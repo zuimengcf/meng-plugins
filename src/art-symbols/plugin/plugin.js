@@ -8,7 +8,10 @@
 //          框式模板的中空括号补 {caret} 让光标直接落在里面。
 // v7 更新：二级分类——一级 tab 为 成品装饰/单字符/数学/棋牌/表情 五大类，
 //          每类下再分二级 tab（原 23 个分类全保留），避免一级面板过长。
-function renderPanel(query) {
+function renderPanel(query, ctx) {
+  /* 【agent 适配】显式读 ctx.arg（宿主 call_plugin 会注入），不再靠 query 恰好等于参数。 */
+  ctx = ctx || {};
+  if (ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
   // 输入框全文（宿主注入）。只用于网名装饰：把字面「昵称」换成用户的真实名字。
   var typed = String(query || "").replace(/[\r\n]+/g, " ").trim();
   // 完整替换输入框全文的通道前缀，必须与宿主 PluginPanelWindow.REPLACE_PREFIX 逐字符一致。
@@ -1004,3 +1007,27 @@ function renderPanel(query) {
     ]
   };
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

@@ -142,7 +142,13 @@ function keySounds(text, ctx) {
   // 签名必须是 (text, ctx)：宿主 qjs.call 按位置传两个实参，args[0] 恒为文本、
   // args[1] 才是 ctx。只写一个形参会把空文本错当成 ctx——settings 全丢、
   // 音色/音量/键位全部回落默认值。
-  var st = (ctx && ctx.settings) || {};
+  /* 【ctx 读法已分层】宿主 CtxLayout 把上下文归成 input/env/cache/config 四组，
+   * settings 属于 config（用户可改、要落盘的配置）。顶层 ctx.settings 目前还是
+   * 别名，但那是给旧插件留的过渡期——迁移目标就是改成走分层路径。
+   * 两层都读：先 config.settings，取不到再回退顶层。这样即使在旧宿主上跑
+   * （没有 config 这一层）也不会把音色/键位全丢回默认值。 */
+  var cfg = (ctx && ctx.config) || {};
+  var st = cfg.settings || (ctx && ctx.settings) || {};
   var inst = st.instrument || "piano";
   // 非法值（旧配置残留 / 手改）回落到钢琴：宁可音色不对，也不能整个乐器哑掉
   if (!INST_NAMES[inst]) inst = "piano";
@@ -203,3 +209,21 @@ function keySounds(text, ctx) {
     cooldownMs: warm
   });
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名。它只调这一个入口，用 payload.action
+// 说明本次是哪种调用。缺了这个赋值，宿主在装载期就拒用本插件。
+//
+// 上面的 keySounds 保留原样，它是实现细节，不再是对外接口。
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'keySounds') return keySounds(t, ctx);
+  /* 【这行是死代码，删掉】`p.action === 'pairRules' && typeof pairRules === 'function'`：
+   * 本文件根本没有 pairRules，typeof 恒为 'undefined'，条件永远不成立。它来自
+   * 「宿主可能回退旧函数名」那个年代——而那个回退早被删除（ScriptPlugin 只走
+   * __meng_dispatch__），留着只会让读代码的人以为还有什么隐藏接口没搬。 */
+  return '';
+};

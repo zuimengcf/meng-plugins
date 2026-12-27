@@ -4,6 +4,28 @@
 
 本文所有字段名、通道前缀、上下文字段、限额数值均取自宿主源码。
 
+## 0. 本文只讲怎么写，不讲写什么
+
+这份文档是**宿主接口契约**：manifest 有哪些字段、面板能返回哪几种节点、commit 前缀怎么拼、`ctx` 分层怎么读、`meng.*` 公共库有什么。
+
+17 个官方插件各自的功能、命令、设置项在 **[命令与功能.md](命令与功能.md)**，那份讲「某个插件对用户是什么样」，不是通用规则。写新插件时对着本文抄接口；想知道某个插件怎么实现，去看它的 `plugin.js`。
+
+两份不重叠，别把业务细节塞进本文，也别把接口契约抄到那份去。
+
+### 0.1 阅读路径
+
+| 你要做的事 | 看这几节 |
+|---|---|
+| 从零写第一个插件 | 1 → 3 → 6.0 → 6.1 → 6.2 → 6.3 |
+| 接一个网络接口 | 6.7，再看 6.5 的 IMGURL / IMGSHARE |
+| 做粘贴时改文本的插件 | 7，配合 2.1 的规则文件与 6.4 的 ctx |
+| 做敲键音效 | manifest 的 `hooks: ["KeySound"]`，见 3 节 hooks 表 |
+| 做一个命令入口（`.xxx`） | 6.13 |
+| 面板要显示大量图片 | 6.3 的 `imageUrl` 与 6.7 的配额说明 |
+| 包被拒装 | 2 的白名单；`meng_bundle.py --verify` 可先查 |
+| 装上显示「第三方」 | 12.2 指纹 |
+| 面板一片空白 / 点按没反应 | 13 调试 |
+
 ## 1. 最小插件
 
 ```
@@ -17,6 +39,7 @@ my-plugin/plugin/
   "id": "my-plugin",
   "name": "示例",
   "version": "1.0",
+  "apiVersion": 5,
   "type": "script",
   "action": "panel",
   "ui": "frame",
@@ -26,18 +49,19 @@ my-plugin/plugin/
 ```
 
 ```js
-function renderPanel(query, ctx) {
+meng.invoke = function (payload) {
+  if (payload.action !== "panel") return "";
   return {
     type: "grid",
     cols: 2,
     cells: [
-      { text: "早上好" },
-      { text: "晚安" },
-      { text: "当前时间", commit: "{time:HH:mm}" },
-      { text: "字数", commit: "{count}" }
+      meng.ui.cell("早上好"),
+      meng.ui.cell("晚安"),
+      meng.ui.cell("当前时间", "{time:HH:mm}"),
+      meng.ui.cell("字数", "{count}")
     ]
   };
-}
+};
 ```
 
 ```bash
@@ -77,6 +101,52 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 
 单条目 ≤256MB，总和 ≤512MB。zip 条目使用固定时间戳，源码不变则产物字节级不变。`.bak`、`.swp`、`.DS_Store` 等杂项既破坏可复现性也会导致拒装，打包脚本会自动排除。
 
+### 2.1 插件目录与文件清单
+
+插件目录里除了 `plugin.js` 这些固定文件，还可以带素材与数据。**根目录平铺**和
+**三个语义子目录**两种布局都支持：
+
+| 位置 | 放什么 | 允许的扩展名 | 层数 |
+|---|---|---|---|
+| 根目录 | `manifest.json` `plugin.js` `rules.json` `pinyin.json` `data.json` `dict*.txt` `icon.xml` `README.md` `LICENSE`，以及平铺的图片/音效/贴纸 | 见白名单 | 0 |
+| `assets/` | 素材：贴纸、头像、音效、动画贴纸 | png jpg jpeg webp gif tgs mp3 wav ogg m4a | 最多 3 层 |
+| `data/` | 插件自带数据：配置模板、词库源、规则表 | json txt csv tsv md lua yaml yml | 最多 3 层 |
+| `dict/` | 分类词典 | txt | 最多 2 层 |
+
+路径段只允许 `[A-Za-z0-9_.-]`，且**不得以点开头**（这样 `..` 与 `.hidden` 在结构上
+就不成立）。任一条目不合规则 → **整包拒装**，错误信息会点出是哪个条目。
+`meng_bundle.py --verify` 会用同一套规则先查一遍，不必等装到手机上才发现。
+
+#### 宿主告诉插件目录里有什么
+
+| 字段 | 内容 | 路径形态 |
+|---|---|---|
+| `ctx.images` | 图片文件名列表（**老字段，语义不变**） | 裸文件名，只含根目录 |
+| `ctx.assets` | `[{path, kind, size}]`，`kind` ∈ `image`/`sticker`/`audio` | **相对路径**，如 `assets/stickers/001.png` |
+| `ctx.files` | `[{path, size}]`，`data/` 下的文件 | 相对路径，如 `data/template.json` |
+| `ctx.dictFiles` | 词典文件列表 | 相对路径，如 `dict/poetry.txt` |
+
+`ctx.images` 之所以保持裸文件名：17 个存量插件把它和设置项里存的值比较，
+若改成相对路径，`assets/x.png` 与设置里的 `x.png` 就对不上，表现为
+「素材明明在，设置页却显示未选」。要看相对路径请用 `ctx.assets`。
+
+#### 提交时怎么指文件
+
+IMAGE / FILE 通道的载荷既接受裸文件名（老契约，等价于根目录下这个文件），
+也接受相对路径：
+
+```js
+// 老写法：裸文件名，等价于根目录下这个文件
+"\uE001IMAGE\uE001" + "logo.png"
+// 新写法：子目录里的素材
+"\uE001IMAGE\uE001" + "assets/stickers/001.png"
+// 对象写法可带说明文字
+"\uE005FILE\uE005" + JSON.stringify({ path: "assets/a.tgs" })
+```
+
+宿主用同一处逻辑（`PluginFs`）把这些字符串解析成真实文件，越界一律拒绝。
+**不要自己拼绝对路径**——你在沙箱里也拿不到磁盘路径，只能给相对路径。
+
 ## 3. manifest 字段
 
 | 字段 | 类型 | 缺省 | 说明 |
@@ -88,7 +158,7 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 | `action` | string | `"clean"` | 脚本插件只有 `"panel"` 有特殊含义 |
 | `ui` | string | `"frame"` | 只有 `"frame"` 可用，`"free"` 需授权，宿主拒绝渲染 |
 | `hooks` | string[] | `["PasteTransform"]` | 见下 |
-| `apiVersion` | int | `1` | 宿主支持到 4，超版本拒载 |
+| `apiVersion` | int | 必填 | 必须为 `5`。宿主只接受 5，低于或高于都拒载 |
 | `icon` | string | `extension` | 内置图标名，见下 |
 | `priority` | int | `100` | 越大越先执行 |
 | `settings` | object[] | `[]` | 见 4 节 |
@@ -121,16 +191,22 @@ python3 tools/meng_pack.py --record dist/xxx.meng
 
 ### hooks
 
-| 值 | 最低 apiVersion | 说明 |
+| 值 | 说明 | 宿主发给 `meng.invoke` 的 action |
 |---|---|---|
-| `PasteTransform` | 1 | 粘贴时调 `transform(text, ctx)` |
-| `KeyCommit` | 3 | 上屏前调 `pairRules(ctx)` |
-| `KeySound` | 4 | 敲键时调 `keySound(ctx)`，返回音效（音乐键盘等） |
-| `CaptureTransform` / `PanelRender` / `CommitObserve` | 1 / 2 / 2 | 预留，未实现 |
+| `PasteTransform` | 粘贴时处理文本 | `"transform"` |
+| `KeyCommit` | 上屏前取成对规则表 | `"pairRules"` |
+| `KeySound` | 敲键时取音效表 | `"keySounds"` |
+| `CaptureTransform` / `PanelRender` / `CommitObserve` | 预留，未实现 | — |
 
-未识别的名字被静默忽略。`hooks` 的作用是路由：声明了什么，宿主才会在对应时机调用。
+未识别的名字被静默忽略。`hooks` 的作用是路由：声明了什么，宿主才会在对应时机来调你。
+
+注意 `hooks` 只决定**时机**，不再决定**调用哪个函数**——所有时机调的都是同一个
+`meng.invoke`，靠 `payload.action` 区分。
 
 ### action
+
+manifest 里的 `action` 只决定**宿主给这个插件什么待遇**，与 `meng.invoke` 收到的
+`payload.action` 是两件事（后者由 hooks 与打开面板的动作决定）。
 
 脚本插件只判断 `action == "panel"`：
 
@@ -228,25 +304,149 @@ var forced = ctx.settings._once && ctx.settings._once.useSearch;
 
 `lines` 经 `PluginHost.customRules(id)` 读成 `Set<String>`，`kv` 经 `PluginHost.customMirror(id)` 读成 `Map<String,String>`，后者出现在 `ctx.customMirror`。
 
-## 6. 面板插件（action=panel）
+## 6. 插件入口与面板
 
-插件自绘键盘区 UI，替代默认候选栏。
+本章先讲所有脚本插件共用的入口契约（6.0），再讲面板型插件的具体玩法。
 
-### 6.1 renderPanel 契约
+面板型插件自绘键盘区 UI，替代默认候选栏。
+
+### 6.0 统一入口 meng.invoke
+
+所有脚本插件（不管面板、粘贴变换还是按键音效）都只导出**一个**入口：
 
 ```js
-function renderPanel(query, ctx) {
-  return { type: "label", text: "hello" };
-}
+meng.invoke = function (payload) {
+  // payload.action 告诉你这次是哪种调用
+  return "...";
+};
 ```
 
-- `query`：打开面板时输入框全文，可能为空串
-- `ctx`：见 6.4
+#### payload 字段
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `action` | string | `"panel"` / `"transform"` / `"probe"` / `"pairRules"` / `"keySounds"` |
+| `query` | string | 面板查询词（输入框全文）。`action=panel` 时有效，其余为空串 |
+| `text` | string | 待处理文本。`action=transform` 时有效，其余时与 `query` 相同 |
+| `ctx` | object | 上下文，见 6.4 |
+
+#### action 是怎么来的
+
+| 谁触发 | action |
+|---|---|
+| 用户点开面板（状态栏 / 命令入口 / 跨插件跳转） | `"panel"` |
+| 粘贴进输入框，且 manifest 声明 `hooks: ["PasteTransform"]` | `"transform"` |
+| 用户点设置页的「连通性测试」菜单（`type: "probe"`） | `"probe"` |
+| 用户敲下左符号，且声明 `hooks: ["KeyCommit"]` | `"pairRules"` |
+| 用户按键，且声明 `hooks: ["KeySound"]` | `"keySounds"` |
+
+插件只需处理自己声明过的 action；其余返回 `""` 即可（空串是「本次不介入」的统一
+信号，宿主不会把它当成结果）。
+
+#### 返回值
+
+**必须是字符串**。这是引擎的硬约束：JNI 侧收结果时只接受 JS 字符串，返回对象会
+抛 `BAD_RESULT`。
+
+- 面板型：返回 UI 树对象即可，**宿主自动 `JSON.stringify`**（你不需要自己转）
+- 粘贴变换：返回改后的文本；返回空串或原样文本 = 不改动
+- 成对规则表 / 按键音效表：返回数组或对象，宿主自动转成 JSON 读
+- 连通性测试：返回纯文本，直接显示在设置页
+
+#### 三个致命错误
+
+| 错误 | 后果 |
+|---|---|
+| 没写 `meng.invoke` | 装载期直接拒用，面板打不开（错误信息会说明原因） |
+| 把 `meng.invoke` 写在函数里、`if` 里、`setTimeout` 里 | 顶层看不到 → 等于没写 |
+| 写了 `var meng = {...}` | 把宿主注入的库整个顶掉，`meng.invoke` 连同所有工具方法一起消失 |
+
+最后一条尤其要注意：`meng` 是宿主注入的**全局对象**，插件只能给它挂属性
+（`meng.invoke = ...`），绝不能重新赋值。
+
+#### 公共库 meng.*
+
+宿主在插件源码之前注入一份工具库，不需要 `require`，直接可用。它同时也是 `meng.invoke`
+的宿主——两者活在同一个对象上。
+
+| 命名空间 | 方法 | 说明 |
+|---|---|---|
+| `meng.text` | `trim(s)` | 去首尾空白，null/undefined 归一成空串 |
+| | `pad(n,width,ch)` | 左补位，`pad(7,3)` → `"007"` |
+| | `brief(s,n,tail)` | 按字符数截断加省略号 |
+| | `fmtNum(n,digits)` | 千分位 + 定点小数 |
+| `meng.ui` | `cell(text,commit,extra)` | 一个格子，`extra` 里的键并进格子对象 |
+| | `label(text,commit)` | 纯文字行节点 |
+| | `grid(cols,cells)` | grid 节点 |
+| | `image(kind,value,height)` | 图片格，见下 |
+| | `tabs(list,activeTitle)` | tabs 节点，`list` 每项是 `{title, body}` |
+| | `back(commit)` | 「← 返回」格，`commit` 缺省 `"back"` |
+| `meng.net` | `hostOf(url)` | 取主机名，失败返空串 |
+| | `resp(ctx,matcher)` | 按 id / 序号 / 谓词取 `netResponses` 一项，未命中返 `null` |
+| | `json(text)` | 安全解析 JSON，失败返 `null` |
+| `meng.util` | `pick(obj,keys)` | 按白名单挑字段 |
+| | `newTok(len)` | 生成随机 token |
+
+**`meng.ui` 只有上面六个成员，没有前缀常量。** commit 前缀要自己写字面量，或用 `String.fromCharCode(0xE000)` 拼——把私用区字符直接写进 `plugin.js` 里容易被编辑器吃掉。
+
+`meng.ui.image(kind, value, height)` 的 `kind` 有四种，对应四种数据来源：
+
+| `kind` | `value` | 等价于格子字段 |
+|---|---|---|
+| `ref` | 插件目录内的文件名 | `imageRef`（注意：渲染器把 `ref` 归一到 `imageRef`） |
+| `data` | base64 字符串 | `imageData` + `imageExt` |
+| `url` | `http(s)://` 地址 | `imageUrl` |
+| `share` | `http(s)://` 地址 | `imageUrl`，并标记为分享意图 |
+
+`meng.ui.tabs(list)` 里每项的标题键写 **`title`**。渲染器优先读 `label`，读不到才读 `title`，所以两个都能用；但 `meng.ui.tabs()` 传的是 `title`，`activeTab` 也是按这个值匹配。
+
+几个实际省事的用法：
+
+```js
+// 不用自己写 null 判空，未命中统一返 null
+var r = meng.net.resp(ctx, "1");          // 按 id
+var r2 = meng.net.resp(ctx, 0);           // 按序号
+var r3 = meng.net.resp(ctx, function (x) { return x.status === 200; });
+
+// 拼格子不用手写对象
+return meng.ui.grid(3, [
+  meng.ui.cell("早上好"),
+  meng.ui.cell("复制", "hello"),
+  meng.ui.back("home")
+]);
+
+// 中文截断按字算，不会截出半个字
+meng.text.brief("一二三四五六", 3);        // "一二三…"
+
+// 数字统一格式，两个插件显示的汇率不会再一个带逗号一个不带
+meng.text.fmtNum(1234567.891, 2);         // "1,234,567.89"
+```
+
+`meng.version` 是库版本号，插件可以据此判断宿主是否支持某个方法。
+
+
+### 6.1 面板入口
+
+面板型插件在 `meng.invoke` 里接 `payload.action === "panel"`：
+
+```js
+meng.invoke = function (payload) {
+  if (payload.action !== "panel") return "";
+  return { type: "label", text: "hello" };
+};
+```
+
+- `payload.query`：打开面板时输入框全文，可能为空串
+- `payload.ctx`：见 6.4
 - 返回值：UI 树对象。宿主自动 `JSON.stringify`，直接返回对象
 - 每次点按、每次写设置都整棵树重渲染，单次预算 50ms。超时则该次渲染被丢弃，面板保持上一帧
 - 抛异常或返回空 → 面板显示「面板渲染失败」
 - 面板路径不累计连续失败数，不会熔断
 - 需要暴露错误原因时自行 `try/catch`，把 `e.message` 画成 label
+
+`payload.text` 与 `payload.query` 在面板调用时是同一个值。保留两个字段名是因为
+「面板的第一个实参」在不同插件里有不同叫法（查询词 / 待分析文本），统一叫哪个
+都会让一半插件觉得别扭。读哪个都行，宿主保证两者一致。
 
 ### 6.2 节点
 
@@ -302,6 +502,8 @@ function renderPanel(query, ctx) {
 | `webviewUrl` | string | 内嵌真 WebView 加载该页（人机验证用），只认 `http://` / `https://` |
 | `webviewHeight` | int | WebView 格高度（dp），默认 260，夹在 120–480 |
 
+`image`、`icon`、`pluginId` 三个字段渲染器已支持，但 `schema/panel.json` 还没收录——以本文为准。
+
 `imageUrl` 格子的 `commit` 可以覆盖点按行为，常见用法是**显示缩略图、点按发原图**：
 
 ```js
@@ -311,6 +513,8 @@ function renderPanel(query, ctx) {
   imageHeight: 150, span: 1,
   commit: "\uE007IMGURL\uE007" + JSON.stringify({ url: full, ref: "https://www.pixiv.net/" }) }
 ```
+
+注意这里 `imageRef` 的两种身份：在**格子**上它是「下载 `imageUrl` 时带的 Referer」；在 IMGURL 载荷的 `ref` 字段里是同一个意思。但 `meng.ui.image("ref", 文件名)` 里的 `ref` 是「插件目录内的文件名」，归一到格子字段 `imageRef`——同名不同义，别混。
 
 **多图一定要走 `imageUrl`，别发 net 请求逐张取。** 宿主 `net` 单轮只有 8 个请求，
 且超限时整条 net 指令**作废**（不是截断，一个请求都不发）；而 `imageUrl` 的下载
@@ -339,6 +543,21 @@ function renderPanel(query, ctx) {
 
 所有字段都可能缺失，取值前判空。
 
+`ctx` 同时提供**平铺**与**分层**两套写法，读哪个都行。分层是纯增量：顶层旧名一个不动，额外挂上 `input` / `env` / `cache` / `config` 四个分组对象。
+
+| 分组 | 归入什么 | 生命周期 |
+|---|---|---|
+| `input` | 本次调用的入参：`query` `text` `cmd` `arg` `argv` `cmdPrefix` `cmdAction` `cmdTyped` `formItem` `action` | 每次渲染都可能变 |
+| `env` | 环境事实：`pkg` `isUrlField` `isEmailField` `isMultiline` `targetPackage` | 随前台应用/输入框变 |
+| `cache` | 宿主替插件查好的数据：`netResponses` `cookie` `clipboard` `clipboardImage(s)` `images` `assets` `files` `dictFiles` `actions` `formats` `results` | 按需填充，没有就是没有 |
+| `config` | 跨调用不变的配置：`settings` `store` `rules` `customMirror` | 持久 |
+
+**空组不建**：某组一个字段都没有时，那个对象根本不存在。所以判 `ctx.cache` 是否存在不等于「缓存一定填好了」——不存在就是真的一个都没有。
+
+`ctx.layoutVersion` 表示宿主已支持分层；它不存在说明是老宿主，只有平铺字段。
+
+**平铺字段全表**（分层写法里同名可取，例如 `ctx.settings` 与 `ctx.config.settings` 是同一个值）：
+
 | 字段 | 类型 | 何时有 | 说明 |
 |---|---|---|---|
 | `query` | string | 总是 | 输入框全文；**从命令入口进来时是剥掉前缀与命令名后的参数**，见 6.13 |
@@ -346,9 +565,13 @@ function renderPanel(query, ctx) {
 | `arg` | string | 同上 | 命令之后的原样参数串（已 trim，保留内部空白） |
 | `argv` | array | 同上 | `arg` 按空白切分的结果 |
 | `cmdPrefix` | string | 同上 | 用户实际敲的前缀 `.` `/` `。` |
+| `cmdAction` | string | 同上 | `commands.json` 里为这条命令声明的动作，宿主透传 |
+| `cmdTyped` | string | 同上 | 用户实际敲的那个写法（别名时与 `cmd` 的主名不同） |
+| `formItem` | object | 顶部表单回传时 | `\uE011TODOFORM\uE011` 提交的表单内容 |
 | `results` | array | 带 `dict_*.txt` 时 | 词典查询结果，见 6.8 |
 | `settings` | object | 声明 settings 时 | 键 → 值，值一律字符串 |
 | `settings._once` | object | 有单次授权时 | 见 4 节 |
+| `rules` | array | 声明了 `rules.json` 时 | `customRules` 读取的行列表 |
 | `customMirror` | object | 菜单填了 `kv` 时 | 用户键值对 |
 | `store` | array | 总是 | `store.json` 内容，见 9 节 |
 | `clipboard` | string | 近 10 分钟有剪贴板文本时 | 最新一条，上限 32KB |
@@ -357,8 +580,12 @@ function renderPanel(query, ctx) {
 | `actions` | array | 引擎注册了 action 时 | `{id, name, shortText, isChecked, menu}` |
 | `formats` | array | 总是 | 码制清单 `{id, label, encode, decode}` |
 | `images` | array | 总是 | 插件目录图片文件名，最多 30 个，已排除 `code_*` |
+| `assets` / `files` / `dictFiles` | array | 对应子目录有内容时 | 相对路径清单，见 2.1 |
+| `pkg` / `targetPackage` | string | 有前台应用时 | 目标包名 |
+| `isUrlField` / `isEmailField` / `isMultiline` | bool | 有输入框时 | 当前输入框的性质 |
 | `action` | object | 点按回喂时 | 上次返回的 ACTION 参数，见 6.5 |
 | `netResponses` | array | 联网轮次中 | 上一轮 HTTP 结果，见 6.7 |
+| `cookie` | string | 宿主代取过 Cookie 时 | 该站点的会话 Cookie |
 
 `clipboardImages` 默认不注入，需在 manifest 声明一个 key 为 `clipboardImage` 的开关并由用户打开。
 
@@ -392,6 +619,7 @@ function renderPanel(query, ctx) {
 | `\uE013CLEAR\uE013` | 清空输入框（`commitText("")` 失败时用 `deleteSurroundingText` 兜底） | 生图后清提示词 |
 | `\uE014OPENPLUGIN\uE014` + 插件 id | 直接打开另一个插件的面板 | 收纳盒类插件 |
 | `\uE015UNTUCK\uE015` | 把被收纳的插件全部放回状态区 | 收纳盒类插件 |
+| `\uE016CLIP\uE016` + 文本 | 直接写入系统剪贴板，带长度提示 | 长文本「复制全部」 |
 | `\uE007IMGURL\uE007` + `{"url":"…","ref":"…","cap":"…"}` | 下载该地址 → 直插输入框；`cap` 自动写入剪贴板 | 点按缩略图发原图 |
 | `\uE008IMGSHARE\uE008` + `{"url":"…","urls":["…",…],"ref":"…","cap":"…","name":"…"}` | 下载后**拉起系统分享面板**，`cap` 作文本一起交出 | 分享图片 / GIF / 视频 / 音频 / 多图 |
 
@@ -444,7 +672,7 @@ RAW 的用途：默认点按会把 `{editor}` `{count}` `{time}` `{rand}` `{care
 | `{rand:alnum:n}` | n 位随机字母数字 |
 | `{caret}` | 光标停放标记 |
 
-占位符只在点按上屏时求值，不在 `text` 里求值。要在面板上显示实时时间，需在 `renderPanel` 里自己算（沙箱有 `Date`）。
+占位符只在点按上屏时求值，不在 `text` 里求值。要在面板上显示实时时间，需在渲染时自己算（沙箱有 `Date`）。
 
 `{tokens}` 是启发式估算：英文约 4 字符 1 token、CJK 每字 1、标点约 2 个 1，误差 ±15% 量级。
 
@@ -462,21 +690,25 @@ manifest 中声明：
 
 未声明时返回 net 指令会被忽略，按普通模型渲染。
 
-`renderPanel` 返回 net 指令，宿主执行后把结果回喂 `ctx.netResponses` 并再次调用：
+`meng.invoke` 可以返回 net 指令，宿主执行后把结果回喂 `ctx.netResponses` 并再次调用
+（同一个 action！宿主每轮都发 `action: "panel"`，所以插件靠「netResponses 有没有」
+判断现在是第几轮）：
 
 ```js
-function renderPanel(query, ctx) {
+meng.invoke = function (payload) {
+  if (payload.action !== "panel") return "";
+  var ctx = payload.ctx || {};
   if (!ctx.netResponses) {
     return { type: "net", requests: [
       { id: "1", url: "https://api.example.com/x", method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ q: query }) }
+        body: JSON.stringify({ q: payload.query }) }
     ]};
   }
-  const r = ctx.netResponses.find(x => x.id === "1");
+  var r = meng.net.resp(ctx, "1");
   if (!r || r.status !== 200) return { type: "label", text: "请求失败" };
   return { type: "label", text: r.body };
-}
+};
 ```
 
 | 项目 | 限制 |
@@ -502,7 +734,7 @@ function renderPanel(query, ctx) {
 
 URL、头、体全部由插件构造，宿主只转发。
 
-连通性测试：`menus` 里 `type: "probe"` 的项点一下调 `probe(ctx)`，写法与 `renderPanel` 相同（同样可返回 net 指令并跑完整轮循环），但返回纯文本给设置页展示。`probe` 未定义时显示「插件未实现 probe()」。
+连通性测试：`menus` 里 `type: "probe"` 的项点一下发 `payload.action === "probe"`，写法与面板入口相同（同样可返回 net 指令并跑完整轮循环），但返回纯文本给设置页展示。在 `meng.invoke` 里没有处理 `probe` 分支时，宿主显示「插件未实现 probe()」。
 
 ### 6.8 词典
 
@@ -642,7 +874,7 @@ ctx.actions.forEach(a => {
 
 仅在插件 Enabled 时生效；插件停用或不兼容时条目自动回到「更多」。
 
-## 6.12 短链展开（shortLink）
+### 6.12 短链展开（shortLink）
 
 声明后，宿主在**粘贴管线之前**把文本里的短链换成它一跳之后的目标地址：
 
@@ -666,7 +898,7 @@ ctx.actions.forEach(a => {
 
 **宿主不认识任何插件 id**：谁声明谁生效，取第一个可用者。
 
-## 6.13 命令入口（commands）
+### 6.13 命令入口（commands）
 
 声明本插件接管的命令名。用户在输入框里敲 `.calc 1+1` 后点「更多」，宿主**直接打开这个插件的面板**，而不是弹面板列表。
 
@@ -678,7 +910,7 @@ ctx.actions.forEach(a => {
 }
 ```
 
-### 前缀
+#### 前缀
 
 `. ` `/` `。` 三者等价。`。` 是中文标点下敲 `.` 得到的结果，用户心里的意思仍是「点」——让他为了用插件去切一次中英标点，是宿主在给用户出难题。
 
@@ -688,24 +920,35 @@ ctx.actions.forEach(a => {
 。calc 1+1       ← 中文句号
 ```
 
-### 宿主剥命令，插件只拿参数
+#### 宿主剥命令，插件只拿参数
 
 这是整个机制的核心：**前缀和命令名不会进到 `ctx` 里**。
 
 ```js
-function renderPanel(ctx) {
+meng.invoke = function (payload) {
+  var ctx = payload.ctx || {};
   // 用户敲的是「.calc 1+1」，这里拿到的：
   ctx.cmd        // "calc"      命令名（已转小写）
   ctx.arg        // "1+1"       命令之后的原样参数串
   ctx.argv       // ["1+1"]     按空白切分
   ctx.cmdPrefix  // "."         用户实际敲的前缀（要复述命令时用）
   ctx.query      // "1+1"       命令入口下 query 也是参数，不含前缀与命令名
+  ctx.cmdAction  // "fx/rate"   commands.json 里为这条命令声明的动作（宿主原样透传）
+  ctx.cmdTyped   // "汇率"       用户实际敲的那个写法（别名时与 cmd 不同）
 }
 ```
 
+`cmd` 给的是**主名**，不是用户敲的写法：`汇率` 与 `rate` 是同一条命令，插件若按
+`ctx.cmd` 做 if-else，两种写法会走进两个分支——而那正是别名机制要消灭的分叉。
+想复述用户原话（「你敲的是 .汇率」）用 `ctx.cmdTyped`。
+
+`cmdAction` 是 `commands.json` 里声明的那一栏，宿主不认识它的取值、只负责透传。
+有了它，插件不必再维护一份「名字 → 动作」的别名表（那是第二个真相源，
+改一边忘一边就是「敲了命令却停在首页」）。
+
 **为什么必须由宿主剥**：沙箱里没有 `require`，公共切分函数无法共享。若各插件自己切，`.天气 北京` 与 `.天气北京` 在不同插件里的行为就会不一致（支不支持无空格、全角空格算不算分隔符），而这种不一致对用户是纯粹的困惑。规则只能有一份，且在宿主。
 
-### 误吞防护
+#### 误吞防护
 
 宿主只在**首字符是字母或 `_`** 时才认定这是命令：
 
@@ -720,7 +963,7 @@ function renderPanel(ctx) {
 
 取舍是「宁可漏判、不可误吞」：漏判时用户看到「没反应」，误吞时他看到「打不出我要的字」。
 
-### 匹配规则
+#### 匹配规则
 | 规则 | 说明 |
 |---|---|
 | 大小写不敏感 | `.Calc` 与 `.calc` 同一条 |
@@ -729,28 +972,22 @@ function renderPanel(ctx) {
 | 只在启用时生效 | 插件被停用/熔断/不兼容时命令不响应，「更多」照常弹面板 |
 | `ui:"free"` 不参与 | 自由绘制面板宿主不渲染，路由过去也是空白 |
 
-#### 为什么重复不挑一个赢家
+#### 冲突不仲裁，双方一起作废
 
-早先这里写的是「最长别名优先」，那是错的，已经删掉。任何仲裁规则都会让用户遇到同一类情况：
+没有任何仲裁规则。重复声明的那条命令**两个插件都不响应**，宿主弹出提示点名是哪两个插件撞了。
 
-| 仲裁规则 | 用户看到的现象 |
-|---|---|
-| 先装先得 | 装了个新插件，`.c` 突然换了个去处 |
-| 最长别名优先 | 插件作者多写两个字，`.c` 就换了主人 |
-| 后装覆盖 | 卸掉新插件，`.c` 又变回去 |
+理由：任何「挑一个赢家」的规则都会让同一个命令的去向随安装顺序、别名长度、装卸动作而变，用户看不出原因也复现不了。直接作废并把名字点出来，用户自己去关掉一个——这是有解的。
 
-三种都**不可见、不可预期、不可复现**：同一个 `.c` 今天打开计算器、明天打开别的，用户找不到任何迹象解释为什么。冲突时直接作废，并把人名点出来——用户能自己去关掉一个，那是有解的；猜赢家则是把问题藏起来。
-
-代价是插件作者必须先查一遍再命名。换来的是**任何一次点按的去向都是确定的**：要么去 A，要么去 B，要么明确告诉你撞了。
+代价是插件作者必须先查一遍再命名（`tools/check/check_commands.js` 会查）。换来的是任何一次点按的去向都确定。
 
 冲突只影响撞名的那一条：A 还声明了 `calc`，那条照常可用。
 
 
-### 点按重渲染时参数仍在
+#### 点按重渲染时参数仍在
 
 面板里点一次格子会重渲染。宿主在每次重渲染时都会把 `cmd`/`arg`/`argv` 重新带上，所以「输入 `.calc 1+1` → 面板显示 `2`」之后点一下「复制」，参数不会丢。
 
-### commands 里写什么
+#### commands 里写什么
 
 | 写法 | 结果 |
 |---|---|
@@ -768,13 +1005,16 @@ function renderPanel(ctx) {
 
 不画界面，只在粘贴进输入框时改文本。
 
-### 7.1 transform 契约
+### 7.1 粘贴变换契约
 
 ```js
-function transform(text, ctx) {
-  return text.replace(/.../g, "...");
-}
+meng.invoke = function (payload) {
+  if (payload.action !== "transform") return "";
+  return payload.text.replace(/.../g, "...");
+};
 ```
+
+返回空串表示不改动，宿主走 NotHandled，不上屏。
 
 | 约定 | 说明 |
 |---|---|
@@ -828,17 +1068,20 @@ ctx = {
 
 敲左符号自动补右，光标停在中间。
 
-### 8.1 pairRules 契约
+### 8.1 成对规则表契约
 
 ```js
-function pairRules(ctx) {
-  return [
-    { open: "（", close: "）" },
-    { open: "“", close: "”" },
-    { open: "**", close: "**", noRepeatAfter: "**" },
-    { open: "「", close: "」", caret: 1 }
-  ];
-}
+meng.invoke = function (payload) {
+  if (payload.action === "pairRules") {
+    return [
+      { open: "（", close: "）" },
+      { open: "“", close: "”" },
+      { open: "**", close: "**", noRepeatAfter: "**" },
+      { open: "「", close: "」", caret: 1 }
+    ];
+  }
+  return "";
+};
 ```
 
 | 字段 | 说明 |
@@ -860,7 +1103,7 @@ function pairRules(ctx) {
 
 什么算成对属于插件的业务知识（`**` 是否去重、`⟨⟩` 是否算括号），宿主写死会导致插件加符号必须等宿主发版。宿主只做照表执行。
 
-manifest 必须声明 `hooks: ["KeyCommit"]`，否则宿主不会来问。该 hook 最低 apiVersion 为 3，老宿主不认识就不问，插件不报错。
+manifest 必须声明 `hooks: ["KeyCommit"]`，否则宿主不会来问。
 
 ## 9. 运行时数据与升级保值
 
@@ -910,7 +1153,7 @@ manifest 必须声明 `hooks: ["KeyCommit"]`，否则宿主不会来问。该 ho
 | 单次输入 | 2MB（面板路径 8MB） |
 | 单次输出 | 8MB |
 | 脚本加载 | 8000ms |
-| 单次调用 | 50ms（含 `renderPanel`、`transform`、`pairRules`） |
+| 单次调用 | 50ms（所有 action 共用，含 `panel`、`transform`、`pairRules`） |
 | 联网轮单次调用 | 4000ms |
 
 深递归会先撞栈（256KB 约几千层），大数组拼接会撞堆。
@@ -983,19 +1226,36 @@ var rules = (typeof __RULES__ !== "undefined" && __RULES__) || [];
 
 ### 12.3 apiVersion
 
-`apiVersion` 声明所需的宿主 API 版本，宿主支持到 4。
+`apiVersion` 声明所需的宿主插件接口版本。当前宿主只接受 **5**，上下界同一个值：
 
-- 装包时 `apiVersion > 4` → 拒绝安装
-- 已装插件在宿主降级后 → 显示 Incompatible，不参与管线
+| 情况 | 结果 |
+|---|---|
+| `apiVersion < 5` | 装包时拒绝，提示「插件接口版本过旧，请更新插件包」 |
+| `apiVersion > 5` | 装包时拒绝，提示宿主版本太低 |
+| `apiVersion = 5` | 正常安装 |
 
-hook 的可用性由 `apiVersion` 决定，见 3 节。
+**下界也拦的原因**：v5 删掉了旧入口，`apiVersion: 1` 的包能装进来但跑不通（它的 `renderPanel` 永远不会被调用）。在安装期就失败并说清原因，比「装上了但面板打不开」好查。
+
+已装插件在宿主降级后显示 Incompatible，不参与管线。
+
+#### 5 版改了什么
+
+| 版本 | 变化 |
+|---|---|
+| 1~3 | 零散加字段：net 转发、ctx 注入、设置类型 |
+| 4 | 按键音效表 |
+| **5** | **统一入口**：插件只导出 `meng.invoke(payload)`；旧的 `renderPanel` / `transform` / `probe` / `keySounds` / `pairRules` 五个顶层函数名不再被调用，也没有回退 |
+
+v5 是硬断：入口名写错（比如写成 `meng.Invoke`）时不会悄悄退回旧函数名——旧函数可能是三个月前的实现，行为完全不同却看起来能用。宁可装载期报错。
 
 ## 13. 调试
 
 | 现象 | 排查方向 |
 |---|---|
 | 插件列表里没有 | `type` 与数据文件不匹配（见 3 节）；manifest JSON 不合法；id 冲突 |
-| 面板空白 | `renderPanel` 返回空、抛异常或超时；显示「面板渲染失败」即走这条路径 |
+| 面板空白 | `meng.invoke` 返回空、抛异常或超时；显示「面板渲染失败」即走这条路径 |
+| 插件被拒用，提示「未导出统一入口 meng.invoke」 | `plugin.js` 里没有 `meng.invoke = function (payload) {...}`，或写在了函数作用域内（必须是顶层赋值） |
+| 装包提示「插件接口版本过旧」 | manifest 的 `apiVersion` 不是 5 |
 | 点按无反应 | `commit` 前缀拼错；前缀字符被编辑器转义 |
 | 占位符没替换 | 写在 `text` 而非 `commit`；或走了 RAW 通道 |
 | 设置项不出现 | `settings` 数组格式错误；`key` 重复 |
@@ -1009,46 +1269,46 @@ hook 的可用性由 `apiVersion` 决定，见 3 节。
 沙箱没有日志输出通道。调试方式是把中间值画成 label 或格子显示在面板上：
 
 ```js
-function renderPanel(query, ctx) {
+meng.invoke = function (payload) {
   try {
-    var debug = JSON.stringify({ q: query, n: (ctx.results || []).length });
+    var ctx = payload.ctx || {};
+    var debug = JSON.stringify({ q: payload.query, n: (ctx.results || []).length });
     return { type: "label", text: debug };
   } catch (e) {
     return { type: "label", text: "err: " + e.message };
   }
-}
+};
 ```
 
-`probe(ctx)` 的返回值直接显示在设置页，也常用于调试（见 6.7）。
+`action: "probe"` 的返回值直接显示在设置页，也常用于调试（见 6.7）。
 
 ## 14. 参考插件
 
-`plugin-packages/src/` 下有 **18** 个官方插件，各侧重不同。另有 3 个**宿主内置**插件
-（`auto-pair`、`repeater`、`tuck-box`）以 Kotlin 实现、随 APK 编译，不在这份目录里，
-`.meng` 包也无法覆盖它们（同 id 的包会被拒装）。
+`plugin-packages/src/` 下有 **17** 个官方插件。每个插件「是什么、有什么命令、有哪些设置项」在
+**[命令与功能.md](命令与功能.md)**，那份文档按插件分节，逐条写到命令用法与实现约束。
 
-| 目录 | 包 id | 侧重 |
+这里只留一张**「想学某个接口，去看哪个插件」**的对照表——本文讲了某个通道的用法，想看真实的完整实现时按这张表跳过去：
+
+| 想看的接口 | 去看 | 特征 |
 |---|---|---|
-| `text-tools` | `text-tools` | 粘贴变换最完整的一例：一个 `transform` 挂六种能力（拼音标注、繁简、摩斯、数字转中文、阴阳历、年号），靠 `ctx.settings` 分流，`__PINYIN__` + `__DATA__` 各一份大表 |
-| `js-link` | `link-tools` | 规则驱动 + `customMirror`：`rules.json` 给内置规则，用户 kv 菜单给覆盖规则。另有 %XX 解码 |
-| `smart-dict` | `smart-dict` | 12 个 `dict_*.txt` 分类词典 + `defSearch` 释义反查 + REPLACE 通道点按替换 |
-| `smart-phrases` | `smart-phrases` | 定式文：把 `query` 当变量嵌进句式，格子显示拼好的成品句。纯 JS 内置词表 |
-| `art-symbols` | `art-symbols` | 纯 JS 数据面板：536 行内联字符表，无 `data.json`。两级 tabs 的写法参考 |
-| `text-to-file` | `text-to-file` | EXPORT 通道：按内容猜格式，导出 txt / md / html |
-| `stickers-tieba` | `stickers-tieba` | 93 张 webp + `__DATA__` 清单 + 图片格子 |
-| `juxueli` | `juxueli` | GIF 表情包：21MB 图片资产，`__DATA__` 里写 pack 分组 |
-| `tts-voice` | `tts-voice` | 只提供设置的插件：`action=settings`，`plugin.js` 无脚本入口，参数由宿主读取 |
-| `barcode` | `barcode` | 设置项最多的一例 + CODE 通道 encode/decode 全参数 + ASSET 素材导入 + RAW 回填 |
-| `ai-assistant` | `ai-assistant` | net 多轮渲染 + `profiles` 多提供商 + SETTINGS / ACTION / STORE 三通道 + 历史留存 |
-| `wanxiang-assistant` | `wanxiang-assistant` | KEY 按键注入 + ACT 状态条 + rimeLua 数据搬运 |
-| `api-console` | `api-console` | 通用 API 转发台：`profiles` 存接口列表，面板点哪个发哪个 + `{text}` 变量显式流入请求 + 口令 `#api` 快速配置 |
-| `dreamworks` | `dreamworks` | 非 API 工具箱：金融 / 单位换算 / 网页正文 / 天气，先选再查 |
-| `music-keyboard` | `music-keyboard` | KeySound 敲键发声：26 键固定音阶 + 其余随机，四种采样音色（apiVersion 4） |
-| `todo` | `todo` | 提醒 + 打卡：`profiles` 待办清单 + toast/弹窗样式 |
-| `translate` | `translate` | 多引擎翻译：谷歌/必应/bilibili/DeepL/Azure + 多态循环 + 术语表 |
-| `telebox` | `telebox` | 语录卡 / 图片卡片生成：CODE 通道绘制 + 多套主题与配色，`profiles` 存卡片模板 |
+| `PasteTransform` 多阶段串联 | `text-tools` | 八种能力各一个开关，`ctx.config.settings` 分流，`__PINYIN__` + `__DATA__` 各一份大表 |
+| `PasteTransform` + 规则文件 | `js-link` | 规则全在 `rules.json`；用户自定义覆盖走 `customMirror`；另声明 `shortLink` |
+| `results` 注入 | `smart-dict` | 搜索在宿主 SQLite，脚本只画结果；`defSearch` 释义反查；点按走 REPLACE |
+| `query` 当变量 | `smart-phrases` | 格子显示求值后的成品句，所见即所得 |
+| 两级 `tabs` + 纯数据面板 | `art-symbols` | 无 `data.json`，1500 行字符表内联；`{caret}` 与 REPLACE 的配合 |
+| `EXPORT` 通道 | `text-to-file` | 按内容猜格式；`png*` 参数全量透传给宿主绘制 |
+| 图片格子 + `__DATA__` 清单 | `stickers-tieba` / `juxueli` | 单包平铺 vs pack 分组两种写法 |
+| 设置项最多 + `CODE` + `ASSET` + RAW 回填 | `barcode` | 32 项设置；素材导入按固定名落盘 |
+| net 多轮 + `profiles` + `STORE` | `ai-assistant` | 跨轮状态按响应 id 判定，不依赖脚本变量 |
+| `KEY` 按键注入 + ACT 状态条 | `wanxiang-assistant` | rimeLua 数据搬运 |
+| `profiles` 存列表 + 面板即请求台 | `api-console` | `{text}` 变量显式流入请求；`#api` 口令快速配置 |
+| 命令名最多 + 媒体面板 | `dreamworks` / `telebox` | 36 / 87 个命令名；`imageUrl` + `imageRef` 一屏九图 |
+| `KeySound` 敲键发声 | `music-keyboard` | 26 键固定音阶 + 其余随机；采样音色内嵌 |
+| 写回 `config.store` | `todo` | 派生数据要两处都写，否则下一页读到旧副本 |
+| 多引擎分发 | `translate` | 五家引擎同一套接口；多态循环 |
 
-上表中声明非空 `hooks` 的有三个：`js-link`（`["PasteTransform"]`，同时 `shortLink: true`）、
-`text-tools`（`["PasteTransform"]`）、`music-keyboard`（`["KeySound"]`，apiVersion 4）。
-其余 15 个写 `"hooks": []`，只在被点开时执行。
-原生插件 `auto-pair` 也声明 `KeyCommit`，但它不在本目录里（见开头说明）。
+声明非空 `hooks` 的只有三个：`js-link`（`["PasteTransform"]`，同时 `shortLink: true`）、
+`text-tools`（`["PasteTransform"]`）、`music-keyboard`（`["KeySound"]`）。其余 14 个写 `"hooks": []`，只在被点开时执行。
+
+另有 4 个**宿主内置**插件（`auto-pair`、`repeater`、`tuck-box`、`tts-voice`）以 Kotlin 实现、随 APK 编译，
+不在这份目录里，`.meng` 包也无法覆盖它们（同 id 的包会被拒装）。`auto-pair` 也声明 `KeyCommit`，但它不在本目录。

@@ -1,0 +1,342 @@
+{
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "$id": "https://github.com/zuimengcf/meng-plugins/schema/panel.json",
+ "title": "梦输入法插件面板协议",
+ "description": "根节点，必须是一个 node",
+ "version": 1,
+ "definitions": {
+  "commit": {
+   "type": "string",
+   "description": "点按后提交给宿主的字符串。空串或省略 = 该格子不可点。宿主按前缀分流：\\uE001IMAGE\\uE001 插件目录图片、\\uE005FILE\\uE005 文件、\\uE006IMGDATA\\uE006 内联图、\\uE007IMGURL\\uE007 远程图、\\uE008IMGSHARE\\uE008 分享、\\uE010WEBOK\\uE010 网页提交、\\uE016CLIP\\uE016 写剪贴板（前缀之后的原文进系统剪贴板，不上屏，适合诊断报告/错误堆栈/长文本）。普通字符串 = 直接上屏。"
+  },
+  "cell": {
+   "type": "object",
+   "description": "grid 的一个格子。至少要有 text 或 image 类字段之一，否则是空格子。",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "格子显示文字"
+    },
+    "commit": {
+     "$ref": "#/definitions/commit"
+    },
+    "color": {
+     "type": "string",
+     "description": "#RRGGBB，覆盖格子文字颜色"
+    },
+    "span": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 12,
+     "description": "横跨列数（需与 cols 协调）"
+    },
+    "copyText": {
+     "type": "string",
+     "description": "格子被点按时额外写入系统剪贴板的文字。显式声明才写——不声明就不碰用户剪贴板，因为剪贴板历史会把每次变化都收进库，满屏「第 1 张」比不给更糟。"
+    },
+    "imageRef": {
+     "type": "string",
+     "description": "[旧] 插件目录里的文件名"
+    },
+    "imageData": {
+     "type": "string",
+     "description": "[旧] 内联 base64"
+    },
+    "imageUrl": {
+     "type": "string",
+     "description": "[旧] 远程图片地址"
+    },
+    "imageExt": {
+     "type": "string",
+     "description": "[旧] 内联图的数据扩展名，如 png"
+    },
+    "imageHeight": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "图片显示高度 dp"
+    },
+    "webviewUrl": {
+     "type": "string",
+     "description": "[旧] 内嵌网页地址"
+    },
+    "webviewHeight": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "内嵌网页高度 dp"
+    }
+   },
+   "anyOf": [
+    {
+     "required": [
+      "text"
+     ]
+    },
+    {
+     "required": [
+      "imageRef"
+     ]
+    },
+    {
+     "required": [
+      "imageData"
+     ]
+    },
+    {
+     "required": [
+      "imageUrl"
+     ]
+    },
+    {
+     "required": [
+      "webviewUrl"
+     ]
+    }
+   ]
+  },
+  "node": {
+   "type": "object",
+   "required": [
+    "type"
+   ],
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "label",
+      "grid",
+      "tabs",
+      "image"
+     ],
+     "description": "节点类型。仅这四种；其它值宿主按 label 兜底渲染，等于丢掉作者的意图。"
+    }
+   },
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "label"
+       }
+      }
+     },
+     "then": {
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "size": {
+        "type": "number",
+        "minimum": 8,
+        "maximum": 48,
+        "description": "字号 sp，默认 17"
+       },
+       "commit": {
+        "$ref": "#/definitions/commit"
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "grid"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "cells"
+      ],
+      "properties": {
+       "cols": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12,
+        "default": 6
+       },
+       "cells": {
+        "type": "array",
+        "items": {
+         "$ref": "#/definitions/cell"
+        }
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "tabs"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "tabs"
+      ],
+      "properties": {
+       "activeTab": {
+        "type": "string",
+        "description": "默认选中的标签标题；省略则选第一个"
+       },
+       "tabs": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "label"
+         ],
+         "properties": {
+          "label": {
+           "type": "string",
+           "description": "页签标题。宿主渲染器优先读 label，读不到时回退读 title（历史分歧的兼容处理）。新插件请用 label。"
+          },
+          "title": {
+           "type": "string",
+           "description": "[旧名] 页签标题。宿主仍认，但新插件请用 label。"
+          },
+          "body": {
+           "$ref": "#/definitions/node"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "image"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "src"
+      ],
+      "properties": {
+       "src": {
+        "type": "object",
+        "required": [
+         "kind",
+         "value"
+        ],
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "ref",
+           "data",
+           "url",
+           "share"
+          ],
+          "description": "ref=插件目录文件名 data=内联base64 url=远程地址 share=分享意图"
+         },
+         "value": {
+          "type": "string"
+         }
+        }
+       },
+       "imageHeight": {
+        "type": "integer",
+        "minimum": 1
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "type": "object",
+ "$ref": "#/definitions/node",
+ "x-meng": {
+  "ctxLayout": {
+   "description": "宿主把 ctx 字段同时暴露成四个命名空间（顶层旧名全部保留，纯增量）。ctx.layoutVersion >= 1 表示已分层。空组不建——没有内容的组不会出现，见到组就说明里面至少有一个字段。归属表唯一来源是宿主 CtxLayout.kt。",
+   "version": 1,
+   "groups": {
+    "input": {
+     "desc": "本次调用的入参，每次渲染都可能变",
+     "fields": [
+      "query",
+      "text",
+      "cmd",
+      "arg",
+      "argv",
+      "cmdPrefix",
+      "formItem"
+     ]
+    },
+    "env": {
+     "desc": "环境事实，随前台应用与输入框状态变",
+     "fields": [
+      "pkg",
+      "isUrlField",
+      "isEmailField",
+      "isMultiline",
+      "targetPackage"
+     ]
+    },
+    "cache": {
+     "desc": "宿主替插件查好/拉好的数据，按需填充，没有就是没有",
+     "fields": [
+      "netResponses",
+      "cookie",
+      "clipboard",
+      "clipboardImage",
+      "clipboardImages",
+      "images",
+      "assets",
+      "files",
+      "dictFiles",
+      "actions",
+      "formats",
+      "results"
+     ]
+    },
+    "config": {
+     "desc": "持久化配置，跨调用保持不变",
+     "fields": [
+      "settings",
+      "store",
+      "rules",
+      "customMirror"
+     ]
+    }
+   }
+  },
+  "library": {
+   "description": "宿主注入的公共库 meng.*，插件应优先使用，不要各自实现同名工具",
+   "ui": {
+    "cell": "meng.ui.cell(text, commit, extra) → cell 对象",
+    "label": "meng.ui.label(text, commit) → label 节点",
+    "grid": "meng.ui.grid(cols, cells) → grid 节点",
+    "image": "meng.ui.image(kind, value, height) → image 节点（统一 5 种旧载体）",
+    "tabs": "meng.ui.tabs(list, activeTitle) → tabs 节点",
+    "back": "meng.ui.back(commit) → 「← 返回」格子"
+   },
+   "text": {
+    "trim": "meng.text.trim(s) → 去首尾空白，null 归一成空串",
+    "pad": "meng.text.pad(n, width, ch) → 左侧补位",
+    "brief": "meng.text.brief(s, n, tail) → 按字符截断加省略号（中文不截半个字）",
+    "fmtNum": "meng.text.fmtNum(n, digits) → 千分位格式化"
+   },
+   "net": {
+    "hostOf": "meng.net.hostOf(url) → 主机名，失败返空串",
+    "resp": "meng.net.resp(ctx, matcher) → 从 ctx.netResponses 取响应，未命中返 null（不返 undefined/{}）",
+    "json": "meng.net.json(text) → 安全 JSON.parse，失败返 null"
+   },
+   "util": {
+    "pick": "meng.util.pick(obj, keys) → 挑出存在的键",
+    "newTok": "meng.util.newTok(len) → 短随机标识"
+   }
+  },
+  "deprecated": {
+   "imageFields": "imageRef / imageData / imageUrl / webviewUrl 继续被宿主接受，但新插件请用 meng.ui.image(kind, value) 或 {type:'image', src:{kind,value}}",
+   "dupFunctions": "grid / cell / tab / backCell / hostOf / findResp / trim / fmtNum 等曾被视为插件各自实现，现统一走 meng.*"
+  }
+ }
+}

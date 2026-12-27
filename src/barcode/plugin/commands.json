@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "码",
+      "aliases": [
+        "qr",
+        "txm"
+      ],
+      "action": "panel",
+      "label": "二维码与条码",
+      "hint": "生成或识别二维码 / 条形码"
+    }
+  ]
+}

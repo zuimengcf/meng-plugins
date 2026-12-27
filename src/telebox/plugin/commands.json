@@ -1,0 +1,294 @@
+{
+  "commands": [
+    {
+      "name": "calc",
+      "aliases": [
+        "c",
+        "算"
+      ],
+      "action": "calc",
+      "label": "计算器",
+      "hint": "四则运算、括号、百分号"
+    },
+    {
+      "name": "pangu",
+      "aliases": [
+        "pg",
+        "空格"
+      ],
+      "action": "pangu",
+      "label": "盘古之白",
+      "hint": "中英文之间补空格"
+    },
+    {
+      "name": "b64encode",
+      "aliases": [
+        "b64e",
+        "编码"
+      ],
+      "action": "b64e",
+      "label": "Base64 编码",
+      "hint": "文本转 Base64"
+    },
+    {
+      "name": "b64decode",
+      "aliases": [
+        "b64d",
+        "解码"
+      ],
+      "action": "b64d",
+      "label": "Base64 解码",
+      "hint": "Base64 转回文本"
+    },
+    {
+      "name": "urlencode",
+      "aliases": [
+        "urle",
+        "url编"
+      ],
+      "action": "urle",
+      "label": "URL 编码",
+      "hint": "文本转百分号编码"
+    },
+    {
+      "name": "urldecode",
+      "aliases": [
+        "urld",
+        "url解"
+      ],
+      "action": "urld",
+      "label": "URL 解码",
+      "hint": "百分号编码转回文本"
+    },
+    {
+      "name": "rev",
+      "aliases": [
+        "反转",
+        "倒序"
+      ],
+      "action": "rev",
+      "label": "文本反转",
+      "hint": "整段倒序"
+    },
+    {
+      "name": "mode",
+      "aliases": [
+        "md",
+        "排版"
+      ],
+      "action": "mode",
+      "label": "排版模式",
+      "hint": "全角半角、大小写等转换"
+    },
+    {
+      "name": "crazy4",
+      "aliases": [
+        "kfc",
+        "疯狂"
+      ],
+      "action": "crazy4",
+      "label": "疯狂星期四",
+      "hint": "肯德基文案生成"
+    },
+    {
+      "name": "zhijiao",
+      "aliases": [
+        "jiao",
+        "引号"
+      ],
+      "action": "zhijiao",
+      "label": "直角引号",
+      "hint": "直角引号与普通引号互转"
+    },
+    {
+      "name": "diss",
+      "aliases": [
+        "祖安",
+        "对线"
+      ],
+      "action": "diss",
+      "label": "祖安语录",
+      "hint": "对线文案"
+    },
+    {
+      "name": "fadian",
+      "aliases": [
+        "发电",
+        "发癫"
+      ],
+      "action": "fadian",
+      "label": "发电文案",
+      "hint": "发电文案生成"
+    },
+    {
+      "name": "yinglish",
+      "aliases": [
+        "yszw",
+        "伦敦腔"
+      ],
+      "action": "yinglish",
+      "label": "英式中文",
+      "hint": "把中文改成英式腔调"
+    },
+    {
+      "name": "weather",
+      "aliases": [
+        "天气",
+        "w"
+      ],
+      "action": "weather",
+      "label": "天气预报",
+      "hint": "未来几天的天气与气温"
+    },
+    {
+      "name": "hitokoto",
+      "aliases": [
+        "一言",
+        "一句"
+      ],
+      "action": "hitokoto",
+      "label": "一言",
+      "hint": "随机一句语录"
+    },
+    {
+      "name": "httpcat",
+      "aliases": [
+        "猫",
+        "状态猫"
+      ],
+      "action": "httpcat",
+      "label": "HTTP 猫",
+      "hint": "按状态码出猫图"
+    },
+    {
+      "name": "jupai",
+      "aliases": [
+        "举牌",
+        "牌子"
+      ],
+      "action": "jupai",
+      "label": "举牌",
+      "hint": "生成举牌图片"
+    },
+    {
+      "name": "bizhi",
+      "aliases": [
+        "壁纸",
+        "bg"
+      ],
+      "action": "bizhi",
+      "label": "随机壁纸",
+      "hint": "随机壁纸图"
+    },
+    {
+      "name": "zpr",
+      "aliases": [
+        "二次元",
+        "acg"
+      ],
+      "action": "zpr",
+      "label": "二次元图",
+      "hint": "二次元插画"
+    },
+    {
+      "name": "cosplay",
+      "aliases": [
+        "cos",
+        "角色扮演"
+      ],
+      "action": "cosplay",
+      "label": "Cosplay 图",
+      "hint": "Cosplay 图集"
+    },
+    {
+      "name": "javdb",
+      "aliases": [
+        "av",
+        "番号"
+      ],
+      "action": "javdb",
+      "label": "番号查询",
+      "hint": "按番号查条目"
+    },
+    {
+      "name": "help",
+      "aliases": [
+        "帮助",
+        "h"
+      ],
+      "action": "help",
+      "label": "命令帮助",
+      "hint": "列出本插件全部命令"
+    },
+    {
+      "name": "bin",
+      "aliases": [
+        "卡头",
+        "发卡行"
+      ],
+      "action": "bin",
+      "label": "银行卡头",
+      "hint": "按卡号识别发卡行"
+    },
+    {
+      "name": "epic",
+      "aliases": [
+        "限免",
+        "白嫖"
+      ],
+      "action": "epic",
+      "label": "Epic 限免",
+      "hint": "本周免费游戏"
+    },
+    {
+      "name": "news",
+      "aliases": [
+        "新闻",
+        "n"
+      ],
+      "action": "news",
+      "label": "新闻",
+      "hint": "实时新闻列表"
+    },
+    {
+      "name": "rate",
+      "aliases": [
+        "汇率",
+        "换汇"
+      ],
+      "action": "rate",
+      "label": "汇率",
+      "hint": "法币汇率查询"
+    },
+    {
+      "name": "ip",
+      "aliases": [
+        "ipcha",
+        "ip地址"
+      ],
+      "action": "ip",
+      "label": "IP 查询",
+      "hint": "查本机公网 IP 与归属地"
+    },
+    {
+      "name": "moyu",
+      "aliases": [
+        "摸鱼",
+        "假期"
+      ],
+      "action": "moyu",
+      "label": "摸鱼日历",
+      "hint": "距下一个假期还有几天"
+    },
+    {
+      "name": "quote",
+      "aliases": [
+        "语录",
+        "名言"
+      ],
+      "action": "quote",
+      "label": "语录卡",
+      "hint": "生成语录卡片图"
+    }
+  ]
+}

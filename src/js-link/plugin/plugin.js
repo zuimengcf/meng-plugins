@@ -11,9 +11,9 @@
  *
  * 数据驱动：
  *   ctx.rules.paramBlacklist / paramPatterns / domainRules / mirrorRules（来自 rules.json）
- *   ctx.customMirror  用户自定义镜像映射（覆盖/追加内置）
+ *   ctx.config.customMirror  用户自定义镜像映射（覆盖/追加内置）
  *
- * 设置在 manifest.settings（宿主注入 ctx.settings，字符串）：
+ * 设置在 manifest.settings（宿主注入 ctx.config.settings，字符串）：
  *   autoDecode       "true"/"false" 还原 %XX 转码
  *   extractOnly      "true"/"false" 只保留链接
  *   autoClean        "true"/"false" 剥追踪参数
@@ -36,11 +36,10 @@ var OBFUSCATE = {
   "𝑦": "y", "𝑧": "z"
 };
 
-// 取 URL 的 host（不含端口与路径）
-function hostOf(url) {
-  var m = /^https?:\/\/([^\/?#]+)/.exec(url);
-  return m ? m[1] : null;
-}
+// hostOf 改用宿主注入的 meng.net.hostOf（接口结构统一），本地副本已删。
+// 【为什么留一行别名】宿主保证调用前已注入 meng 库；裸调 hostOf(...) 的三处
+// 调用点不必逐个改成 meng.net.hostOf——别名让「删本地函数」这一步零风险。
+var hostOf = meng.net.hostOf;
 
 // 构建镜像映射：内置 mirrorRules + 用户自定义覆盖/追加
 function buildMirrorMap(rules, customMirror) {
@@ -490,7 +489,8 @@ function decodeQuerySafe(query) {
 function transform(text, ctx) {
   if (typeof text !== "string" || text.length === 0) return text;
   ctx = ctx || {};
-  var settings = ctx.settings || {};
+  var cfg = ctx.config || {};
+  var settings = cfg.settings || {};
   var rules = (typeof __RULES__ !== "undefined") ? __RULES__ : null;
   var cur = text;
 
@@ -511,8 +511,22 @@ function transform(text, ctx) {
   }
   // ③ 净化 + 镜像
   if (settings.autoClean !== "false") {
-    cur = cleanTransform(cur, settings, rules, ctx.customMirror);
+    cur = cleanTransform(cur, settings, rules, (ctx.config && ctx.config.customMirror));
   }
 
   return cur;
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名。它只调这一个入口，用 payload.action
+// 说明本次是哪种调用。缺了这个赋值，宿主在装载期就拒用本插件。
+//
+// 上面的 transform 保留原样，它是实现细节，不再是对外接口。
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'transform') return transform(t, ctx);
+  return '';
+};

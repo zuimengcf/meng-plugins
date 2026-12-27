@@ -25,6 +25,13 @@ var P_IMPORT = "\uE007IMPORT\uE007";
 // 回到面板就能看到效果，不需要用户再去设置页手打文件名。
 var P_ASSET = "\uE00DASSET\uE00D";
 var P_RAW = "\uE00CRAW\uE00C";
+/* 写剪贴板通道（与宿主 PluginPanelWindow.CLIPBOARD_PREFIX 逐字符一致）。
+ * 前缀之后的原文直接进系统剪贴板，不上屏。
+ *
+ * 【为什么条码插件比谁都需要它】码里的内容天生就是「拿去别处用」：
+ * 扫到一个 WiFi 密码、一段 vCard、一个网址，用户下一步一定是切到目标
+ * App 粘进去。上屏再长按复制是白走一趟，而且 P_RAW 会直接把输入框冲掉。 */
+var P_CLIP = "\uE016CLIP\uE016";
 
 // ===== 码制兜底表 =====
 // 正常情况下码制清单来自 ctx.formats（宿主按 ZXing 实际能力注入，升级后自动多出码制）。
@@ -153,9 +160,11 @@ function wrapText(s, n) {
   return out.join("\n");
 }
 
-/** 当前设置（宿主注入 ctx.settings，值一律是字符串） */
+/** 当前设置（宿主注入的配置，值一律是字符串）
+ *  【ctx 读法已分层】source/format/ec/尺寸这些都是设置页的持久配置，归
+ *  ctx.config.settings。先读分层路径、再回退顶层旧名（旧宿主上只有后者）。 */
 function settingsOf(ctx) {
-  var s = (ctx && ctx.settings) || {};
+  var s = ((ctx && ctx.config && ctx.config.settings) || (ctx && ctx.settings)) || {};
   var base = {
     source: s.source || "inputbox",
     format: s.format || "qrcode",
@@ -409,17 +418,21 @@ function ringAlphaOf(v) {
   return n > 100 ? 100 : n;
 }
 
-/** 剪贴板最后一条文本：ctx.clipboard 是「旧→新」用空行拼起来的多条 */
+/** 剪贴板最后一条文本：ctx.clipboard 是「旧→新」用空行拼起来的多条
+ *  【分层】剪贴板内容归 cache（宿主每次渲染现取）。 */
 function clipText(ctx) {
-  var c = (ctx && ctx.clipboard) ? String(ctx.clipboard) : "";
+  if (!ctx) return "";
+  var raw = (ctx.cache && ctx.cache.clipboard) || ctx.clipboard || "";
+  var c = raw ? String(raw) : "";
   if (!c) return "";
   var parts = c.split("\n\n");
   return parts[parts.length - 1] || "";
 }
 
-/** 当前生效的码制清单（宿主注入优先） */
+/** 当前生效的码制清单（宿主注入优先）
+ *  【分层】formats 是宿主填的「可用码制表」，归 cache（宿主按需填，没填就 undefined）。 */
 function formatsOf(ctx) {
-  var f = (ctx && ctx.formats) || null;
+  var f = (ctx && ctx.cache && ctx.cache.formats) || (ctx && ctx.formats) || null;
   if (f && f.length) return f;
   return FALLBACK_FORMATS;
 }
@@ -713,7 +726,13 @@ function buildGenerate(query, ctx, st, res) {
       shown = wrapText(text, 30);
     }
     cells.push({ text: shown, span: 4 });
-    cells.push(head("共 " + text.length + " 字 · 点下面可把文字上屏核对"));
+    cells.push(head("共 " + text.length + " 字 · 点下面可把文字拿走或上屏核对"));
+    /* 【复制排在「上屏」前面】
+     *
+     * 码内容的用途九成是「粘到别处」：WiFi 密码贴进设置页、vCard 贴进通讯录、
+     * 网址贴进浏览器。上屏会让这段长内容占满输入框，用户还得全选再复制一遍。
+     * 所以把「复制」放第一格，「上屏」降为核对用的第二选择。 */
+    cells.push({ text: "📋 复制其中的文字", commit: P_CLIP + text, span: 4 });
     cells.push({ text: "上屏其中的文字", commit: P_RAW + text, span: 4 });
 
     // 换码制：用同一段文字与同一套外观，只换码制重画
@@ -868,16 +887,31 @@ function buildScan(ctx, res) {
       return { type: "grid", cols: 4, cells: cells };
     }
     var items = res.items || [];
-    cells.push(head("识别到 " + items.length + " 个码 · 点按上屏内容"));
+    cells.push(head("识别到 " + items.length + " 个码 · 点按复制内容"));
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
       var t = it.text == null ? "" : String(it.text);
       cells.push({
-        text: brief(t, 20) + "   [" + labelOfFormats(ctx, it.format) + "]",
-        // RAW：扫码内容是外部数据，不能被宿主的占位符求值改掉
-        commit: P_RAW + t,
+        text: "📋 " + brief(t, 20) + "   [" + labelOfFormats(ctx, it.format) + "]",
+        /* 扫码结果最常见的用途是「把内容拿去用」，不是「把它打进当前输入框」：
+         * 扫 URL 要开浏览器、扫地址要导航、扫 Wi-Fi 要填密码——全都得先复制。
+         * 所以点按改为写剪贴板；要看全文/核对再走下面的「上屏」入口。
+         *
+         * 内容仍然原样搬运：剪贴板通道不过占位符求值，与 RAW 同一条口径。 */
+        commit: P_CLIP + t,
         span: 4
       });
+    }
+    // 多个码时也给一个整包入口：一组条码往往是一整个清单（多张快递单、多件货）
+    if (items.length > 1) {
+      var allT = [];
+      for (var ai2 = 0; ai2 < items.length; ai2++) {
+        var at = items[ai2].text == null ? "" : String(items[ai2].text);
+        if (at) allT.push(at);
+      }
+      if (allT.length > 1) {
+        cells.push({ text: "📋 复制全部 " + allT.length + " 个码的内容", commit: P_CLIP + allT.join("\n"), span: 4 });
+      }
     }
     cells.push({ text: "再扫一张", commit: decodeMsg(), span: 2 });
     cells.push({ text: "换一张图", commit: P_IMPORT, span: 2 });
@@ -1036,7 +1070,8 @@ function buildStyle(st, ctx, query, preview) {
   // 【为什么三者挨在一起】它们解决的是同一件事的三个面：用哪组图（存档位）、
   // 中间放什么（logo）、底下铺什么（背景图）。分散在页面两端时，用户换完
   // 存档位要滚半天才发现 logo 没变——其实是变了，只是没在同一屏里看到。
-  var imgs = (ctx && ctx.images) || [];
+  /* 【分层】存档位里的图由宿主扫插件目录列出，归 cache.images。 */
+  var imgs = (ctx && ctx.cache && ctx.cache.images) || (ctx && ctx.images) || [];
 
   /** 图片文件名 → 面板上的短标签（去掉扩展名，超长截断） */
   function imgLabel(name) {
@@ -1246,7 +1281,7 @@ function buildStyle(st, ctx, query, preview) {
 function renderPanel(query, ctx) {
   ctx = ctx || {};
   var st = settingsOf(ctx);
-  var act = ctx.action || {};
+  var act = (ctx.input && ctx.input.action) || ctx.action || {};
   var code = act.code || null;
   var op = code && code.op ? code.op : "";
 
@@ -1284,3 +1319,27 @@ function renderPanel(query, ctx) {
     ]
   };
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

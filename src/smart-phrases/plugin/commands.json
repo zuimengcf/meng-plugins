@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "短语",
+      "aliases": [
+        "dy",
+        "ph"
+      ],
+      "action": "panel",
+      "label": "定式短语",
+      "hint": "输入框内容嵌进句式，点按上屏整句"
+    }
+  ]
+}

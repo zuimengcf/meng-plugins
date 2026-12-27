@@ -1,0 +1,13 @@
+{
+  "commands": [
+    {
+      "name": "万象",
+      "aliases": [
+        "wx"
+      ],
+      "action": "panel",
+      "label": "万象助手",
+      "hint": "万象 Lua 功能的触发码面板"
+    }
+  ]
+}

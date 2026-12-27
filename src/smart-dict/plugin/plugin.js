@@ -63,7 +63,10 @@ function srcLabel(src) {
 
 function renderPanel(query, ctx) {
   ctx = ctx || {};
-  var results = ctx.results || [];
+  /* 【agent 适配】显式读 ctx.arg，不再靠 query 恰好等于参数。 */
+  if (ctx.arg != null && String(ctx.arg) !== "") query = String(ctx.arg);
+  /* 【分层】results 是宿主按查询词查好回填的词典命中，归 cache。 */
+  var results = (ctx.cache && ctx.cache.results) || ctx.results || [];
   var q = (query || "").trim();
 
   // 无查询词
@@ -84,6 +87,8 @@ function renderPanel(query, ctx) {
   }
 
   var REPLACE = "\uE000REPLACE\uE000";
+  /* 写剪贴板通道（与宿主 PluginPanelWindow.CLIPBOARD_PREFIX 逐字符一致）。 */
+  var CLIP = "\uE016CLIP\uE016";
 
   /**
    * 还原词库里的换行转义。
@@ -212,6 +217,33 @@ function renderPanel(query, ctx) {
     }
   }
 
+  /* 【集成复制入口】
+   *
+   * 查词典的下一步动作有两类：
+   *   ① 把这段诗文/释义**写进**当前输入框（继续编辑）——上面每格 REPLACE 干的就是这事；
+   *   ② 把它**拿走**：贴进笔记、发给别人、存进剪贴板待用。
+   * 原来只有 ①。而诗词这类长文本恰恰最常走 ②：一首词几十行，
+   * REPLACE 会把输入框整个冲掉，用户还要全选再复制一遍。
+   * 所以末尾给一格「复制全部结果」，内容就是各条完整正文拼起来。
+   */
+  if (cells.length > 0) {
+    var fulls = [];
+    for (var ci = 0; ci < results.length; ci++) {
+      var rr = results[ci];
+      var w2 = (rr.word || "").trim();
+      if (!w2) continue;
+      var d2 = unescapeNl((rr.def || "").trim());
+      var c2 = parseClassic(d2);
+      fulls.push(c2 ? commitClassic(w2, c2) : (d2 ? w2 + "\n" + d2 : w2));
+    }
+    if (fulls.length) {
+      var joined = fulls.join("\n\n");
+      cells.push({
+        text: "📋 复制全部 " + fulls.length + " 条（" + joined.length + " 字）",
+        commit: CLIP + joined
+      });
+    }
+  }
   return { type: "grid", cols: 1, cells: cells };
 }
 
@@ -222,3 +254,27 @@ function firstLines(body) {
   if (lines.length > 2) head += "……";
   return head;
 }
+
+// ===== 统一入口（插件接口 v5）=====
+//
+// 宿主不再按函数名调用插件，也不再退回旧名（renderPanel / transform / probe /
+// keySounds / pairRules）。它只会调下面这一个入口，用 payload.action 说明本次
+// 是哪种调用。所以这个赋值是**必需的**，缺了宿主在装载期就会拒用本插件。
+//
+// 上面的 renderPanel 保留原样，它是实现细节，不再是对外接口。拆成两层的好处
+// 是：以后宿主再加一种调用（比如 action=history），只需在这里多一个分支，
+// 不必再新增一个同名全局函数、也不必改宿主的 if-else。
+//
+// payload 形状：
+//   { action: 'panel' | 'probe',
+//     query:  string,   // 面板查询词，action=panel 时有效，其余为空串
+//     text:   string,   // 同 query 的值，留给「谁是第一个实参」说不清的场景
+//     ctx:    object }  // 宿主动态注入的上下文（已分层为 input/env/cache/config）
+meng.invoke = function (payload) {
+  var p = payload || {};
+  var ctx = p.ctx || {};
+  var q = (p.query === null || p.query === undefined) ? '' : String(p.query);
+  var t = (p.text === null || p.text === undefined) ? '' : String(p.text);
+  if (p.action === 'panel') return renderPanel(q, ctx);
+  return '';
+};

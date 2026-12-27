@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "导出",
+      "aliases": [
+        "dc",
+        "save"
+      ],
+      "action": "panel",
+      "label": "文本转文件",
+      "hint": "存成 txt / md / html 或图片"
+    }
+  ]
+}

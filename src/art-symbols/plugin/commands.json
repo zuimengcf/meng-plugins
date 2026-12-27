@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {
+      "name": "符号",
+      "aliases": [
+        "fh",
+        "sym"
+      ],
+      "action": "panel",
+      "label": "艺术字与符号",
+      "hint": "颜文字、装饰框、花体、分隔线"
+    }
+  ]
+}

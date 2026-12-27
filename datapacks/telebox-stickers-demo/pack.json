@@ -1,0 +1,8 @@
+{
+  "id": "stickers-demo",
+  "name": "TeleBox 表情扩充包",
+  "version": "1.0",
+  "type": "datapack",
+  "parent": "telebox",
+  "format": 1
+}

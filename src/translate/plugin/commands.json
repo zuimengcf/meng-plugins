@@ -1,0 +1,15 @@
+{
+  "commands": [
+    {
+      "name": "翻译",
+      "aliases": [
+        "fy",
+        "tr",
+        "translate"
+      ],
+      "action": "panel",
+      "label": "翻译",
+      "hint": "中英日韩互译，含简繁"
+    }
+  ]
+}

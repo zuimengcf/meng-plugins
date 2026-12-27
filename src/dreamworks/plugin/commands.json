@@ -1,0 +1,142 @@
+{
+  "commands": [
+    {
+      "name": "梦工厂",
+      "aliases": [
+        "dw",
+        "dreamworks"
+      ],
+      "action": "menu",
+      "label": "功能首页",
+      "hint": "列出全部功能"
+    },
+    {
+      "name": "金融",
+      "aliases": [
+        "fx",
+        "行情"
+      ],
+      "action": "fx",
+      "label": "金融行情",
+      "hint": "汇率 / 币价 / 股价 / 商品四选一"
+    },
+    {
+      "name": "单位",
+      "aliases": [
+        "unit",
+        "换算"
+      ],
+      "action": "unit",
+      "label": "单位换算",
+      "hint": "长度重量温度等；`.单位 3米 英尺`（值 从 到）"
+    },
+    {
+      "name": "网页",
+      "aliases": [
+        "web",
+        "抓取"
+      ],
+      "action": "web",
+      "label": "网页抓取",
+      "hint": "取网页正文，去广告与导航"
+    },
+    {
+      "name": "天气预报",
+      "aliases": [
+        "tianqi",
+        "wthr"
+      ],
+      "action": "weather",
+      "label": "天气预报",
+      "hint": "未来几天的天气与气温"
+    },
+    {
+      "name": "解析",
+      "aliases": [
+        "parse",
+        "pixiv"
+      ],
+      "action": "parse",
+      "label": "链接解析",
+      "hint": "从链接里取出图片或正文"
+    },
+    {
+      "name": "解析历史",
+      "aliases": [
+        "ahist",
+        "dwlist"
+      ],
+      "action": "ahist",
+      "label": "解析历史",
+      "hint": "72 小时内自动解析过的 X / Pixiv"
+    },
+    {
+      "name": "推文",
+      "aliases": [
+        "x",
+        "tweet",
+        "推特"
+      ],
+      "action": "x",
+      "label": "推文 / 推特",
+      "hint": "取推文正文与配图"
+    },
+    {
+      "name": "梦工厂壁纸",
+      "aliases": [
+        "妹子图",
+        "dwgirl",
+        "meizitu"
+      ],
+      "action": "girl",
+      "label": "随机壁纸",
+      "hint": "按词出图：`.壁纸 [源] 关键词`（源可省略）"
+    },
+    {
+      "name": "汇率换算",
+      "aliases": [
+        "huilv",
+        "fx-rate"
+      ],
+      "action": "fx/rate",
+      "label": "汇率换算",
+      "hint": "法币实时汇率；`.汇率 100 USD CNY`（金额 从 到）"
+    },
+    {
+      "name": "币价",
+      "aliases": [
+        "crypto",
+        "虚拟货币"
+      ],
+      "action": "fx/crypto",
+      "label": "虚拟货币",
+      "hint": "比特币等币价与涨跌"
+    },
+    {
+      "name": "股价",
+      "aliases": [
+        "stock",
+        "美股",
+        "股票"
+      ],
+      "action": "fx/stock",
+      "label": "股票行情",
+      "hint": "美股与 A 股报价"
+    },
+    {
+      "name": "商品",
+      "aliases": [
+        "商品行情",
+        "cmdty",
+        "commodity",
+        "油价",
+        "金价",
+        "铜价",
+        "银价"
+      ],
+      "action": "fx/cmdty",
+      "label": "商品行情",
+      "hint": "黄金 白银 铜 铁矿石 原油 等大宗贸易价"
+    }
+  ]
+}
