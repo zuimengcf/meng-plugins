@@ -12,3 +12,5 @@ test/archive/
 # 本地存档与回归测试，不入仓
 archive/
 test/
+# 主题展示站的本地工作区（内容在 gh-pages 分支，不从 main 跟踪）
+docs/
