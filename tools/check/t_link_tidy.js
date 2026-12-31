@@ -20,8 +20,10 @@ const vm = require("vm");
 const root = path.resolve(__dirname, "../..");
 const src = fs.readFileSync(path.join(root, "src/api-console/plugin/plugin.js"), "utf8");
 
-const sandbox = { console, JSON, Math, Date };
+const sandbox = { console, JSON, Math, Date, URL };
 vm.createContext(sandbox);
+// 宿主注入的公共库（api-console 里也有 meng.invoke = ...），缺它 ReferenceError
+vm.runInContext(require("./librt").libSource(), sandbox, { filename: "lib" });
 vm.runInContext(src, sandbox);
 const tidyUrl = sandbox.tidyUrl;
 

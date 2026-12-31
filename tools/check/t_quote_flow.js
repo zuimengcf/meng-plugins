@@ -12,9 +12,11 @@ const path = require("path");
 const DIR = path.join(__dirname, "..", "..", "src", "telebox", "plugin");
 const SRC = fs.readFileSync(path.join(DIR, "plugin.js"), "utf8");
 const mod = { exports: {} };
+// 宿主会先注入 PluginRuntimeLib.SOURCE（含 meng 公共库），缺它 => ReferenceError
+const LIB = require("./librt").libSource();
 new Function(
     "module", "exports", "require",
-    SRC + "\nmodule.exports={renderPanel,qtExportPayload,qtParse,qtPersonOf,QT_THEMES};"
+    LIB + "\n" + SRC + "\nmodule.exports={renderPanel,qtExportPayload,qtParse,qtPersonOf,QT_THEMES};"
 )(mod, mod.exports, require);
 const P = mod.exports;
 

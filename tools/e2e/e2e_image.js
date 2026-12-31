@@ -9,7 +9,8 @@ var fs = require('fs');
 var https = require('https');
 var path = require('path');
 var SRC = path.join(__dirname, '..', '..', 'src', 'api-console', 'plugin', 'plugin.js');
-var js = fs.readFileSync(SRC, 'utf8');
+// 宿主先注入公共库（插件源码里有 meng.invoke 等）
+var js = require(path.join(__dirname, '..', 'check', 'librt')).libSource() + '\n' + fs.readFileSync(SRC, 'utf8');
 var renderPanel = new Function(js + '\nreturn renderPanel;')();
 var PASS = 0, FAIL = 0, results = [];
 

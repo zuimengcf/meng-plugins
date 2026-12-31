@@ -13,7 +13,7 @@ var fs = require('fs');
 var path = require('path');
 
 var srcPath = path.join(__dirname, '..', '..', 'src', 'text-to-file', 'plugin', 'plugin.js');
-var js = fs.readFileSync(srcPath, 'utf8');
+var js = require(path.join(__dirname, '..', 'check', 'librt')).libSource() + '\n' + fs.readFileSync(srcPath, 'utf8');
 var renderPanel = new Function(js + '\nreturn renderPanel;')();
 
 var pass = 0, fail = 0;

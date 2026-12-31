@@ -5,7 +5,7 @@
 var fs = require('fs');
 var path = require('path');
 var SRC = path.join(__dirname, '..', '..', 'src', 'translate', 'plugin', 'plugin.js');
-var src = fs.readFileSync(SRC, 'utf8');
+var src = require(path.join(__dirname, '..', 'check', 'librt')).libSource() + '\n' + fs.readFileSync(SRC, 'utf8');
 var box = {};
 new Function('exports', src +
   '\nexports.renderPanel=renderPanel;exports.resolveTargets=resolveTargets;' +
