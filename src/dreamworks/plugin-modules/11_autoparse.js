@@ -13,12 +13,24 @@
  *  渲染历史面板时直接过滤即可——宿主写、插件读，各管一头。
  */
 
-/** 站点白名单（与宿主 ClipboardAutoParse.ALLOWED_HOSTS 同一张表） */
+/** 站点白名单（与宿主 ClipboardAutoParse.ALLOWED_HOSTS 同一张表）
+ *  2.11 起加微博五家：m.weibo.cn / weibo.cn / weibo.com / www.weibo.com / m.weibo.com。
+ *  加进来看得出「有自动解析」，所以**宿主那张表必须同步加**——只改一边的话
+ *  宿主 strictMatch 就挡在门外，这张表再全也不会被调用到。 */
 var AP_HOSTS = [
   "x.com", "twitter.com", "mobile.twitter.com",
   "fixupx.com", "fxtwitter.com", "vxtwitter.com", "fixvx.com",
-  "pixiv.net", "www.pixiv.net"
+  "pixiv.net", "www.pixiv.net",
+  "m.weibo.cn", "weibo.cn", "weibo.com", "www.weibo.com", "m.weibo.com"
 ];
+/** 微博那几家（AP_HOSTS 的子集）。
+ *  【为什么要单列】主机名本身和 X 不重叠（X 是 x.com/twitter.com 那几家），
+ *  所以微博**不会**被「认成 X」——旧代码里 isX 只是「命中白名单且不是 pixiv」
+ *  这个偷懒的判法，微博域名混进去后，最坏也只是走到 X 的 /status/ 正则上：
+ *  常规微博链接（/status/<短码>、/detail/<mid>）形状对不上，返回 null（不解析，
+ *  无害）；只有 /status/<16–19 位纯数字 mid> 这种少见写法会被 X 的正则收进
+ *  去（X 的区间正好 15–25 位数字）。单列出来就是为了连这点边角也不留。 */
+var WB_HOSTS = ["m.weibo.cn", "weibo.cn", "weibo.com", "www.weibo.com", "m.weibo.com"];
 /** 72h 窗口（毫秒） */
 var AP_TTL = 72 * 3600 * 1000;
 
@@ -33,7 +45,7 @@ function strictLinkId(q) {
   if (!t || t.length > 2048) return null;
   // 严格：URL 里不该有这些字符，一个都不放宽（带正文的复合复制在这里被挡掉）
   if (/[\s"'“”‘’《》()（）<>\[\]]/.test(t)) return null;
-  if (!/^(https?:\/\/|www\.|x\.com\/|twitter\.com\/)/i.test(t)) return null;
+  if (!/^(https?:\/\/|www\.|x\.com\/|twitter\.com\/|m\.weibo\.cn\/|m\.weibo\.com\/|weibo\.com\/|weibo\.cn\/)/i.test(t)) return null;
   var candidate = /^http/i.test(t) ? t : ("https://" + t);
   var m = candidate.match(/^https?:\/\/([^\/?#]+)([^?#]*)/i);
   if (!m) return null;
@@ -42,6 +54,19 @@ function strictLinkId(q) {
   if (host.indexOf("@") >= 0 || host.indexOf("\\") >= 0) return null;
   if (host.indexOf(":") >= 0) host = host.split(":")[0];
   var path = String(m[2] || "");
+  /* 微博先判，早于 AP_HOSTS 那个循环。说明一下影响面，别把风险说大：
+     循环里 isX 的算法是「命中白名单且不是 pixiv 就算 X」——这是偷懒判法，
+     但**域名本身和 X 不重叠**，所以不是「微博被当成 X」那么严重。
+     实际后果：微博链接会多走一遍 X 的 /status/(\d{15,25}) 正则。
+       · /status/<短码>、/detail/<mid>、/<uid>/<bid> → 正则对不上，返回 null
+         （不解析，无害）
+       · 只有 /status/<16–19 位纯数字 mid> 这种少见写法会被收进去（X 的区间
+         正好 15–25 位数字）→ 认成 x，解析失败
+     微博单列一条放在循环前，就是为了连这点边角也不留。 */
+  if (WB_HOSTS.indexOf(host) >= 0) {
+    var wb = wbParseId(candidate);
+    return wb ? { site: "weibo", id: wb.id } : null;
+  }
   var isX = false, i;
   for (i = 0; i < AP_HOSTS.length; i++) {
     if (AP_HOSTS[i] === host) { isX = (host !== "pixiv.net" && host !== "www.pixiv.net"); break; }
@@ -72,9 +97,46 @@ function strictLinkId(q) {
  */
 function autoParseProbe(text, ctx) {
   var s = trim(String(text == null ? "" : text));
-  var m = s.match(/^autoParse:(x|pixiv):(\d{5,25})$/);
+  /* id 形状：X/Pixiv 是纯数字（15–25位 / 5–12位），微博短码是 9–10 位字母数字
+     （如 QyKfXc9pG）、mid 是 16–19 位数字。合成一个 [A-Za-z0-9]{5,25}，
+     再由下面的分支各自校验（别在这一层把微博短码挡掉）。 */
+  var m = s.match(/^autoParse:(x|pixiv|weibo):([A-Za-z0-9]{5,25})$/);
   if (!m) return { type: "result", ok: false, why: "bad-arg" };
   var site = m[1], id = m[2];
+  // ---- 微博 ----
+  if (site === "weibo") {
+    var rWb = findResp(ctx, "apwbmeta");
+    if (!rWb) {
+      return {
+        type: "net", waiting: "auto weibo " + id,
+        requests: [{
+          id: "apwbmeta",
+          url: "https://m.weibo.cn/statuses/show?id=" + encodeURIComponent(id),
+          method: "GET",
+          headers: wbHeaders()
+        }]
+      };
+    }
+    if (rWb.status !== 200) return { type: "result", ok: false, why: "http " + rWb.status };
+    var jw = null;
+    try { jw = JSON.parse(rWb.body); } catch (e) { jw = null; }
+    var ws = jw && (jw.data || jw.status || jw);
+    if (!ws || (!ws.text && !ws.user && !ws.idstr && !ws.mid)) {
+      return { type: "result", ok: false, why: "not-found" };
+    }
+    var wu = ws.user || {};
+    var wname = trim(wu.screen_name) || "微博用户";
+    var wbrief = wbStrip(ws.text || ws.raw_text || "").replace(/\s+/g, " ");
+    if (wbrief.length > 80) wbrief = wbrief.slice(0, 80) + "…";
+    var wpics = wbPicsOf(ws);
+    var wsum = wname + (wbrief ? "：" + wbrief : (wpics.length ? " · " + wpics.length + " 张图" : ""));
+    return {
+      type: "result", ok: true,
+      site: "weibo", id: id,
+      summary: wsum.slice(0, 200),
+      url: "https://m.weibo.cn/detail/" + (ws.mid || ws.idstr || id)
+    };
+  }
   if (site === "pixiv") {
     var rMeta = findResp(ctx, "apmeta");
     if (!rMeta) {
@@ -283,14 +345,16 @@ function apHistPanel(ctx) {
   var list = apHistList(ctx);
   var cells = [];
   if (!list.length) {
-    cells.push({ text: "暂无解析记录（72 小时内复制过的 X / Pixiv 链接会自动出现在这里）", commit: "", span: 1 });
+    cells.push({ text: "暂无解析记录（72 小时内复制过的 X / Pixiv / 微博 链接会自动出现在这里）", commit: "", span: 1 });
   } else {
     for (var i = 0; i < list.length; i++) {
       var it = list[i];
-      var siteName = it.site === "x" ? "X" : "Pixiv";
+      var siteName = it.site === "x" ? "X" : (it.site === "weibo" ? "微博" : "Pixiv");
       var line = "[" + siteName + "] " + (it.sum || ("作品 " + it.id)) + "　· " + apAgo(it.ts);
       cells.push({
         text: line,
+        // 微博条目也走 parse（万能解析）：它 now 认得微博 ID，
+        // 跟「微博解析并入万能解析」一致——不再有独立的 weibo 入口。
         commit: ACTION + JSON.stringify(
           it.site === "x"
             ? { cmd: "x", go: 1, id: it.id }

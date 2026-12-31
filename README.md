@@ -69,7 +69,7 @@ my-plugin.meng
 
 | 插件 | 能做什么 | 版本 | 下载 |
 |---|---|---|---|
-| **[梦工厂](dist/dreamworks-v2.10.meng)** | 六宫格工具箱：金融行情（汇率 / 币价 / 股价 / 商品）、单位换算、网页正文抓取、全球天气（三源可选）、**解析**（粘链接自动认站：Pixiv / X 推文）、定向抓取。Pixiv 与推文一屏铺 9 张可翻页，缩略图由宿主后台下载、不占联网配额。47 个命令名可从输入框直达 | 2.10 | [`.meng`](dist/dreamworks-v2.10.meng) |
+| **[梦工厂](dist/dreamworks-v2.13.meng)** | 六宫格工具箱：金融行情（汇率 / 币价 / 股价 / 商品）、单位换算、网页正文抓取、全球天气（三源可选）、**解析**（粘链接自动认站：Pixiv / X 推文 / 微博）、定向抓取。Pixiv 与推文一屏铺 9 张可翻页，缩略图由宿主后台下载、不占联网配额。50 个命令名可从输入框直达 | 2.13 | [`.meng`](dist/dreamworks-v2.13.meng) |
 | **[TeleBox 命令](dist/telebox-v3.8.meng)** | 输入框里写 `.calc 1+1` 点「更多」，面板首帧就是结果。**87 个命令名**：四则运算、盘古之白、Base64/URL 编解码、反转、Markdown 标记、离线语料、十几条联网命令、语录卡本地绘制（含头像四档 + 人物模板） | 3.8 | [`.meng`](dist/telebox-v3.8.meng) |
 | **[API 控制台](dist/api-console-v4.9.meng)** | 通用 API 转发台：接口逐条独立配置，面板点哪个发哪个。输入框文本经 `{text}` / `{text:json}` / `{text:url}` **显式**流入请求，不写变量就一个字符都不带。支持 `#api` JSON 口令快速配置、MCP（streamable HTTP + SSE） | 4.9 | [`.meng`](dist/api-console-v4.9.meng) |
 | **[二维码与条码](dist/barcode-v2.4.meng)** | 生成（样式可调 / 可加 logo / 可铺背景照片）与识别。照片铺满方案下二维码只盖模块中心 1/9，照片几乎原样保留 | 2.4 | [`.meng`](dist/barcode-v2.4.meng) |

@@ -27,6 +27,9 @@ var CMD_ALIAS = {
      manifest 里声明了 `x` 而这里翻不出来，`.x` 就会被路由进来后回落菜单。
      测试里专门有一条查这件事（词表：manifest 没有插件翻不出的命令）。 */
   "推文": ["x"], "x": ["x"], "tweet": ["x"], "推特": ["x"],
+  /* 微博解析已并入万能解析：`微博` / `weibo` / `wb` 仍是可敲的别名，
+     但落到的都是同一个 parse 入口（由它按链接认站）。 */
+  "微博": ["parse"], "weibo": ["parse"], "wb": ["parse"],
   /* 面板上叫「定向抓取」，但**不**给它注册命令名。理由：这个名字背后是
      「选源 → 选分类 → 可能再用输入框的词搜标签」一条长流程，从输入框敲一个
      命令也只能落到「选源」那一页，跟点一下格子完全等价——注册了只是多占
@@ -336,6 +339,11 @@ function renderPanel(query, ctx) {
     /* 解析历史：72h 内复制纯链接自动解析过的作品（宿主后台写 store，这里读） */
     if (cmd === "ahist") return apHistPanel(ctx);
     if (cmd === "x") return xPanel(ctx, act, query);
+    /* 微博解析：手动面板（.微博 <链接|ID>），不进剪贴板自动解析白名单。 */
+    // 微博解析入口已并入 parse（commands.json 里 weibo/wb/微博 都是 parse 的别名）。
+    // 这里保留一条直通，给旧 action（历史 commit / 后台存下来的 act）兜底：
+    // 老的 {cmd:"weibo", go:1, id} 与 {cmd:"weibo"} 仍然能走，不用清缓存。
+    if (cmd === "weibo") return weiboPanel(ctx, act, query);
     if (cmd === "girl") return girlPanel(ctx, act, query);
 
     // 兜底：不是已知命令时，先看输入框里是不是一条能解析的作品链接。
@@ -344,7 +352,7 @@ function renderPanel(query, ctx) {
     // 但 id 已过期）；精确匹配会一路走到这里。认得链接就进对应解析器，
     // 认不得才回落菜单——比「点了没反应」诚实。
     var guess = trim(query);
-    if (guess && (xId(guess) || pixivId(guess))) return autoParsePanel(ctx, act, query);
+    if (guess && (xId(guess) || pixivId(guess) || wbParseId(guess))) return autoParsePanel(ctx, act, query);
 
     return menuPanel();
   } catch (e) {

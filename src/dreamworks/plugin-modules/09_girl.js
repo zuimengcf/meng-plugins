@@ -987,6 +987,130 @@ var SOURCES = {
         return out;
       }
     }
+  },
+  /* ---- pixshaft：动漫（语料库 API，一次 JSON 给全）----
+   *
+   * 【和 pixiv 源的区别】同为 Pixiv 作品，但 pixshaft 是**语料库**：
+   *   - 支持 sort=roam（随机，**必须带 seed**，否则每次都同一批）——「再随机」
+   *     才真能换图；pixiv 官方的搜索是时间倒序，随机只能靠抽页。
+   *   - 一次把 total_bookmarks 给全（pixiv 的搜索接口不给收藏数），
+   *     所以收藏筛选在这里真能用（cap.fav = "count"）。
+   *   - 标签检索用 tag=（精确）；keyword= 是模糊。q= 参数会被忽略。
+   *   - 图片是 i.pximg.net 的原图路径，必须走免 Referer 的代理域名
+   *     （_R.pxm = pximg.moonchan.xyz，同路径直换域名），否则全 403。
+   *
+   * 【sort 的两个坑（都实测过）】
+   *   sort=date 直接 400 bad_query（站方只认 popular/roam/new）；
+   *   sort=new 不带 tag 时回空数组（new 必须配 tag 才有内容）。
+   *   所以分类里只用 popular / roam，不用 new。
+   */
+  "pixshaft": {
+    name: "pixshaft",
+    label: "动漫",
+    base: _R.pxs,
+    nsfw: 1, // 同 tag 下混着全年龄与 R-18，默认只取 r18=0
+    /* 筛选能力：width/height 与 total_bookmarks 一次全给 */
+    cap: { dim: true, fav: "count" },
+    tagSite: "pixiv", // tag 用日文写法（与 pixiv 源同一套词典）
+    ua: PIXIV_UA,
+    cats: [
+      { key: "roam", name: "随机", sort: "roam" },
+      { key: "popular", name: "热门", sort: "popular" },
+      { key: "girl", name: "女の子", tag: "女の子" },
+      { key: "original", name: "原创", tag: "オリジナル" },
+      { key: "scenery", name: "风景", tag: "風景" },
+      { key: "seifuku", name: "制服", tag: "制服" },
+      { key: "mizugi", name: "泳装", tag: "水着" },
+      { key: "wafuku", name: "和服", tag: "和服" },
+      { key: "yukata", name: "浴衣", tag: "浴衣" },
+      { key: "kimono", name: "着物", tag: "着物" },
+      { key: "nekomimi", name: "猫耳", tag: "猫耳" },
+      { key: "yuri", name: "百合", tag: "百合" },
+      { key: "seifuku2", name: "水手服", tag: "セーラー服" },
+      { key: "maid", name: "女仆", tag: "メイド" },
+      { key: "glasses", name: "眼镜", tag: "眼鏡" },
+      { key: "touhou", name: "东方", tag: "東方Project" },
+      { key: "miku", name: "初音", tag: "初音ミク" },
+      { key: "bluearchive", name: "蔚蓝", tag: "ブルーアーカイブ" },
+      { key: "genshin", name: "原神", tag: "原神" },
+      { key: "kancolle", name: "舰娘", tag: "艦隊これくしょん" }
+    ],
+    crawl: {
+      listUrl: function (cat, page) {
+        /* @kw（cat.tag 有值）用 tag= 精确搜；否则按 cat.sort。
+           roam 必须给 seed，否则每次拿到同一批（实测三次一模一样）。 */
+        var q = ["kind=illust", "limit=20"];
+        q.push("r18=" + (_NSFW_ALLOW ? "2" : "0"));
+        if (cat.tag) {
+          q.push("tag=" + encodeURIComponent(cat.tag));
+          q.push("sort=popular");
+        } else {
+          var st = cat.sort || "roam";
+          q.push("sort=" + st);
+          if (st === "roam") q.push("seed=" + Math.floor(Math.random() * 1e9));
+        }
+        return _R.pxs + "/v1/corpus/works?" + q.join("&");
+      }
+    },
+    parse: {
+      /* 一次 JSON 给全：width/height/total_bookmarks/author/tags 都在。
+         【图片必须走代理域名】i.pximg.net 无 Referer 一律 403，宿主下载
+         原图（点按发图）不带 Referer，所以 thumb 与 full 都要换成
+         pximg.moonchan.xyz（同路径直换域名，实测 200）。 */
+      postsJson: function (d) {
+        var arr = (d && d.illusts) || [];
+        var out = [], i, x;
+        for (i = 0; i < arr.length; i++) {
+          x = arr[i];
+          if (!x || !x.id) continue;
+          if (x.type === "novel") continue; // 小说没有可看的图
+          var iu = x.image_urls || {};
+          var th = String(iu.medium || iu.square_medium || iu.large || "").replace("i.pximg.net", _R.pxm);
+          /* 【full = 原图】（用户要求）取原创站给的原画地址：
+             - 单页作品：meta_single_page.original_image_url
+             - 多页作品：meta_pages[0].image_urls.original（第一页）
+             两者都缺才退回 large 去 /c/ 尺寸段的 master1200。
+             注意：原图是点按「发原图」时才由宿主下载，不进 ctx 预算；
+             缩略图（thumb）仍走 540 档，面板显示照旧省流量。 */
+          var origRaw = "";
+          if (x.meta_single_page && x.meta_single_page.original_image_url) {
+            origRaw = String(x.meta_single_page.original_image_url);
+          } else {
+            var mp0 = (x.meta_pages && x.meta_pages.length) ? (x.meta_pages[0].image_urls || {}) : (iu.original ? iu : {});
+            origRaw = String(mp0.original || "");
+          }
+          if (!origRaw) origRaw = String(iu.large || "").replace(/\/c\/[^\/]+\//, "/");
+          var fu = origRaw.replace("i.pximg.net", _R.pxm);
+          if (!th) continue;
+          out.push({
+            thumb: th,
+            full: fu || th,
+            w: x.width || 0,
+            h: x.height || 0,
+            fav: x.total_bookmarks == null ? null : x.total_bookmarks,
+            /* 卡片元数据：站内页链 + 标题 + 作者 + 标签 */
+            pageUrl: _R.pxs + "/web/illust/" + x.id,
+            title: String(x.title || ""),
+            author: String(((x.user || {}).name) || ""),
+            /* 作者头像（P 卡左上角）：pixshaft 的 user 里直接给了 profile_image_urls，
+               也是 i.pximg.net 的地址，必须换成代理域名才下得动。 */
+            avatar: String((((x.user || {}).profile_image_urls) || {}).medium || "")
+              .replace("i.pximg.net", _R.pxm),
+            tags: (function () {
+              var rt = x.tags || [], o = [];
+              for (var k = 0; k < rt.length && o.length < 8; k++) {
+                var v = rt[k];
+                if (v && v.name) o.push(String(v.name));
+                else if (typeof v === "string") o.push(v);
+              }
+              return o;
+            })(),
+            pageCount: Number(x.page_count) || 0
+          });
+        }
+        return out;
+      }
+    }
   }
 };
 /** 同目录过滤：详情页里常混着推荐位缩略图，只留和第一张同目录的那批 */
@@ -1008,7 +1132,7 @@ function sameDir(urls) {
 var MAX_PICS_PER_ROUND = 6;
 
 /** 源顺序即展示顺序：杂类多的排前面 */
-var SOURCE_ORDER = ["lovecutes", "knitbid", "4khd", "pixiv", "wallhaven", "danbooru", "yandere", "safebooru"];
+var SOURCE_ORDER = ["lovecutes", "knitbid", "4khd", "pixiv", "pixshaft", "wallhaven", "danbooru", "yandere", "safebooru"];
 
 /** 分类一屏放几个：lovecutes 有 26 个分类，不分页会铺满好几屏 */
 var CATS_PER_PAGE = 12;
@@ -1692,6 +1816,7 @@ function fetchPics(imgs, act, listUrl, src, cat, tok) {
     plan.push({ thumb: thumb, full: full, ref: listUrl,
                 title: it.title || "", author: it.author || "",
                 tags: it.tags || [], pageUrl: it.pageUrl || "",
+                avatar: it.avatar || "",
                 pageCount: it.pageCount || 0 });
   }
   if (!reqs.length) return null;
@@ -2356,13 +2481,23 @@ function girlPanel(ctx, act, query) {
        * 标题、作者、N 张徽章、标签胶囊、底部作品号/链接。以前一律画 gBuildCard，
        * 结果同一个 pixiv 作品，从解析进是 P 卡、从定向抓取进是另一种卡片。 */
       var gPxId = "";
-      if (act.src === "pixiv") {
-        var gPm = String((gpc && gpc.pageUrl) || "").match(/\/artworks\/(\d+)/);
+      /* pixiv 与 pixshaft 抓到的都是 Pixiv 作品（pixshaft 的页链是
+         /web/illust/<id>，pixiv 是 /artworks/<id>）——两条都认，才能用同一张 P 卡。 */
+      if (act.src === "pixiv" || act.src === "pixshaft") {
+        var gPm = String((gpc && gpc.pageUrl) || "").match(/\/(?:artworks|web\/illust)\/(\d+)/);
         if (gPm) gPxId = gPm[1];
       }
       if (gPxId) {
         var gPxSpec = pBuildCard({
           id: gPxId,
+          site: act.src === "pixshaft" ? "pixshaft" : "pixiv",
+          /* 页脚：左行仍是 pixiv · <作品号>（作品本来就是 Pixiv 的），
+             右行给 pixshaft 的站内页（pBuildCard 不传 link 时不会再拼一行）。 */
+          foot: act.src === "pixshaft" ? ("pixiv · " + gPxId) : "",
+          link: act.src === "pixshaft" ? ("pixshaft.com /web/illust/" + gPxId) : "",
+          /* 作者头像（左上角圆形）：有就画、没有就退回首字渐变（pBuildCard 自带兜底） */
+          avatar: (gpc && gpc.avatar) || "",
+          avatarRef: gRef,
           title: (gpc && gpc.title) || cat.name,
           author: (gpc && gpc.author) || "",
           pageCount: (gpc && gpc.pageCount) || 0,
@@ -2476,8 +2611,8 @@ function girlPanel(ctx, act, query) {
   for (var gh = 0; gh < plan.length && gh < got; gh++) {
     var ghp = plan[gh];
     var ghid = "";
-    if (act.src === "pixiv" && ghp) {
-      var ghm = String(ghp.pageUrl || "").match(/\/artworks\/(\d+)/);
+    if ((act.src === "pixiv" || act.src === "pixshaft") && ghp) {
+      var ghm = String(ghp.pageUrl || "").match(/\/(?:artworks|web\/illust)\/(\d+)/);
       if (ghm) ghid = ghm[1];
     }
     if (!ghid) continue;

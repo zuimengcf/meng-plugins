@@ -133,7 +133,8 @@ function xBuildCard(card, W, theme) {
   var name0 = String(card.name || "昵称");
   var handle0 = "@" + String(card.handle || "handle").replace(/^@+/, "");
   var body = String(card.text || "");
-  var imgs = (card.images || []).slice(0, 4);
+  /* 【最多 9 张】与 X 自己一致：1 张整宽、2–3 张按旧拼法、4 张 2×2、5–9 张三列。 */
+  var imgs = (card.images || []).slice(0, 9);
   var stats = card.stats || null;
   var hasMedia = imgs.length > 0;
   var withImg = !!(card.time || card.date || card.views);
@@ -171,6 +172,14 @@ function xBuildCard(card, W, theme) {
       var iw0 = card.imageW || 0, ih0 = card.imageH || 0;
       var aspect = (iw0 && ih0) ? iw0 / ih0 : 16 / 9;
       mediaH = mediaW / aspect;
+    } else if (imgs.length >= 4) {
+      /* 【4 张及以上：九宫格裁切，不完整展示】4 张 2×2，5–9 张三列；
+       * 格高 = 格宽（方格），末行不满就靠左留空，不拉伸。
+       * 与卡片模板一致：不再按原图比例撑高，竖图也不会把卡撑爆。 */
+      var gCols = imgs.length === 4 ? 2 : 3;
+      var gRows = Math.ceil(imgs.length / gCols);
+      var gCell = (mediaW - mediaGap * (gCols - 1)) / gCols;
+      mediaH = gRows * gCell + (gRows - 1) * mediaGap;
     } else if (card.imageFit === "contain") {
       /* 【尺寸未知也走这条】og 页没有 og:image:width/height，mosaic 里拆出来的
        * 原图 width/height 是 0——以前 `&& card.imageW > 0` 把这条挡住，直接掉进
@@ -384,8 +393,17 @@ function xBuildCard(card, W, theme) {
       : n === 2 ? [[mx, y, hw, mediaH], [mx + hw + gap, y, hw, mediaH]]
       : n === 3 ? [[mx, y, hw, mediaH], [mx + hw + gap, y, hw, hh],
                    [mx + hw + gap, y + hh + gap, hw, hh]]
-      : [[mx, y, hw, hh], [mx + hw + gap, y, hw, hh],
-         [mx, y + hh + gap, hw, hh], [mx + hw + gap, y + hh + gap, hw, hh]];
+      : (function () {
+          /* 4 张 2×2；5–9 张三列方格，末行不满靠左。格高 = 格宽（裁切显示）。 */
+          var cols = n === 4 ? 2 : 3;
+          var cell = (mediaW - gap * (cols - 1)) / cols;
+          var out = [];
+          for (var ci0 = 0; ci0 < n; ci0++) {
+            out.push([mx + (ci0 % cols) * (cell + gap),
+                      y + Math.floor(ci0 / cols) * (cell + gap), cell, cell]);
+          }
+          return out;
+        })();
     cmds.push({ c: "save" });
     xPushRR(cmds, mx, y, mediaW, mediaH, 26 * s);
     cmds.push({ c: "clip" });
@@ -399,7 +417,8 @@ function xBuildCard(card, W, theme) {
       cmds.push({ c: "clip" });
       cmds.push({ c: "fillStyle", v: t.media });
       cmds.push({ c: "fillRect", x: cell[0], y: cell[1], w: cell[2], h: cell[3] });
-      var fitOpt = (n === 1 || card.imageFit === "contain") ? "contain" : "cover";
+      /* 4 张及以上一律裁切填满（九宫格），不受 imageFit 影响。 */
+      var fitOpt = n >= 4 ? "cover" : (n === 1 || card.imageFit === "contain") ? "contain" : "cover";
       cmds.push({ c: "drawImage", url: imgs[ci], x: cell[0], y: cell[1],
                   w: cell[2], h: cell[3], fit: fitOpt });
       cmds.push({ c: "restore" });

@@ -39,7 +39,9 @@ function pBuildCard(card, W) {
    *   2 张 = 一行两格；3 张 = 左一右二；4 张 = 两行两格。 */
   var imgs = [];
   var _srcImgs = card.images || [];
-  for (var ii0 = 0; ii0 < _srcImgs.length && imgs.length < 4; ii0++) {
+  /* 【最多 9 张】与卡片模板一致：1 张整幅、2–3 张完整拼版、4 张 2×2、
+   * 5–9 张三列方格（裁切填满）。 */
+  for (var ii0 = 0; ii0 < _srcImgs.length && imgs.length < 9; ii0++) {
     if (_srcImgs[ii0]) imgs.push(String(_srcImgs[ii0]));
   }
   if (!imgs.length && card.image) imgs = [String(card.image)];
@@ -77,7 +79,7 @@ function pBuildCard(card, W) {
   if (mediaH > mediaW * 2.2) mediaH = mediaW * 2.2;
   /* 多图：两列网格。2 张 = 一行两格；3 / 4 张 = 两行。
    * 格子高按首图比例定，总高同样受 mediaW*2.2 预算约束（超了整格等比缩）。 */
-  var pGapM = 4 * s;
+  var pGapM = 6 * s;
   var pCellW = (mediaW - pGapM) / 2;
   var pRows = imgN <= 2 ? 1 : 2;
   var pRefA = (iw > 0 && ih > 0) ? (iw / ih) : (2 / 3);
@@ -86,6 +88,15 @@ function pBuildCard(card, W) {
   var pFitH = (pBudget - pGapM * (pRows - 1)) / pRows;
   if (pCellH > pFitH) pCellH = pFitH;
   if (imgN > 1) mediaH = pRows === 1 ? pCellH : (pCellH * 2 + pGapM);
+  /* 【4 张及以上：九宫格裁切】4 张 2×2、5–9 张三列方格，格高 = 格宽，
+   * 末行不满靠左。与 X 卡 / 卡片模板一致，不再按首图比例撑高。 */
+  var pGridCols = 0, pGridCell = 0;
+  if (imgN >= 4) {
+    pGridCols = imgN === 4 ? 2 : 3;
+    var pGridRows = Math.ceil(imgN / pGridCols);
+    pGridCell = (mediaW - pGapM * (pGridCols - 1)) / pGridCols;
+    mediaH = pGridRows * pGridCell + (pGridRows - 1) * pGapM;
+  }
   var hasImg = imgN > 0;
 
   /* ---- 标签行：按字数估计宽度折行 ---- */
@@ -214,9 +225,15 @@ function pBuildCard(card, W) {
       else if (imgN === 3) pCells = [[mx, y, pCellW, mediaH],
                                      [mx + pCellW + pGapM, y, pCellW, pCellH],
                                      [mx + pCellW + pGapM, y + pCellH + pGapM, pCellW, pCellH]];
-      else pCells = [[mx, y, pCellW, pCellH], [mx + pCellW + pGapM, y, pCellW, pCellH],
-                     [mx, y + pCellH + pGapM, pCellW, pCellH],
-                     [mx + pCellW + pGapM, y + pCellH + pGapM, pCellW, pCellH]];
+      else {
+        /* 4 张 2×2、5–9 张三列方格，末行不满靠左。 */
+        pCells = [];
+        for (var pg = 0; pg < imgN; pg++) {
+          pCells.push([mx + (pg % pGridCols) * (pGridCell + pGapM),
+                       y + Math.floor(pg / pGridCols) * (pGridCell + pGapM),
+                       pGridCell, pGridCell]);
+        }
+      }
       for (var pc = 0; pc < pCells.length && pc < imgN; pc++) {
         var pcl = pCells[pc];
         cmds.push({ c: "save" });
@@ -224,8 +241,9 @@ function pBuildCard(card, W) {
         cmds.push({ c: "clip" });
         cmds.push({ c: "fillStyle", v: t.media });
         cmds.push({ c: "fillRect", x: pcl[0], y: pcl[1], w: pcl[2], h: pcl[3] });
+        /* 4 张及以上裁切填满（九宫格）；2–3 张仍然完整显示不裁切。 */
         cmds.push({ c: "drawImage", url: imgs[pc], x: pcl[0], y: pcl[1], w: pcl[2], h: pcl[3],
-                    fit: "contain", ref: pImgRef(pc) });
+                    fit: imgN >= 4 ? "cover" : "contain", ref: pImgRef(pc) });
         cmds.push({ c: "restore" });
         cmds.push({ c: "save" });
         xPushRR(cmds, pcl[0], pcl[1], pcl[2], pcl[3], 22 * s);
@@ -917,8 +935,9 @@ function xPanel(ctx, act, query) {
    * 「像 X 帖子」，X 自己的卡片对视频帖显示的就是封面。封面已在
    * xOgTweet 阶段挂进 videos[0].thumbnail_url（og:image 那份）。 */
   var xcImgs = [];
-  for (var xk = 0; xk < photos.length && xk < 4; xk++) {
-    if (photos[xk] && photos[xk].url) xcImgs.push(xFullUrl(photos[xk].url));
+  /* 最多 9 张，用 large 档（1200 长边）：卡片单格不超过 360px，够清晰又下得快。 */
+  for (var xk = 0; xk < photos.length && xk < 9; xk++) {
+    if (photos[xk] && photos[xk].url) xcImgs.push(xThumbUrl(photos[xk].url).replace("?name=small", "?name=large"));
   }
   if (!xcImgs.length && videos.length && videos[0] && videos[0].thumb) {
     xcImgs.push(videos[0].thumb);

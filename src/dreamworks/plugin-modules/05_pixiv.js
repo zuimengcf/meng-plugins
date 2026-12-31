@@ -293,17 +293,76 @@ function autoParsePanel(ctx, act, query) {
       ap.cmd = "parse"; ap.go = 1; ap.id = hit.id;
       return parsePanel(ctx, ap, raw);
     }
+    if (hit && hit.site === "weibo") {
+      var aw = cloneAct(act);
+      aw.cmd = "weibo"; aw.go = 1; aw.id = hit.id;
+      return weiboPanel(ctx, aw, raw);
+    }
+    /* 【微博并入万能解析后的「裸 ID」兜底】
+       原先 `.微博 5000000000000000` 能直接抓，现在只剩 parse 这一个入口，
+       所以这里补一条：**整段就是一个 ID**（一个 token，无空白/正文）才认。
+       一并处理 X 的裸数字号（15–25 位）与微博短码（含字母的 8–10 位）：
+         · 含字母的 8–10 位 → 只可能是微博短码（bid）
+         · 纯数字 10–15 位 → 微博 mid（X 不会这么短）
+         · 纯数字 20–25 位 → X 推文号（微博 mid 没这么长）
+         · 纯数字 16–19 位 → 两边都可能，**不猜**，给一格让用户自己选。
+       不猜的理由：猜错就是拿另一个站的接口去查，最后得到一句「取不到」。
+       多一次点按比一次静默的错解析诚实。 */
+    if (!hit && !/\s/.test(raw) && raw.length <= 25) {
+      var pick = null;
+      if (/^[A-Za-z0-9]{8,10}$/.test(raw) && /[A-Za-z]/.test(raw)) pick = "weibo";
+      else if (/^\d{10,15}$/.test(raw)) pick = "weibo";
+      else if (/^\d{20,25}$/.test(raw)) pick = "x";
+      if (pick === "weibo") {
+        var aw2 = cloneAct(act);
+        aw2.cmd = "weibo"; aw2.go = 1; aw2.id = raw;
+        return weiboPanel(ctx, aw2, raw);
+      }
+      if (pick === "x") {
+        var ax2 = cloneAct(act);
+        ax2.cmd = "x"; ax2.go = 1; ax2.id = raw;
+        return xPanel(ctx, ax2, raw);
+      }
+      if (/^\d{16,19}$/.test(raw)) {
+        /* 【用户敲的是 .微博 / .x 就按他说的来】长度撞车时最后的仲裁不是正则，
+           是他刚敲的那个词：`.wb <号>` 就是要微博，`.推文 <号>` 就是要推文。
+           两个都没说（从面板「万能解析」进的）才问一遍。 */
+        var typed = "";
+        try {
+          typed = String(((ctx && ctx.input && ctx.input.cmdTyped) || (ctx && ctx.cmdTyped) || "")).toLowerCase();
+        } catch (eT) { typed = ""; }
+        var preferWb = typed === "wb" || typed === "weibo" || typed === "微博";
+        var preferX = typed === "x" || typed === "tweet" || typed === "推特";
+        if (preferWb) {
+          var aw3 = cloneAct(act);
+          aw3.cmd = "weibo"; aw3.go = 1; aw3.id = raw;
+          return weiboPanel(ctx, aw3, raw);
+        }
+        if (preferX) {
+          var ax3 = cloneAct(act);
+          ax3.cmd = "x"; ax3.go = 1; ax3.id = raw;
+          return xPanel(ctx, ax3, raw);
+        }
+        return { type: "tabs", tabs: [{ label: "万能解析", body: { type: "grid", cols: 1, cells: [
+          { text: "这个数字号两边都像：微博 mid / X 推文号都在这个长度。点是哪一个？", commit: "" },
+          { text: "按微博解析 " + raw, commit: ACTION + JSON.stringify({ cmd: "weibo", go: 1, id: raw }) },
+          { text: "按推文解析 " + raw, commit: ACTION + JSON.stringify({ cmd: "x", go: 1, id: raw }) },
+          backCell()
+        ] } }] };
+      }
+    }
   }
   var e0 = [];
   if (!raw) {
     e0.push({ text: "在输入框粘贴一条纯链接（整段只有链接本身），认出是哪家就走哪条路。", commit: "" });
     e0.push({ text: "Pixiv：pixiv.net/artworks/123456、/i/123456、?illust_id=123456、i.pximg.net 图床直链", commit: "" });
     e0.push({ text: "X / 推特：x.com/…/status/123…、twitter.com/…、/i/status/…，以及 fixupx、fxtwitter、vxtwitter、fixvx 镜像", commit: "" });
+    e0.push({ text: "微博：m.weibo.cn/status/短码、m.weibo.cn/detail/数字、weibo.com/uid/短码", commit: "" });
     e0.push({ text: "⚠ 只认纯链接：带正文的复合内容或非白名单域名不会被解析。", commit: "" });
   } else {
     e0.push({ text: "不是可解析的纯链接：", commit: "" });
     e0.push({ text: String(raw).slice(0, 90), commit: "" });
-    e0.push({ text: "请只粘贴 X / Pixiv 的纯链接（整段只有链接，不要带正文或其它字符）。", commit: "" });
+    e0.push({ text: "请只粘贴 X / Pixiv / 微博 的纯链接（整段只有链接，不要带正文或其它字符）。", commit: "" });
   }
   e0.push({ text: "🕘 解析历史（72h）", commit: ACTION + JSON.stringify({ cmd: "ahist" }) });
   e0.push(backCell());
@@ -454,6 +513,9 @@ function parsePanel(ctx, act, query) {
   // 落到 b.urls 的封面。
   var thumbs = [];
   var fulls = [];
+  /* 卡片用中档（regular 1200 长边，约 200–400KB）：原图动辄 5–8MB，
+   * 卡片要下 9 张，用原图既慢又容易撞 24MB 上限 / OOM 变成黑块。 */
+  var mids = [];
   /* 每页的原始像素宽高：卡片按它算图框高度（框=原比例，图绝不裁切）。
    * web 的 /pages body[] 每项带 width/height；app 的 meta_pages 没这两个字段，
    * 那就留 0，由下方退回 b.width/b.height（作品封面尺寸），再不行才 16:9。 */
@@ -469,12 +531,15 @@ function parsePanel(ctx, act, query) {
     var uu = (list[i] && (list[i].urls || list[i].image_urls)) || {};
     thumbs.push(pxThumb(uu));
     fulls.push(pxFull(uu));
+    /* 中档：web 的 regular（1200 长边）/ app 的 image_urls.large */
+    mids.push(uu.regular || uu.large || uu.medium || uu.original || pxFull(uu));
     pageWH.push({ w: Number(list[i] && list[i].width) || 0,
                   h: Number(list[i] && list[i].height) || 0 });
   }
   if (!thumbs.length) {
     thumbs.push(pxThumb(b.urls));
     fulls.push(pxFull(b.urls));
+    mids.push((b.urls && (b.urls.regular || b.urls.large)) || pxFull(b.urls));
     pageWH.push({ w: Number(b.width) || 0, h: Number(b.height) || 0 });
   }
 
@@ -649,8 +714,10 @@ function parsePanel(ctx, act, query) {
    * 分格：2 张一行两格、3 张左一右二、4 张两行两格。 */
   var pCardImgs = [];
   var pCardRefs = [];
-  for (var pi4 = 0; pi4 < 4; pi4++) {
-    var pu4 = fulls[pi4] || thumbs[pi4] || urls[pi4] || "";
+  /* 【最多 9 张 · 用中档】原图改中档（1200 长边）后单张 200–400KB，九张一起下也
+   * 不会拖慢到黑屏；分辨率对 1080 宽卡片（最多三列，单格 ≤360px）绰绰有余。 */
+  for (var pi4 = 0; pi4 < 9; pi4++) {
+    var pu4 = mids[pi4] || fulls[pi4] || thumbs[pi4] || urls[pi4] || "";
     if (!pu4) break;
     pCardImgs.push(pu4);
     pCardRefs.push(PIXIV_REF);

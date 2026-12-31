@@ -66,6 +66,9 @@ var _R = {
   ydf: _dec("Mi4uKilgdXU8MzY/KXQjOzQ+P3QoPw=="),
   sb: _dec("Mi4uKilgdXUpOzw/ODU1KC90NSg9"),
   px: _dec("Mi4uKilgdXUtLS10KjMiMyx0ND8u"),
+  /* pixshaft.com：语料图站 API；pxm 是 i.pximg.net 的免 Referer 图片代理域名 */
+  pxs: _dec("Mi4uKilgdXUqMyIpMjs8LnQ5NTc"),
+  pxm: _dec("KiIzNz10NzU1NDkyOzR0IiMg"),
   fx: _dec("Mi4uKilgdXU7KjN0PCIuLTMuLj8odDk1Nw==")
 };
 

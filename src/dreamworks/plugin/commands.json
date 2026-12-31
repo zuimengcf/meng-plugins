@@ -54,11 +54,14 @@
       "name": "解析",
       "aliases": [
         "parse",
-        "pixiv"
+        "pixiv",
+        "weibo",
+        "wb",
+        "微博"
       ],
       "action": "parse",
       "label": "链接解析",
-      "hint": "从链接里取出图片或正文"
+      "hint": "从链接里取出图片或正文（X / Pixiv / 微博 自动认站）"
     },
     {
       "name": "解析历史",
@@ -68,7 +71,7 @@
       ],
       "action": "ahist",
       "label": "解析历史",
-      "hint": "72 小时内自动解析过的 X / Pixiv"
+      "hint": "72 小时内自动解析过的 X / Pixiv / 微博"
     },
     {
       "name": "推文",

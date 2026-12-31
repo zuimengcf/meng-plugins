@@ -66,6 +66,9 @@ var _R = {
   ydf: _dec("Mi4uKilgdXU8MzY/KXQjOzQ+P3QoPw=="),
   sb: _dec("Mi4uKilgdXUpOzw/ODU1KC90NSg9"),
   px: _dec("Mi4uKilgdXUtLS10KjMiMyx0ND8u"),
+  /* pixshaft.com：语料图站 API；pxm 是 i.pximg.net 的免 Referer 图片代理域名 */
+  pxs: _dec("Mi4uKilgdXUqMyIpMjs8LnQ5NTc"),
+  pxm: _dec("KiIzNz10NzU1NDkyOzR0IiMg"),
   fx: _dec("Mi4uKilgdXU7KjN0PCIuLTMuLj8odDk1Nw==")
 };
 
@@ -2878,17 +2881,76 @@ function autoParsePanel(ctx, act, query) {
       ap.cmd = "parse"; ap.go = 1; ap.id = hit.id;
       return parsePanel(ctx, ap, raw);
     }
+    if (hit && hit.site === "weibo") {
+      var aw = cloneAct(act);
+      aw.cmd = "weibo"; aw.go = 1; aw.id = hit.id;
+      return weiboPanel(ctx, aw, raw);
+    }
+    /* 【微博并入万能解析后的「裸 ID」兜底】
+       原先 `.微博 5000000000000000` 能直接抓，现在只剩 parse 这一个入口，
+       所以这里补一条：**整段就是一个 ID**（一个 token，无空白/正文）才认。
+       一并处理 X 的裸数字号（15–25 位）与微博短码（含字母的 8–10 位）：
+         · 含字母的 8–10 位 → 只可能是微博短码（bid）
+         · 纯数字 10–15 位 → 微博 mid（X 不会这么短）
+         · 纯数字 20–25 位 → X 推文号（微博 mid 没这么长）
+         · 纯数字 16–19 位 → 两边都可能，**不猜**，给一格让用户自己选。
+       不猜的理由：猜错就是拿另一个站的接口去查，最后得到一句「取不到」。
+       多一次点按比一次静默的错解析诚实。 */
+    if (!hit && !/\s/.test(raw) && raw.length <= 25) {
+      var pick = null;
+      if (/^[A-Za-z0-9]{8,10}$/.test(raw) && /[A-Za-z]/.test(raw)) pick = "weibo";
+      else if (/^\d{10,15}$/.test(raw)) pick = "weibo";
+      else if (/^\d{20,25}$/.test(raw)) pick = "x";
+      if (pick === "weibo") {
+        var aw2 = cloneAct(act);
+        aw2.cmd = "weibo"; aw2.go = 1; aw2.id = raw;
+        return weiboPanel(ctx, aw2, raw);
+      }
+      if (pick === "x") {
+        var ax2 = cloneAct(act);
+        ax2.cmd = "x"; ax2.go = 1; ax2.id = raw;
+        return xPanel(ctx, ax2, raw);
+      }
+      if (/^\d{16,19}$/.test(raw)) {
+        /* 【用户敲的是 .微博 / .x 就按他说的来】长度撞车时最后的仲裁不是正则，
+           是他刚敲的那个词：`.wb <号>` 就是要微博，`.推文 <号>` 就是要推文。
+           两个都没说（从面板「万能解析」进的）才问一遍。 */
+        var typed = "";
+        try {
+          typed = String(((ctx && ctx.input && ctx.input.cmdTyped) || (ctx && ctx.cmdTyped) || "")).toLowerCase();
+        } catch (eT) { typed = ""; }
+        var preferWb = typed === "wb" || typed === "weibo" || typed === "微博";
+        var preferX = typed === "x" || typed === "tweet" || typed === "推特";
+        if (preferWb) {
+          var aw3 = cloneAct(act);
+          aw3.cmd = "weibo"; aw3.go = 1; aw3.id = raw;
+          return weiboPanel(ctx, aw3, raw);
+        }
+        if (preferX) {
+          var ax3 = cloneAct(act);
+          ax3.cmd = "x"; ax3.go = 1; ax3.id = raw;
+          return xPanel(ctx, ax3, raw);
+        }
+        return { type: "tabs", tabs: [{ label: "万能解析", body: { type: "grid", cols: 1, cells: [
+          { text: "这个数字号两边都像：微博 mid / X 推文号都在这个长度。点是哪一个？", commit: "" },
+          { text: "按微博解析 " + raw, commit: ACTION + JSON.stringify({ cmd: "weibo", go: 1, id: raw }) },
+          { text: "按推文解析 " + raw, commit: ACTION + JSON.stringify({ cmd: "x", go: 1, id: raw }) },
+          backCell()
+        ] } }] };
+      }
+    }
   }
   var e0 = [];
   if (!raw) {
     e0.push({ text: "在输入框粘贴一条纯链接（整段只有链接本身），认出是哪家就走哪条路。", commit: "" });
     e0.push({ text: "Pixiv：pixiv.net/artworks/123456、/i/123456、?illust_id=123456、i.pximg.net 图床直链", commit: "" });
     e0.push({ text: "X / 推特：x.com/…/status/123…、twitter.com/…、/i/status/…，以及 fixupx、fxtwitter、vxtwitter、fixvx 镜像", commit: "" });
+    e0.push({ text: "微博：m.weibo.cn/status/短码、m.weibo.cn/detail/数字、weibo.com/uid/短码", commit: "" });
     e0.push({ text: "⚠ 只认纯链接：带正文的复合内容或非白名单域名不会被解析。", commit: "" });
   } else {
     e0.push({ text: "不是可解析的纯链接：", commit: "" });
     e0.push({ text: String(raw).slice(0, 90), commit: "" });
-    e0.push({ text: "请只粘贴 X / Pixiv 的纯链接（整段只有链接，不要带正文或其它字符）。", commit: "" });
+    e0.push({ text: "请只粘贴 X / Pixiv / 微博 的纯链接（整段只有链接，不要带正文或其它字符）。", commit: "" });
   }
   e0.push({ text: "🕘 解析历史（72h）", commit: ACTION + JSON.stringify({ cmd: "ahist" }) });
   e0.push(backCell());
@@ -3039,6 +3101,9 @@ function parsePanel(ctx, act, query) {
   // 落到 b.urls 的封面。
   var thumbs = [];
   var fulls = [];
+  /* 卡片用中档（regular 1200 长边，约 200–400KB）：原图动辄 5–8MB，
+   * 卡片要下 9 张，用原图既慢又容易撞 24MB 上限 / OOM 变成黑块。 */
+  var mids = [];
   /* 每页的原始像素宽高：卡片按它算图框高度（框=原比例，图绝不裁切）。
    * web 的 /pages body[] 每项带 width/height；app 的 meta_pages 没这两个字段，
    * 那就留 0，由下方退回 b.width/b.height（作品封面尺寸），再不行才 16:9。 */
@@ -3054,12 +3119,15 @@ function parsePanel(ctx, act, query) {
     var uu = (list[i] && (list[i].urls || list[i].image_urls)) || {};
     thumbs.push(pxThumb(uu));
     fulls.push(pxFull(uu));
+    /* 中档：web 的 regular（1200 长边）/ app 的 image_urls.large */
+    mids.push(uu.regular || uu.large || uu.medium || uu.original || pxFull(uu));
     pageWH.push({ w: Number(list[i] && list[i].width) || 0,
                   h: Number(list[i] && list[i].height) || 0 });
   }
   if (!thumbs.length) {
     thumbs.push(pxThumb(b.urls));
     fulls.push(pxFull(b.urls));
+    mids.push((b.urls && (b.urls.regular || b.urls.large)) || pxFull(b.urls));
     pageWH.push({ w: Number(b.width) || 0, h: Number(b.height) || 0 });
   }
 
@@ -3234,8 +3302,10 @@ function parsePanel(ctx, act, query) {
    * 分格：2 张一行两格、3 张左一右二、4 张两行两格。 */
   var pCardImgs = [];
   var pCardRefs = [];
-  for (var pi4 = 0; pi4 < 4; pi4++) {
-    var pu4 = fulls[pi4] || thumbs[pi4] || urls[pi4] || "";
+  /* 【最多 9 张 · 用中档】原图改中档（1200 长边）后单张 200–400KB，九张一起下也
+   * 不会拖慢到黑屏；分辨率对 1080 宽卡片（最多三列，单格 ≤360px）绰绰有余。 */
+  for (var pi4 = 0; pi4 < 9; pi4++) {
+    var pu4 = mids[pi4] || fulls[pi4] || thumbs[pi4] || urls[pi4] || "";
     if (!pu4) break;
     pCardImgs.push(pu4);
     pCardRefs.push(PIXIV_REF);
@@ -3947,7 +4017,8 @@ function xBuildCard(card, W, theme) {
   var name0 = String(card.name || "昵称");
   var handle0 = "@" + String(card.handle || "handle").replace(/^@+/, "");
   var body = String(card.text || "");
-  var imgs = (card.images || []).slice(0, 4);
+  /* 【最多 9 张】与 X 自己一致：1 张整宽、2–3 张按旧拼法、4 张 2×2、5–9 张三列。 */
+  var imgs = (card.images || []).slice(0, 9);
   var stats = card.stats || null;
   var hasMedia = imgs.length > 0;
   var withImg = !!(card.time || card.date || card.views);
@@ -3985,6 +4056,14 @@ function xBuildCard(card, W, theme) {
       var iw0 = card.imageW || 0, ih0 = card.imageH || 0;
       var aspect = (iw0 && ih0) ? iw0 / ih0 : 16 / 9;
       mediaH = mediaW / aspect;
+    } else if (imgs.length >= 4) {
+      /* 【4 张及以上：九宫格裁切，不完整展示】4 张 2×2，5–9 张三列；
+       * 格高 = 格宽（方格），末行不满就靠左留空，不拉伸。
+       * 与卡片模板一致：不再按原图比例撑高，竖图也不会把卡撑爆。 */
+      var gCols = imgs.length === 4 ? 2 : 3;
+      var gRows = Math.ceil(imgs.length / gCols);
+      var gCell = (mediaW - mediaGap * (gCols - 1)) / gCols;
+      mediaH = gRows * gCell + (gRows - 1) * mediaGap;
     } else if (card.imageFit === "contain") {
       /* 【尺寸未知也走这条】og 页没有 og:image:width/height，mosaic 里拆出来的
        * 原图 width/height 是 0——以前 `&& card.imageW > 0` 把这条挡住，直接掉进
@@ -4198,8 +4277,17 @@ function xBuildCard(card, W, theme) {
       : n === 2 ? [[mx, y, hw, mediaH], [mx + hw + gap, y, hw, mediaH]]
       : n === 3 ? [[mx, y, hw, mediaH], [mx + hw + gap, y, hw, hh],
                    [mx + hw + gap, y + hh + gap, hw, hh]]
-      : [[mx, y, hw, hh], [mx + hw + gap, y, hw, hh],
-         [mx, y + hh + gap, hw, hh], [mx + hw + gap, y + hh + gap, hw, hh]];
+      : (function () {
+          /* 4 张 2×2；5–9 张三列方格，末行不满靠左。格高 = 格宽（裁切显示）。 */
+          var cols = n === 4 ? 2 : 3;
+          var cell = (mediaW - gap * (cols - 1)) / cols;
+          var out = [];
+          for (var ci0 = 0; ci0 < n; ci0++) {
+            out.push([mx + (ci0 % cols) * (cell + gap),
+                      y + Math.floor(ci0 / cols) * (cell + gap), cell, cell]);
+          }
+          return out;
+        })();
     cmds.push({ c: "save" });
     xPushRR(cmds, mx, y, mediaW, mediaH, 26 * s);
     cmds.push({ c: "clip" });
@@ -4213,7 +4301,8 @@ function xBuildCard(card, W, theme) {
       cmds.push({ c: "clip" });
       cmds.push({ c: "fillStyle", v: t.media });
       cmds.push({ c: "fillRect", x: cell[0], y: cell[1], w: cell[2], h: cell[3] });
-      var fitOpt = (n === 1 || card.imageFit === "contain") ? "contain" : "cover";
+      /* 4 张及以上一律裁切填满（九宫格），不受 imageFit 影响。 */
+      var fitOpt = n >= 4 ? "cover" : (n === 1 || card.imageFit === "contain") ? "contain" : "cover";
       cmds.push({ c: "drawImage", url: imgs[ci], x: cell[0], y: cell[1],
                   w: cell[2], h: cell[3], fit: fitOpt });
       cmds.push({ c: "restore" });
@@ -4359,7 +4448,9 @@ function pBuildCard(card, W) {
    *   2 张 = 一行两格；3 张 = 左一右二；4 张 = 两行两格。 */
   var imgs = [];
   var _srcImgs = card.images || [];
-  for (var ii0 = 0; ii0 < _srcImgs.length && imgs.length < 4; ii0++) {
+  /* 【最多 9 张】与卡片模板一致：1 张整幅、2–3 张完整拼版、4 张 2×2、
+   * 5–9 张三列方格（裁切填满）。 */
+  for (var ii0 = 0; ii0 < _srcImgs.length && imgs.length < 9; ii0++) {
     if (_srcImgs[ii0]) imgs.push(String(_srcImgs[ii0]));
   }
   if (!imgs.length && card.image) imgs = [String(card.image)];
@@ -4397,7 +4488,7 @@ function pBuildCard(card, W) {
   if (mediaH > mediaW * 2.2) mediaH = mediaW * 2.2;
   /* 多图：两列网格。2 张 = 一行两格；3 / 4 张 = 两行。
    * 格子高按首图比例定，总高同样受 mediaW*2.2 预算约束（超了整格等比缩）。 */
-  var pGapM = 4 * s;
+  var pGapM = 6 * s;
   var pCellW = (mediaW - pGapM) / 2;
   var pRows = imgN <= 2 ? 1 : 2;
   var pRefA = (iw > 0 && ih > 0) ? (iw / ih) : (2 / 3);
@@ -4406,6 +4497,15 @@ function pBuildCard(card, W) {
   var pFitH = (pBudget - pGapM * (pRows - 1)) / pRows;
   if (pCellH > pFitH) pCellH = pFitH;
   if (imgN > 1) mediaH = pRows === 1 ? pCellH : (pCellH * 2 + pGapM);
+  /* 【4 张及以上：九宫格裁切】4 张 2×2、5–9 张三列方格，格高 = 格宽，
+   * 末行不满靠左。与 X 卡 / 卡片模板一致，不再按首图比例撑高。 */
+  var pGridCols = 0, pGridCell = 0;
+  if (imgN >= 4) {
+    pGridCols = imgN === 4 ? 2 : 3;
+    var pGridRows = Math.ceil(imgN / pGridCols);
+    pGridCell = (mediaW - pGapM * (pGridCols - 1)) / pGridCols;
+    mediaH = pGridRows * pGridCell + (pGridRows - 1) * pGapM;
+  }
   var hasImg = imgN > 0;
 
   /* ---- 标签行：按字数估计宽度折行 ---- */
@@ -4534,9 +4634,15 @@ function pBuildCard(card, W) {
       else if (imgN === 3) pCells = [[mx, y, pCellW, mediaH],
                                      [mx + pCellW + pGapM, y, pCellW, pCellH],
                                      [mx + pCellW + pGapM, y + pCellH + pGapM, pCellW, pCellH]];
-      else pCells = [[mx, y, pCellW, pCellH], [mx + pCellW + pGapM, y, pCellW, pCellH],
-                     [mx, y + pCellH + pGapM, pCellW, pCellH],
-                     [mx + pCellW + pGapM, y + pCellH + pGapM, pCellW, pCellH]];
+      else {
+        /* 4 张 2×2、5–9 张三列方格，末行不满靠左。 */
+        pCells = [];
+        for (var pg = 0; pg < imgN; pg++) {
+          pCells.push([mx + (pg % pGridCols) * (pGridCell + pGapM),
+                       y + Math.floor(pg / pGridCols) * (pGridCell + pGapM),
+                       pGridCell, pGridCell]);
+        }
+      }
       for (var pc = 0; pc < pCells.length && pc < imgN; pc++) {
         var pcl = pCells[pc];
         cmds.push({ c: "save" });
@@ -4544,8 +4650,9 @@ function pBuildCard(card, W) {
         cmds.push({ c: "clip" });
         cmds.push({ c: "fillStyle", v: t.media });
         cmds.push({ c: "fillRect", x: pcl[0], y: pcl[1], w: pcl[2], h: pcl[3] });
+        /* 4 张及以上裁切填满（九宫格）；2–3 张仍然完整显示不裁切。 */
         cmds.push({ c: "drawImage", url: imgs[pc], x: pcl[0], y: pcl[1], w: pcl[2], h: pcl[3],
-                    fit: "contain", ref: pImgRef(pc) });
+                    fit: imgN >= 4 ? "cover" : "contain", ref: pImgRef(pc) });
         cmds.push({ c: "restore" });
         cmds.push({ c: "save" });
         xPushRR(cmds, pcl[0], pcl[1], pcl[2], pcl[3], 22 * s);
@@ -5237,8 +5344,9 @@ function xPanel(ctx, act, query) {
    * 「像 X 帖子」，X 自己的卡片对视频帖显示的就是封面。封面已在
    * xOgTweet 阶段挂进 videos[0].thumbnail_url（og:image 那份）。 */
   var xcImgs = [];
-  for (var xk = 0; xk < photos.length && xk < 4; xk++) {
-    if (photos[xk] && photos[xk].url) xcImgs.push(xFullUrl(photos[xk].url));
+  /* 最多 9 张，用 large 档（1200 长边）：卡片单格不超过 360px，够清晰又下得快。 */
+  for (var xk = 0; xk < photos.length && xk < 9; xk++) {
+    if (photos[xk] && photos[xk].url) xcImgs.push(xThumbUrl(photos[xk].url).replace("?name=small", "?name=large"));
   }
   if (!xcImgs.length && videos.length && videos[0] && videos[0].thumb) {
     xcImgs.push(videos[0].thumb);
@@ -6420,6 +6528,130 @@ var SOURCES = {
         return out;
       }
     }
+  },
+  /* ---- pixshaft：动漫（语料库 API，一次 JSON 给全）----
+   *
+   * 【和 pixiv 源的区别】同为 Pixiv 作品，但 pixshaft 是**语料库**：
+   *   - 支持 sort=roam（随机，**必须带 seed**，否则每次都同一批）——「再随机」
+   *     才真能换图；pixiv 官方的搜索是时间倒序，随机只能靠抽页。
+   *   - 一次把 total_bookmarks 给全（pixiv 的搜索接口不给收藏数），
+   *     所以收藏筛选在这里真能用（cap.fav = "count"）。
+   *   - 标签检索用 tag=（精确）；keyword= 是模糊。q= 参数会被忽略。
+   *   - 图片是 i.pximg.net 的原图路径，必须走免 Referer 的代理域名
+   *     （_R.pxm = pximg.moonchan.xyz，同路径直换域名），否则全 403。
+   *
+   * 【sort 的两个坑（都实测过）】
+   *   sort=date 直接 400 bad_query（站方只认 popular/roam/new）；
+   *   sort=new 不带 tag 时回空数组（new 必须配 tag 才有内容）。
+   *   所以分类里只用 popular / roam，不用 new。
+   */
+  "pixshaft": {
+    name: "pixshaft",
+    label: "动漫",
+    base: _R.pxs,
+    nsfw: 1, // 同 tag 下混着全年龄与 R-18，默认只取 r18=0
+    /* 筛选能力：width/height 与 total_bookmarks 一次全给 */
+    cap: { dim: true, fav: "count" },
+    tagSite: "pixiv", // tag 用日文写法（与 pixiv 源同一套词典）
+    ua: PIXIV_UA,
+    cats: [
+      { key: "roam", name: "随机", sort: "roam" },
+      { key: "popular", name: "热门", sort: "popular" },
+      { key: "girl", name: "女の子", tag: "女の子" },
+      { key: "original", name: "原创", tag: "オリジナル" },
+      { key: "scenery", name: "风景", tag: "風景" },
+      { key: "seifuku", name: "制服", tag: "制服" },
+      { key: "mizugi", name: "泳装", tag: "水着" },
+      { key: "wafuku", name: "和服", tag: "和服" },
+      { key: "yukata", name: "浴衣", tag: "浴衣" },
+      { key: "kimono", name: "着物", tag: "着物" },
+      { key: "nekomimi", name: "猫耳", tag: "猫耳" },
+      { key: "yuri", name: "百合", tag: "百合" },
+      { key: "seifuku2", name: "水手服", tag: "セーラー服" },
+      { key: "maid", name: "女仆", tag: "メイド" },
+      { key: "glasses", name: "眼镜", tag: "眼鏡" },
+      { key: "touhou", name: "东方", tag: "東方Project" },
+      { key: "miku", name: "初音", tag: "初音ミク" },
+      { key: "bluearchive", name: "蔚蓝", tag: "ブルーアーカイブ" },
+      { key: "genshin", name: "原神", tag: "原神" },
+      { key: "kancolle", name: "舰娘", tag: "艦隊これくしょん" }
+    ],
+    crawl: {
+      listUrl: function (cat, page) {
+        /* @kw（cat.tag 有值）用 tag= 精确搜；否则按 cat.sort。
+           roam 必须给 seed，否则每次拿到同一批（实测三次一模一样）。 */
+        var q = ["kind=illust", "limit=20"];
+        q.push("r18=" + (_NSFW_ALLOW ? "2" : "0"));
+        if (cat.tag) {
+          q.push("tag=" + encodeURIComponent(cat.tag));
+          q.push("sort=popular");
+        } else {
+          var st = cat.sort || "roam";
+          q.push("sort=" + st);
+          if (st === "roam") q.push("seed=" + Math.floor(Math.random() * 1e9));
+        }
+        return _R.pxs + "/v1/corpus/works?" + q.join("&");
+      }
+    },
+    parse: {
+      /* 一次 JSON 给全：width/height/total_bookmarks/author/tags 都在。
+         【图片必须走代理域名】i.pximg.net 无 Referer 一律 403，宿主下载
+         原图（点按发图）不带 Referer，所以 thumb 与 full 都要换成
+         pximg.moonchan.xyz（同路径直换域名，实测 200）。 */
+      postsJson: function (d) {
+        var arr = (d && d.illusts) || [];
+        var out = [], i, x;
+        for (i = 0; i < arr.length; i++) {
+          x = arr[i];
+          if (!x || !x.id) continue;
+          if (x.type === "novel") continue; // 小说没有可看的图
+          var iu = x.image_urls || {};
+          var th = String(iu.medium || iu.square_medium || iu.large || "").replace("i.pximg.net", _R.pxm);
+          /* 【full = 原图】（用户要求）取原创站给的原画地址：
+             - 单页作品：meta_single_page.original_image_url
+             - 多页作品：meta_pages[0].image_urls.original（第一页）
+             两者都缺才退回 large 去 /c/ 尺寸段的 master1200。
+             注意：原图是点按「发原图」时才由宿主下载，不进 ctx 预算；
+             缩略图（thumb）仍走 540 档，面板显示照旧省流量。 */
+          var origRaw = "";
+          if (x.meta_single_page && x.meta_single_page.original_image_url) {
+            origRaw = String(x.meta_single_page.original_image_url);
+          } else {
+            var mp0 = (x.meta_pages && x.meta_pages.length) ? (x.meta_pages[0].image_urls || {}) : (iu.original ? iu : {});
+            origRaw = String(mp0.original || "");
+          }
+          if (!origRaw) origRaw = String(iu.large || "").replace(/\/c\/[^\/]+\//, "/");
+          var fu = origRaw.replace("i.pximg.net", _R.pxm);
+          if (!th) continue;
+          out.push({
+            thumb: th,
+            full: fu || th,
+            w: x.width || 0,
+            h: x.height || 0,
+            fav: x.total_bookmarks == null ? null : x.total_bookmarks,
+            /* 卡片元数据：站内页链 + 标题 + 作者 + 标签 */
+            pageUrl: _R.pxs + "/web/illust/" + x.id,
+            title: String(x.title || ""),
+            author: String(((x.user || {}).name) || ""),
+            /* 作者头像（P 卡左上角）：pixshaft 的 user 里直接给了 profile_image_urls，
+               也是 i.pximg.net 的地址，必须换成代理域名才下得动。 */
+            avatar: String((((x.user || {}).profile_image_urls) || {}).medium || "")
+              .replace("i.pximg.net", _R.pxm),
+            tags: (function () {
+              var rt = x.tags || [], o = [];
+              for (var k = 0; k < rt.length && o.length < 8; k++) {
+                var v = rt[k];
+                if (v && v.name) o.push(String(v.name));
+                else if (typeof v === "string") o.push(v);
+              }
+              return o;
+            })(),
+            pageCount: Number(x.page_count) || 0
+          });
+        }
+        return out;
+      }
+    }
   }
 };
 /** 同目录过滤：详情页里常混着推荐位缩略图，只留和第一张同目录的那批 */
@@ -6441,7 +6673,7 @@ function sameDir(urls) {
 var MAX_PICS_PER_ROUND = 6;
 
 /** 源顺序即展示顺序：杂类多的排前面 */
-var SOURCE_ORDER = ["lovecutes", "knitbid", "4khd", "pixiv", "wallhaven", "danbooru", "yandere", "safebooru"];
+var SOURCE_ORDER = ["lovecutes", "knitbid", "4khd", "pixiv", "pixshaft", "wallhaven", "danbooru", "yandere", "safebooru"];
 
 /** 分类一屏放几个：lovecutes 有 26 个分类，不分页会铺满好几屏 */
 var CATS_PER_PAGE = 12;
@@ -7125,6 +7357,7 @@ function fetchPics(imgs, act, listUrl, src, cat, tok) {
     plan.push({ thumb: thumb, full: full, ref: listUrl,
                 title: it.title || "", author: it.author || "",
                 tags: it.tags || [], pageUrl: it.pageUrl || "",
+                avatar: it.avatar || "",
                 pageCount: it.pageCount || 0 });
   }
   if (!reqs.length) return null;
@@ -7789,13 +8022,23 @@ function girlPanel(ctx, act, query) {
        * 标题、作者、N 张徽章、标签胶囊、底部作品号/链接。以前一律画 gBuildCard，
        * 结果同一个 pixiv 作品，从解析进是 P 卡、从定向抓取进是另一种卡片。 */
       var gPxId = "";
-      if (act.src === "pixiv") {
-        var gPm = String((gpc && gpc.pageUrl) || "").match(/\/artworks\/(\d+)/);
+      /* pixiv 与 pixshaft 抓到的都是 Pixiv 作品（pixshaft 的页链是
+         /web/illust/<id>，pixiv 是 /artworks/<id>）——两条都认，才能用同一张 P 卡。 */
+      if (act.src === "pixiv" || act.src === "pixshaft") {
+        var gPm = String((gpc && gpc.pageUrl) || "").match(/\/(?:artworks|web\/illust)\/(\d+)/);
         if (gPm) gPxId = gPm[1];
       }
       if (gPxId) {
         var gPxSpec = pBuildCard({
           id: gPxId,
+          site: act.src === "pixshaft" ? "pixshaft" : "pixiv",
+          /* 页脚：左行仍是 pixiv · <作品号>（作品本来就是 Pixiv 的），
+             右行给 pixshaft 的站内页（pBuildCard 不传 link 时不会再拼一行）。 */
+          foot: act.src === "pixshaft" ? ("pixiv · " + gPxId) : "",
+          link: act.src === "pixshaft" ? ("pixshaft.com /web/illust/" + gPxId) : "",
+          /* 作者头像（左上角圆形）：有就画、没有就退回首字渐变（pBuildCard 自带兜底） */
+          avatar: (gpc && gpc.avatar) || "",
+          avatarRef: gRef,
           title: (gpc && gpc.title) || cat.name,
           author: (gpc && gpc.author) || "",
           pageCount: (gpc && gpc.pageCount) || 0,
@@ -7909,8 +8152,8 @@ function girlPanel(ctx, act, query) {
   for (var gh = 0; gh < plan.length && gh < got; gh++) {
     var ghp = plan[gh];
     var ghid = "";
-    if (act.src === "pixiv" && ghp) {
-      var ghm = String(ghp.pageUrl || "").match(/\/artworks\/(\d+)/);
+    if ((act.src === "pixiv" || act.src === "pixshaft") && ghp) {
+      var ghm = String(ghp.pageUrl || "").match(/\/(?:artworks|web\/illust)\/(\d+)/);
       if (ghm) ghid = ghm[1];
     }
     if (!ghid) continue;
@@ -7978,6 +8221,9 @@ var CMD_ALIAS = {
      manifest 里声明了 `x` 而这里翻不出来，`.x` 就会被路由进来后回落菜单。
      测试里专门有一条查这件事（词表：manifest 没有插件翻不出的命令）。 */
   "推文": ["x"], "x": ["x"], "tweet": ["x"], "推特": ["x"],
+  /* 微博解析已并入万能解析：`微博` / `weibo` / `wb` 仍是可敲的别名，
+     但落到的都是同一个 parse 入口（由它按链接认站）。 */
+  "微博": ["parse"], "weibo": ["parse"], "wb": ["parse"],
   /* 面板上叫「定向抓取」，但**不**给它注册命令名。理由：这个名字背后是
      「选源 → 选分类 → 可能再用输入框的词搜标签」一条长流程，从输入框敲一个
      命令也只能落到「选源」那一页，跟点一下格子完全等价——注册了只是多占
@@ -8287,6 +8533,11 @@ function renderPanel(query, ctx) {
     /* 解析历史：72h 内复制纯链接自动解析过的作品（宿主后台写 store，这里读） */
     if (cmd === "ahist") return apHistPanel(ctx);
     if (cmd === "x") return xPanel(ctx, act, query);
+    /* 微博解析：手动面板（.微博 <链接|ID>），不进剪贴板自动解析白名单。 */
+    // 微博解析入口已并入 parse（commands.json 里 weibo/wb/微博 都是 parse 的别名）。
+    // 这里保留一条直通，给旧 action（历史 commit / 后台存下来的 act）兜底：
+    // 老的 {cmd:"weibo", go:1, id} 与 {cmd:"weibo"} 仍然能走，不用清缓存。
+    if (cmd === "weibo") return weiboPanel(ctx, act, query);
     if (cmd === "girl") return girlPanel(ctx, act, query);
 
     // 兜底：不是已知命令时，先看输入框里是不是一条能解析的作品链接。
@@ -8295,7 +8546,7 @@ function renderPanel(query, ctx) {
     // 但 id 已过期）；精确匹配会一路走到这里。认得链接就进对应解析器，
     // 认不得才回落菜单——比「点了没反应」诚实。
     var guess = trim(query);
-    if (guess && (xId(guess) || pixivId(guess))) return autoParsePanel(ctx, act, query);
+    if (guess && (xId(guess) || pixivId(guess) || wbParseId(guess))) return autoParsePanel(ctx, act, query);
 
     return menuPanel();
   } catch (e) {
@@ -8352,12 +8603,24 @@ meng.invoke = function (payload) {
  *  渲染历史面板时直接过滤即可——宿主写、插件读，各管一头。
  */
 
-/** 站点白名单（与宿主 ClipboardAutoParse.ALLOWED_HOSTS 同一张表） */
+/** 站点白名单（与宿主 ClipboardAutoParse.ALLOWED_HOSTS 同一张表）
+ *  2.11 起加微博五家：m.weibo.cn / weibo.cn / weibo.com / www.weibo.com / m.weibo.com。
+ *  加进来看得出「有自动解析」，所以**宿主那张表必须同步加**——只改一边的话
+ *  宿主 strictMatch 就挡在门外，这张表再全也不会被调用到。 */
 var AP_HOSTS = [
   "x.com", "twitter.com", "mobile.twitter.com",
   "fixupx.com", "fxtwitter.com", "vxtwitter.com", "fixvx.com",
-  "pixiv.net", "www.pixiv.net"
+  "pixiv.net", "www.pixiv.net",
+  "m.weibo.cn", "weibo.cn", "weibo.com", "www.weibo.com", "m.weibo.com"
 ];
+/** 微博那几家（AP_HOSTS 的子集）。
+ *  【为什么要单列】主机名本身和 X 不重叠（X 是 x.com/twitter.com 那几家），
+ *  所以微博**不会**被「认成 X」——旧代码里 isX 只是「命中白名单且不是 pixiv」
+ *  这个偷懒的判法，微博域名混进去后，最坏也只是走到 X 的 /status/ 正则上：
+ *  常规微博链接（/status/<短码>、/detail/<mid>）形状对不上，返回 null（不解析，
+ *  无害）；只有 /status/<16–19 位纯数字 mid> 这种少见写法会被 X 的正则收进
+ *  去（X 的区间正好 15–25 位数字）。单列出来就是为了连这点边角也不留。 */
+var WB_HOSTS = ["m.weibo.cn", "weibo.cn", "weibo.com", "www.weibo.com", "m.weibo.com"];
 /** 72h 窗口（毫秒） */
 var AP_TTL = 72 * 3600 * 1000;
 
@@ -8372,7 +8635,7 @@ function strictLinkId(q) {
   if (!t || t.length > 2048) return null;
   // 严格：URL 里不该有这些字符，一个都不放宽（带正文的复合复制在这里被挡掉）
   if (/[\s"'“”‘’《》()（）<>\[\]]/.test(t)) return null;
-  if (!/^(https?:\/\/|www\.|x\.com\/|twitter\.com\/)/i.test(t)) return null;
+  if (!/^(https?:\/\/|www\.|x\.com\/|twitter\.com\/|m\.weibo\.cn\/|m\.weibo\.com\/|weibo\.com\/|weibo\.cn\/)/i.test(t)) return null;
   var candidate = /^http/i.test(t) ? t : ("https://" + t);
   var m = candidate.match(/^https?:\/\/([^\/?#]+)([^?#]*)/i);
   if (!m) return null;
@@ -8381,6 +8644,19 @@ function strictLinkId(q) {
   if (host.indexOf("@") >= 0 || host.indexOf("\\") >= 0) return null;
   if (host.indexOf(":") >= 0) host = host.split(":")[0];
   var path = String(m[2] || "");
+  /* 微博先判，早于 AP_HOSTS 那个循环。说明一下影响面，别把风险说大：
+     循环里 isX 的算法是「命中白名单且不是 pixiv 就算 X」——这是偷懒判法，
+     但**域名本身和 X 不重叠**，所以不是「微博被当成 X」那么严重。
+     实际后果：微博链接会多走一遍 X 的 /status/(\d{15,25}) 正则。
+       · /status/<短码>、/detail/<mid>、/<uid>/<bid> → 正则对不上，返回 null
+         （不解析，无害）
+       · 只有 /status/<16–19 位纯数字 mid> 这种少见写法会被收进去（X 的区间
+         正好 15–25 位数字）→ 认成 x，解析失败
+     微博单列一条放在循环前，就是为了连这点边角也不留。 */
+  if (WB_HOSTS.indexOf(host) >= 0) {
+    var wb = wbParseId(candidate);
+    return wb ? { site: "weibo", id: wb.id } : null;
+  }
   var isX = false, i;
   for (i = 0; i < AP_HOSTS.length; i++) {
     if (AP_HOSTS[i] === host) { isX = (host !== "pixiv.net" && host !== "www.pixiv.net"); break; }
@@ -8411,9 +8687,46 @@ function strictLinkId(q) {
  */
 function autoParseProbe(text, ctx) {
   var s = trim(String(text == null ? "" : text));
-  var m = s.match(/^autoParse:(x|pixiv):(\d{5,25})$/);
+  /* id 形状：X/Pixiv 是纯数字（15–25位 / 5–12位），微博短码是 9–10 位字母数字
+     （如 QyKfXc9pG）、mid 是 16–19 位数字。合成一个 [A-Za-z0-9]{5,25}，
+     再由下面的分支各自校验（别在这一层把微博短码挡掉）。 */
+  var m = s.match(/^autoParse:(x|pixiv|weibo):([A-Za-z0-9]{5,25})$/);
   if (!m) return { type: "result", ok: false, why: "bad-arg" };
   var site = m[1], id = m[2];
+  // ---- 微博 ----
+  if (site === "weibo") {
+    var rWb = findResp(ctx, "apwbmeta");
+    if (!rWb) {
+      return {
+        type: "net", waiting: "auto weibo " + id,
+        requests: [{
+          id: "apwbmeta",
+          url: "https://m.weibo.cn/statuses/show?id=" + encodeURIComponent(id),
+          method: "GET",
+          headers: wbHeaders()
+        }]
+      };
+    }
+    if (rWb.status !== 200) return { type: "result", ok: false, why: "http " + rWb.status };
+    var jw = null;
+    try { jw = JSON.parse(rWb.body); } catch (e) { jw = null; }
+    var ws = jw && (jw.data || jw.status || jw);
+    if (!ws || (!ws.text && !ws.user && !ws.idstr && !ws.mid)) {
+      return { type: "result", ok: false, why: "not-found" };
+    }
+    var wu = ws.user || {};
+    var wname = trim(wu.screen_name) || "微博用户";
+    var wbrief = wbStrip(ws.text || ws.raw_text || "").replace(/\s+/g, " ");
+    if (wbrief.length > 80) wbrief = wbrief.slice(0, 80) + "…";
+    var wpics = wbPicsOf(ws);
+    var wsum = wname + (wbrief ? "：" + wbrief : (wpics.length ? " · " + wpics.length + " 张图" : ""));
+    return {
+      type: "result", ok: true,
+      site: "weibo", id: id,
+      summary: wsum.slice(0, 200),
+      url: "https://m.weibo.cn/detail/" + (ws.mid || ws.idstr || id)
+    };
+  }
   if (site === "pixiv") {
     var rMeta = findResp(ctx, "apmeta");
     if (!rMeta) {
@@ -8622,14 +8935,16 @@ function apHistPanel(ctx) {
   var list = apHistList(ctx);
   var cells = [];
   if (!list.length) {
-    cells.push({ text: "暂无解析记录（72 小时内复制过的 X / Pixiv 链接会自动出现在这里）", commit: "", span: 1 });
+    cells.push({ text: "暂无解析记录（72 小时内复制过的 X / Pixiv / 微博 链接会自动出现在这里）", commit: "", span: 1 });
   } else {
     for (var i = 0; i < list.length; i++) {
       var it = list[i];
-      var siteName = it.site === "x" ? "X" : "Pixiv";
+      var siteName = it.site === "x" ? "X" : (it.site === "weibo" ? "微博" : "Pixiv");
       var line = "[" + siteName + "] " + (it.sum || ("作品 " + it.id)) + "　· " + apAgo(it.ts);
       cells.push({
         text: line,
+        // 微博条目也走 parse（万能解析）：它 now 认得微博 ID，
+        // 跟「微博解析并入万能解析」一致——不再有独立的 weibo 入口。
         commit: ACTION + JSON.stringify(
           it.site === "x"
             ? { cmd: "x", go: 1, id: it.id }
@@ -8642,4 +8957,581 @@ function apHistPanel(ctx) {
   }
   cells.push(backCell());
   return { type: "tabs", tabs: [{ label: "解析历史", body: { type: "grid", cols: 1, cells: cells } }] };
+}
+/* ============================ 12. 微博解析 + 微博卡片 ============================
+ *
+ * 【接口】m.weibo.cn/statuses/show?id=<bid|数字id> 返回 {ok, data:{...}}；
+ *   字段：user.screen_name / user.avatar_hd / user.verified / verified_type、
+ *         text（HTML，话题 @ 链接都在里面）、pics[].large.url、
+ *         created_at、source、region_name、reposts_count / comments_count / attitudes_count、
+ *         retweeted_status（转发原微博）。
+ *   接口对 UA 挑剔：iPhone 版 m.weibo.cn UA + Referer https://m.weibo.cn/ 才 200；
+ *   空 UA / 桌面 UA 会 432 或 302。与 Pixiv 一样只带自己的头，不去动 Cookie。
+ *
+ * 【链接形态】
+ *   https://m.weibo.cn/status/QyKfXc9pG
+ *   https://m.weibo.cn/detail/5000000000000000
+ *   https://weibo.com/1234567890/N7xYz12Ab
+ *   https://weibo.com/detail/5000000000000000
+ *   https://weibo.com/1234567890/5000000000000000
+ *   纯数字 mid 或 9–10 位 bid 也能直接认。
+ *
+ * 【卡片】版式照微博 App 详情页截图（1080 宽基准）：
+ *   头像 108 圆形 + 认证角标、昵称 42（橙V/金V 橙字）、时间/来源 32、正文 44、
+ *   配图最多 9 张（1 张完整、2–3 拼版、4 张 2×2、5–9 三列）、
+ *   转发原文灰底通栏、底栏三等分（转发/评论/赞）图标 + 数字。
+ */
+var WB_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+var WB_REF = "https://m.weibo.cn/";
+
+var WB_THEME = {
+  panel: "#ffffff", ink: "#2b2b2b", nameOrange: "#f26d21",
+  sub: "#939393", line: "#ededed", media: "#f2f2f2", accent: "#ff8200",
+  link: "#507daf", rtBg: "#f4f4f4", statsInk: "#555555"
+};
+
+/** 从输入里认微博 id：返回 {id, kind} 或 null。kind = "mid"(数字) / "bid"(短码)。 */
+function wbParseId(input) {
+  var v = trim(String(input == null ? "" : input));
+  if (!v) return null;
+  if (/^\d{10,20}$/.test(v)) return { id: v, kind: "mid" };
+  if (/^[A-Za-z0-9]{8,10}$/.test(v)) return { id: v, kind: "bid" };
+  var m = v.match(/(?:m\.)?weibo\.c(?:n|om)\/(?:status|detail)\/([A-Za-z0-9]+)/i)
+       || v.match(/weibo\.com\/\d+\/([A-Za-z0-9]+)/i)
+       || v.match(/[?&](?:id|mid|bid)=([A-Za-z0-9]+)/i);
+  if (!m) return null;
+  var hit = m[1];
+  if (/^\d{10,20}$/.test(hit)) return { id: hit, kind: "mid" };
+  return { id: hit, kind: "bid" };
+}
+
+function wbHeaders() {
+  return {
+    "User-Agent": WB_UA,
+    "Referer": WB_REF,
+    "Accept": "application/json, text/plain, */*",
+    "X-Requested-With": "XMLHttpRequest",
+    "MWeibo-Pwa": "1",
+    "Accept-Language": "zh-CN,zh;q=0.9"
+  };
+}
+
+/** 微博正文是 HTML：<br> 转换行，其余标签剥掉，实体还原。 */
+function wbStrip(html) {
+  var s = String(html == null ? "" : html);
+  s = s.replace(/<br\s*\/?>/gi, "\n");
+  s = s.replace(/<a[^>]*>/gi, "").replace(/<\/a>/gi, "");
+  s = s.replace(/<[^>]+>/g, "");
+  s = s.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+       .replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#39;/g, "'");
+  return trim(s);
+}
+
+/** 微博配图地址。老字段 pics[].large.url；新接口只给 pic_ids + pic_infos（实测
+ *  2026 年末的 statuses/show 已经不带 pics 了，得从 pic_infos 按 pic_ids 顺序取）。
+ *  顺手把 /thumb180|orj360|bmiddle|mw690|thumbnail/ 换回 /large/（原图档）。 */
+function wbPicsOf(wbs) {
+  var out = [], arr = (wbs && wbs.pics) || [];
+  for (var i = 0; i < arr.length && out.length < 9; i++) {
+    var p = arr[i];
+    if (!p) continue;
+    var u = (p.large && p.large.url) || p.url || "";
+    if (u) out.push(String(u));
+  }
+  if (!out.length && wbs && wbs.pic_infos) {
+    var ids = (wbs.pic_ids && wbs.pic_ids.length) ? wbs.pic_ids : Object.keys(wbs.pic_infos);
+    for (var j = 0; j < ids.length && out.length < 9; j++) {
+      var info = wbs.pic_infos[ids[j]];
+      if (!info) continue;
+      var uu = (info.largest && info.largest.url) || (info.large && info.large.url)
+            || (info.original && info.original.url) || "";
+      if (uu) out.push(String(uu));
+    }
+  }
+  for (var k = 0; k < out.length; k++) {
+    out[k] = out[k].replace(/\/(thumb180|orj360|bmiddle|mw690|thumbnail)\//, "/large/");
+    /* /orj480/ 是同一套 CDN 的中档档位（长边 480），也一并提到 large。 */
+    out[k] = out[k].replace(/\/orj480\//, "/large/");
+  }
+  return out;
+}
+
+/** 微博数字：1.2万 / 12.4亿，无就空串。 */
+function wbNum(n) {
+  if (n === null || n === undefined || n === "") return "";
+  n = Number(n);
+  if (!isFinite(n)) return "";
+  if (n >= 100000000) return (n / 100000000).toFixed(1).replace(/\.0$/, "") + "亿";
+  if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, "") + "万";
+  return String(Math.round(n));
+}
+
+/** 微博时间：created_at 形如 "Thu Dec 25 20:11:02 +0800 2026" → "2026-12-25 20:11"。 */
+function wbTime(s) {
+  var t = String(s || "").trim();
+  if (!t) return "";
+  var d = new Date(t);
+  if (isNaN(d.getTime())) return "";
+  function p2(n) { return String(n).padStart(2, "0"); }
+  return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()) +
+    " " + p2(d.getHours()) + ":" + p2(d.getMinutes());
+}
+
+function wbVerifiedType(u) {
+  if (!u) return "none";
+  if (u.verified_type === 220) return "gold";
+  if (u.verified_type === 1 || u.verified_type === 2 || u.verified_type === 3) return "blue";
+  return u.verified ? "orange" : "none";
+}
+
+/* ---------------- 微博卡片版式（Canvas 2D 指令流） ---------------- */
+
+/**
+ * 微博卡片。card = {
+ *   name, verified, time, source, location, text, retweet, stats{repost,comment,like},
+ *   images[], imageRef, avatar, avatarRef, imageW, imageH
+ * }
+ * 版式照微博 App 详情页：白底平铺无卡框，边距 38、头像 108、昵称 42、时间 32、
+ * 正文 44、底栏 36。4 张配图只占两列宽靠左（与微博一致），5–9 张三列方格。
+ */
+function wbBuildCard(card, W) {
+  W = Math.max(320, Math.round(W || 1080));
+  var s = W / 1080, t = WB_THEME;
+  var cmds = [];
+  var name0 = String(card.name || "微博用户");
+  var text = String(card.text || "").trim();
+  var rt = String(card.retweet || "").trim();
+  var verified = card.verified || "orange";
+  var timeS = String(card.time || "");
+  var source = String(card.source || "");
+  var location = String(card.location || "").trim();
+  var showStats = card.showStats !== false;
+  var imgs = (card.images || []).slice(0, 9);
+  var imgN = imgs.length;
+  var padX = 38 * s, contentW = W - 2 * padX;
+  var padTop = 34 * s, avatarD = 108 * s;
+  var headerH = location ? 150 * s : avatarD;
+  var textS = 44 * s, textLH = textS * 1.46;
+  var rtS = 39 * s, rtLH = rtS * 1.46, rtPad = 24 * s;
+  var statsH = showStats ? 104 * s : 0;
+
+  var textLines = text ? xcWrap(text, contentW, textS).lines : [];
+  var textH = textLines.length * textLH;
+  var rtLines = rt ? xcWrap(rt, contentW - 2 * rtPad, rtS).lines : [];
+  var rtTextH = rtLines.length * rtLH;
+
+  /* 配图几何：与卡片模板一致 —— 1 张完整、2–3 拼版、4 张 2×2 靠左、5–9 三列。 */
+  var mediaW = contentW, mediaH = 0, wGap = 9 * s;
+  var cellsImg = null, gridMode = false;
+  if (imgN === 1) {
+    var iw = Number(card.imageW) || 0, ih = Number(card.imageH) || 0;
+    var asp = (iw > 0 && ih > 0) ? iw / ih : 16 / 9;
+    mediaH = mediaW / asp;
+    if (mediaH > contentW * 2.2) { mediaH = contentW * 2.2; mediaW = mediaH * asp; }
+    cellsImg = [[0, 0, mediaW, mediaH]];
+  } else if (imgN >= 4) {
+    /* 4 张：与微博 App 一致——2×2 靠左，格宽与三列同宽（右侧空一列留白），
+     * 不把格子放大到半幅宽（那样两行就是 2×500 的巨块）。5–9 张三列铺满。 */
+    var cols = imgN === 4 ? 2 : 3;
+    var rows = Math.ceil(imgN / cols);
+    /* 格宽统一按三列算：4 张也用它，只是只排两列（右侧空一列）。 */
+    var cell = (contentW - wGap * 2) / 3;
+    mediaH = rows * cell + (rows - 1) * wGap;
+    cellsImg = [];
+    for (var g = 0; g < imgN; g++) {
+      cellsImg.push([(g % cols) * (cell + wGap), Math.floor(g / cols) * (cell + wGap), cell, cell]);
+    }
+    gridMode = true;
+  } else if (imgN > 1) {
+    /* 2–3 张：等高拼版——一排铺满内容宽，格高 = 排宽 / (张数 × 单张宽高比)。
+     * 默认按 16:9 横图估（微博多图绝大多数是横图）；没有真实尺寸时这就是近似，
+     * 真实比例在时按它算。原来写成 contentW / (2/3) 把一整排当成一张竖图扛高，
+     * 两张图能排出 1500px 的格子，卡高到离谱——这里按张数分摊宽度修掉。 */
+    var refA = (Number(card.imageW) > 0 && Number(card.imageH) > 0)
+      ? (Number(card.imageW) / Number(card.imageH)) : (16 / 9);
+    var hh = (contentW - wGap * (imgN - 1)) / (imgN * refA);
+    if (hh > contentW * 1.2) hh = contentW * 1.2;
+    mediaH = hh;
+    cellsImg = [];
+    var cwn = (contentW - wGap * (imgN - 1)) / imgN;
+    for (var m2 = 0; m2 < imgN; m2++) cellsImg.push([m2 * (cwn + wGap), 0, cwn, hh]);
+    gridMode = true;
+  }
+
+  var rtH = rt ? (rtTextH + (imgN ? 20 * s + mediaH : 0) + 2 * rtPad) : 0;
+  var gapText = textH ? 28 * s : 0, gapRt = rtH ? 22 * s : 0;
+  var gapMedia = (imgN && !rtH) ? 22 * s : 0;
+  var gapStats = showStats ? 28 * s : 0;
+  var padBottom = showStats ? 0 : 40 * s;
+  var H = Math.round(padTop + headerH + gapText + textH + gapRt + rtH
+    + gapMedia + (rtH ? 0 : mediaH) + gapStats + statsH + padBottom);
+
+  /* 背景 */
+  cmds.push({ c: "clearRect", x: 0, y: 0, w: W, h: H });
+  cmds.push({ c: "fillStyle", v: t.panel });
+  cmds.push({ c: "fillRect", x: 0, y: 0, w: W, h: H });
+
+  var x = padX, y = padTop;
+  /* 头像圆 + 兜底渐变首字 */
+  var acx = x + avatarD / 2, acy = y + avatarD / 2;
+  cmds.push({ c: "save" });
+  cmds.push({ c: "beginPath" });
+  cmds.push({ c: "arc", x: acx, y: acy, r: avatarD / 2, a0: 0, a1: Math.PI * 2 });
+  cmds.push({ c: "fillStyle", grad: ["#ffb347", "#ff8200"],
+              x0: x, y0: y, x1: x + avatarD, y1: y + avatarD });
+  cmds.push({ c: "fill" });
+  cmds.push({ c: "clip" });
+  if (card.avatar) {
+    cmds.push({ c: "drawImage", url: card.avatar, x: x, y: y, w: avatarD, h: avatarD,
+                fit: "cover", ref: card.avatarRef || "" });
+  } else {
+    cmds.push({ c: "fillStyle", v: "#ffffff" });
+    cmds.push({ c: "textAlign", v: "center" });
+    cmds.push({ c: "textBaseline", v: "middle" });
+    cmds.push({ c: "font", size: avatarD * 0.44, bold: true });
+    cmds.push({ c: "fillText", text: name0.slice(0, 1), x: acx, y: acy + 2 * s });
+  }
+  cmds.push({ c: "restore" });
+
+  /* 认证角标 */
+  if (verified !== "none") {
+    var vr = 20 * s, vx = x + avatarD - vr * 0.72, vy = y + avatarD - vr * 0.72;
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: vx, y: vy, r: vr + 3 * s, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "fillStyle", v: "#ffffff" });
+    cmds.push({ c: "fill" });
+    var vg = verified === "gold" ? ["#f02a1d", "#c40000"]
+           : verified === "blue" ? ["#35a6e8", "#1677c8"]
+           : ["#ffb400", "#ff8200"];
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "arc", x: vx, y: vy, r: vr, a0: 0, a1: Math.PI * 2 });
+    cmds.push({ c: "fillStyle", grad: vg, x0: vx - vr, y0: vy - vr, x1: vx + vr, y1: vy + vr });
+    cmds.push({ c: "fill" });
+    if (verified === "gold") {
+      cmds.push({ c: "beginPath" });
+      cmds.push({ c: "arc", x: vx, y: vy, r: vr - 1.6 * s, a0: 0, a1: Math.PI * 2 });
+      cmds.push({ c: "strokeStyle", v: "#ffd23c" });
+      cmds.push({ c: "lineWidth", v: 3.2 * s });
+      cmds.push({ c: "stroke" });
+    }
+    /* V 形 */
+    cmds.push({ c: "fillStyle", v: verified === "gold" ? "#ffe9a8" : "#ffffff" });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "moveTo", x: vx - vr * 0.57, y: vy - vr * 0.42 });
+    cmds.push({ c: "lineTo", x: vx - vr * 0.19, y: vy - vr * 0.42 });
+    cmds.push({ c: "lineTo", x: vx, y: vy + vr * 0.02 });
+    cmds.push({ c: "lineTo", x: vx + vr * 0.19, y: vy - vr * 0.42 });
+    cmds.push({ c: "lineTo", x: vx + vr * 0.57, y: vy - vr * 0.42 });
+    cmds.push({ c: "lineTo", x: vx + vr * 0.13, y: vy + vr * 0.50 });
+    cmds.push({ c: "lineTo", x: vx - vr * 0.13, y: vy + vr * 0.50 });
+    cmds.push({ c: "closePath" });
+    cmds.push({ c: "fill" });
+  }
+
+  /* 昵称 + 时间/来源 + 发布地 */
+  var tx = x + avatarD + 24 * s;
+  var nameMax = contentW - (tx - x) - 72 * s;
+  cmds.push({ c: "textAlign", v: "left" });
+  cmds.push({ c: "textBaseline", v: "middle" });
+  cmds.push({ c: "fillStyle", v: (verified === "orange" || verified === "gold") ? t.nameOrange : t.ink });
+  cmds.push({ c: "font", size: 42 * s, bold: false });
+  cmds.push({ c: "fillText", text: name0, x: tx, y: y + 31 * s, maxW: nameMax });
+  var subLine = [timeS, source ? "来自 " + source : ""].filter(function (z) { return !!z; }).join("  ");
+  cmds.push({ c: "fillStyle", v: t.sub });
+  cmds.push({ c: "font", size: 32 * s, bold: false });
+  if (subLine) cmds.push({ c: "fillText", text: subLine, x: tx, y: y + 79 * s, maxW: nameMax });
+  if (location) cmds.push({ c: "fillText", text: "发布于 " + location, x: tx, y: y + 123 * s, maxW: nameMax });
+  y += headerH;
+
+  /* 正文 */
+  function drawText(lines, size, lh, startY, color, maxW, indent) {
+    cmds.push({ c: "fillStyle", v: color });
+    cmds.push({ c: "textAlign", v: "left" });
+    cmds.push({ c: "textBaseline", v: "alphabetic" });
+    cmds.push({ c: "font", size: size, bold: false });
+    cmds.push({ c: "fillTextLines", lines: lines, x: x + (indent || 0), y: startY + size,
+                lineHeight: lh });
+  }
+  function drawMedia(topY, indent) {
+    if (!cellsImg) return;
+    var baseX = x + (indent || 0);
+    for (var ci = 0; ci < cellsImg.length && ci < imgN; ci++) {
+      var cl = cellsImg[ci];
+      cmds.push({ c: "save" });
+      xPushRR(cmds, baseX + cl[0], topY + cl[1], cl[2], cl[3], 9 * s);
+      cmds.push({ c: "clip" });
+      cmds.push({ c: "fillStyle", v: t.media });
+      cmds.push({ c: "fillRect", x: baseX + cl[0], y: topY + cl[1], w: cl[2], h: cl[3] });
+      cmds.push({ c: "drawImage", url: imgs[ci], x: baseX + cl[0], y: topY + cl[1],
+                  w: cl[2], h: cl[3], fit: gridMode ? "cover" : "contain",
+                  ref: card.imageRef || "" });
+      cmds.push({ c: "restore" });
+    }
+  }
+  if (textH) {
+    y += gapText;
+    drawText(textLines, textS, textLH, y, t.ink, contentW, 0);
+    y += textH;
+  }
+  if (rtH) {
+    y += gapRt;
+    cmds.push({ c: "fillStyle", v: t.rtBg });
+    cmds.push({ c: "fillRect", x: 0, y: y, w: W, h: rtH });
+    drawText(rtLines, rtS, rtLH, y + rtPad, t.ink, contentW, rtPad);
+    if (imgN) drawMedia(y + rtPad + rtTextH + 20 * s, rtPad);
+    y += rtH;
+  } else if (imgN) {
+    y += gapMedia;
+    drawMedia(y, 0);
+    y += mediaH;
+  }
+
+  /* 底栏：转发 / 评论 / 赞 */
+  if (showStats) {
+    y += gapStats;
+    cmds.push({ c: "strokeStyle", v: t.line });
+    cmds.push({ c: "lineWidth", v: Math.max(1, 1.4 * s) });
+    cmds.push({ c: "beginPath" });
+    cmds.push({ c: "moveTo", x: 0, y: y });
+    cmds.push({ c: "lineTo", x: W, y: y });
+    cmds.push({ c: "stroke" });
+    var stt = card.stats || {};
+    var items = [
+      { kind: "repost", label: stt.repost || "转发" },
+      { kind: "comment", label: stt.comment || "评论" },
+      { kind: "like", label: stt.like || "赞" }
+    ];
+    var midY = y + statsH / 2, iconS = 50 * s;
+    for (var di = 1; di <= 2; di++) {
+      cmds.push({ c: "strokeStyle", v: "#e3e3e3" });
+      cmds.push({ c: "lineWidth", v: Math.max(1, 1.4 * s) });
+      cmds.push({ c: "beginPath" });
+      cmds.push({ c: "moveTo", x: W * di / 3, y: midY - 23 * s });
+      cmds.push({ c: "lineTo", x: W * di / 3, y: midY + 23 * s });
+      cmds.push({ c: "stroke" });
+    }
+    cmds.push({ c: "font", size: 36 * s, bold: false });
+    for (var si = 0; si < 3; si++) {
+      var it = items[si];
+      var lw = xcTextW(String(it.label), 36 * s);
+      var groupW = iconS + 14 * s + lw;
+      var gx = W * (si + 0.5) / 3 - groupW / 2;
+      wbPushIcon(cmds, it.kind, gx + iconS / 2, midY, iconS, t.statsInk);
+      cmds.push({ c: "fillStyle", v: t.statsInk });
+      cmds.push({ c: "textAlign", v: "left" });
+      cmds.push({ c: "textBaseline", v: "middle" });
+      cmds.push({ c: "fillText", text: String(it.label), x: gx + iconS + 14 * s, y: midY + s });
+    }
+  }
+
+  return { name: name0, width: W, height: H, bg: t.panel, cmds: cmds };
+}
+
+/** 微博底栏三图标：方框斜箭头（转发）/ 三横线气泡（评论）/ 大拇指（赞）。
+ *  直接照模板 drawWbIcon 的 24×24 坐标翻译成指令流。 */
+function wbPushIcon(cmds, kind, cx, cy, size, color) {
+  cmds.push({ c: "save" });
+  cmds.push({ c: "translate", x: cx - size / 2, y: cy - size / 2 });
+  cmds.push({ c: "scale", x: size / 24, y: size / 24 });
+  cmds.push({ c: "strokeStyle", v: color });
+  cmds.push({ c: "fillStyle", v: color });
+  cmds.push({ c: "lineWidth", v: 1.95 });
+  cmds.push({ c: "lineCap", v: "round" });
+  cmds.push({ c: "lineJoin", v: "round" });
+  cmds.push({ c: "beginPath" });
+  if (kind === "repost") {
+    cmds.push({ c: "moveTo", x: 11.0, y: 4.8 });
+    cmds.push({ c: "lineTo", x: 4.7, y: 4.8 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 3.4, cpy: 4.8, x: 3.4, y: 6.1 });
+    cmds.push({ c: "lineTo", x: 3.4, y: 18.6 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 3.4, cpy: 19.9, x: 4.7, y: 19.9 });
+    cmds.push({ c: "lineTo", x: 19.3, y: 19.9 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 20.6, cpy: 19.9, x: 20.6, y: 18.6 });
+    cmds.push({ c: "lineTo", x: 20.6, y: 14.4 });
+    cmds.push({ c: "moveTo", x: 8.6, y: 16.3 });
+    cmds.push({ c: "lineTo", x: 20.6, y: 4.8 });
+    cmds.push({ c: "moveTo", x: 16.0, y: 4.8 });
+    cmds.push({ c: "lineTo", x: 20.6, y: 4.8 });
+    cmds.push({ c: "lineTo", x: 20.6, y: 9.4 });
+    cmds.push({ c: "stroke" });
+  } else if (kind === "comment") {
+    cmds.push({ c: "moveTo", x: 5.8, y: 5.6 });
+    cmds.push({ c: "lineTo", x: 18.2, y: 5.6 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 20.6, cpy: 5.6, x: 20.6, y: 8 });
+    cmds.push({ c: "lineTo", x: 20.6, y: 14.4 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 20.6, cpy: 16.8, x: 18.2, y: 16.8 });
+    cmds.push({ c: "lineTo", x: 12.8, y: 16.8 });
+    cmds.push({ c: "lineTo", x: 10.4, y: 19.9 });
+    cmds.push({ c: "lineTo", x: 8.8, y: 16.8 });
+    cmds.push({ c: "lineTo", x: 5.8, y: 16.8 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 3.4, cpy: 16.8, x: 3.4, y: 14.4 });
+    cmds.push({ c: "lineTo", x: 3.4, y: 8 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 3.4, cpy: 5.6, x: 5.8, y: 5.6 });
+    cmds.push({ c: "closePath" });
+    cmds.push({ c: "stroke" });
+    cmds.push({ c: "beginPath" });
+    var ds = [6.9, 10.7, 14.5];
+    for (var i = 0; i < ds.length; i++) {
+      cmds.push({ c: "moveTo", x: ds[i], y: 11.2 });
+      cmds.push({ c: "lineTo", x: ds[i] + 2.1, y: 11.2 });
+    }
+    cmds.push({ c: "stroke" });
+  } else {
+    cmds.push({ c: "moveTo", x: 3.8, y: 20.2 });
+    cmds.push({ c: "lineTo", x: 3.8, y: 11.4 });
+    cmds.push({ c: "lineTo", x: 7.4, y: 11.4 });
+    cmds.push({ c: "lineTo", x: 7.4, y: 20.2 });
+    cmds.push({ c: "closePath" });
+    cmds.push({ c: "moveTo", x: 7.4, y: 20.2 });
+    cmds.push({ c: "lineTo", x: 17.4, y: 20.2 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 19.2, cpy: 20.2, x: 19.5, y: 18.4 });
+    cmds.push({ c: "lineTo", x: 20.5, y: 13.2 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 20.7, cpy: 11.2, x: 18.8, y: 11.2 });
+    cmds.push({ c: "lineTo", x: 13.9, y: 11.2 });
+    cmds.push({ c: "lineTo", x: 14.9, y: 6.6 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 15.1, cpy: 4.5, x: 13.1, y: 4.4 });
+    cmds.push({ c: "quadraticCurveTo", cpx: 12, cpy: 4.4, x: 11.5, y: 5.6 });
+    cmds.push({ c: "lineTo", x: 7.4, y: 12.4 });
+    cmds.push({ c: "stroke" });
+  }
+  cmds.push({ c: "restore" });
+}
+
+/* ---------------- 微博面板 ---------------- */
+
+/** 微博解析面板：act.go 未开时给入口提示；开了就按 ctx 里有没有 wbmeta 分阶段。 */
+function weiboPanel(ctx, act, query) {
+  act = act || {};
+  var raw = trim(query);
+  var hit = wbParseId(act.id || raw);
+  var id = act.id || (hit ? hit.id : "");
+
+  if (!act.go || !id) {
+    var e0 = [];
+    if (!raw) {
+      e0.push({ text: "在输入框粘贴微博链接，或直接打微博 ID。", commit: "" });
+      e0.push({ text: "认得的写法：m.weibo.cn/status/QyKfXc9pG、weibo.com/1234567890/N7xYz12Ab、weibo.com/detail/5000000000000000。", commit: "" });
+    } else if (!id) {
+      e0.push({ text: "认不出微博 ID：", commit: "" });
+      e0.push({ text: String(raw).slice(0, 90), commit: "" });
+      e0.push({ text: "粘贴微博链接（或直接打 9–10 位短码 / 纯数字 mid）。", commit: "" });
+    } else {
+      e0.push({ text: "微博 ID " + id, commit: "" });
+      e0.push({ text: "⤓ 解析这条微博", commit: ACTION + JSON.stringify({ cmd: "weibo", go: 1, id: id }) });
+    }
+    e0.push(backCell());
+    return { type: "tabs", tabs: [{ label: "微博解析", body: { type: "grid", cols: 1, cells: e0 } }] };
+  }
+
+  /* 【重试令牌】宿主每轮把响应**追加**进 netResponses，而 findResp 永远取
+     第一条。所以「重新抓」若还叫 wbmeta，点多少次都拿回旧响应（同 P 卡的
+     xtmeta 问题）。每轮重试换新 id（wbmeta-<令牌>），令牌挂在 act.tk 上递增。 */
+  var tk = trim(act.tk) || "0";
+  var idMeta = tk === "0" ? "wbmeta" : "wbmeta-" + tk;
+  var nTk = String(Number(tk || "0") + 1);
+  var back = { cmd: "weibo", go: 1, id: id, tk: nTk };
+  var rMeta = findResp(ctx, idMeta);
+  if (!rMeta) {
+    return {
+      type: "net",
+      waiting: "正在取微博 " + id + "…",
+      requests: [{
+        id: idMeta,
+        url: "https://m.weibo.cn/statuses/show?id=" + encodeURIComponent(id),
+        method: "GET",
+        headers: wbHeaders()
+      }]
+    };
+  }
+  if (rMeta.status === 432 || rMeta.status === 403) {
+    return msgPanel(
+      "微博接口拒绝了这次请求（HTTP " + rMeta.status + "）。\n" +
+      "多半是接口限流或 UA 被挡，稍后点「↻ 重试」再试一次。",
+      back, "微博解析");
+  }
+  if (rMeta.status !== 200) return netFail(rMeta, "微博接口", back);
+
+  var jm = null;
+  try { jm = JSON.parse(rMeta.body); } catch (e) { jm = null; }
+  var wbst = jm && (jm.data || jm.status || jm);
+  if (!wbst || (!wbst.text && !wbst.user && !wbst.idstr && !wbst.mid)) {
+    return msgPanel("这条微博取不到：可能已删除、设为私密，或 ID 不对。", back, "微博解析");
+  }
+
+  var user = wbst.user || {};
+  var name = trim(user.screen_name) || "微博用户";
+  var verified = wbVerifiedType(user);
+  var text = wbStrip(wbst.text || wbst.raw_text || "");
+  var rts = wbst.retweeted_status;
+  var rtText = rts ? ("@" + (trim((rts.user || {}).screen_name) || "原博") + "：" + wbStrip(rts.text || "")) : "";
+  var pics = wbPicsOf(wbst);
+  if (!pics.length && rts) pics = wbPicsOf(rts);
+  var avatar = user.avatar_hd || user.profile_image_url || "";
+  var when = wbTime(wbst.created_at);
+  var src = wbStrip(wbst.source || "");
+  var loc = wbStrip(wbst.region_name || "").replace(/^发布于\s*/, "");
+  var stats = {
+    repost: wbNum(wbst.reposts_count),
+    comment: wbNum(wbst.comments_count),
+    like: wbNum(wbst.attitudes_count)
+  };
+
+  var cells = [];
+  cells.push({ text: "📝 " + name + (verified === "none" ? "" : (verified === "gold" ? " · 金V" : verified === "blue" ? " · 蓝V" : " · 橙V")), commit: "", span: 3 });
+  if (when) cells.push({ text: "🕒 " + when + (src ? "  " + src : "") + (loc ? "  发布于 " + loc : ""), commit: "", span: 3 });
+  if (text) cells.push({ text: text, commit: text, span: 3 });
+  if (rtText) cells.push({ text: rtText, commit: rtText, span: 3 });
+  for (var k = 0; k < pics.length; k++) {
+    cells.push({
+      imageUrl: pics[k],
+      imageRef: WB_REF,
+      imageHeight: 150,
+      span: 1,
+      text: "",
+      commit: IMGURL + JSON.stringify({
+        url: pics[k], ref: WB_REF,
+        cap: (text ? text + "\n\n" : "") + "—— " + name + "\nhttps://m.weibo.cn/detail/" + (wbst.mid || wbst.idstr || id)
+      })
+    });
+  }
+  if (pics.length) cells.push({ text: "↑ 点图发原图", commit: "", span: 3 });
+  if (stats.repost || stats.comment || stats.like) {
+    cells.push({
+      text: "转发 " + (stats.repost || "0") + "　评论 " + (stats.comment || "0") + "　赞 " + (stats.like || "0"),
+      commit: "", span: 3
+    });
+  }
+
+  /* 画成微博卡片 */
+  var wbCardSpec = wbBuildCard({
+    name: name, verified: verified, time: when, source: src, location: loc,
+    text: text, retweet: rtText, stats: stats,
+    images: pics, imageRef: WB_REF,
+    avatar: avatar, avatarRef: "https://weibo.com/",
+    imageW: 0, imageH: 0
+  }, 1080);
+  cells.push({
+    text: "🖼 画成微博卡片（" + wbCardSpec.width + "×" + wbCardSpec.height + "）",
+    commit: XCARD + JSON.stringify(wbCardSpec),
+    span: 3
+  });
+  cells.push({
+    text: "🔗 微博链接",
+    commit: "https://m.weibo.cn/detail/" + (wbst.mid || wbst.idstr || id),
+    span: 3
+  });
+  cells.push({
+    text: "↻ 重新抓一次",
+    commit: ACTION + JSON.stringify({ cmd: "weibo", go: 1, id: id, tk: nTk }),
+    span: 3
+  });
+  cells.push(backCell({ cmd: "weibo" }));
+
+  return {
+    type: "tabs",
+    tabs: [{
+      label: "微博 " + id,
+      body: { type: "grid", cols: 3, cells: cells }
+    }]
+  };
 }
