@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>梦 · 星奈 —— 桌宠预览（No.111 / 112）</title>
+<style>
+/* ============ 全页样式自带前缀 pl-，不引 style.css，不调 app.js ============ */
+*{box-sizing:border-box}
+body{
+  margin:0;padding:16px 14px 44px;background:#14121f;color:#e8e6f2;
+  font:15px/1.6 system-ui,-apple-system,"Noto Sans SC","PingFang SC",sans-serif;
+}
+h1{font-size:20px;margin:.2em 0;letter-spacing:.01em}
+h1 small{font-weight:400;font-size:13px;color:#9a95b8;margin-left:6px}
+p.pl-sub{color:#9a95b8;font-size:13px;margin:.4em 0}
+p.pl-sub code{color:#8ab4ff;background:#26233b;border-radius:6px;padding:1px 6px;font-size:12px}
+#boot{margin-top:8px;padding:6px 10px;border-radius:8px;font:12px ui-monospace,monospace;
+  background:#1b1829;border:1px solid #322e4a;color:#8f8bab;white-space:pre-wrap}
+
+/* ---- 标签页 ---- */
+.pl-tabs{display:flex;gap:8px;margin-top:12px}
+.pl-tabs button{
+  flex:1;padding:9px 12px;font-size:14px;border-radius:11px;background:#221f33;
+  border:1px solid #3c3854;color:#cfcbe4;cursor:pointer;
+}
+.pl-tabs button.on{background:#3a3564;border-color:#6b5fc0;color:#fff;font-weight:600}
+
+/* ---- 舞台 ---- */
+.pl-stage{
+  position:relative;height:560px;margin-top:14px;border-radius:14px;overflow:hidden;
+  border:1px solid #322e4a;background:#1b1927;
+}
+.pl-stage-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+  opacity:.85;filter:saturate(1.1);z-index:0}
+.pl-stage-veil{position:absolute;inset:0;z-index:1;
+  background:radial-gradient(circle at 50% 42%,rgba(42,39,64,.18),rgba(27,25,39,.55) 72%)}
+#pet-cv{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);
+  width:512px;height:512px;z-index:2;filter:drop-shadow(0 6px 12px rgba(0,0,0,.55))}
+@media(max-width:560px){#pet-cv{width:min(512px,86vw);height:min(512px,86vw)}}
+#floor{position:absolute;left:50%;bottom:12px;width:230px;height:44px;transform:translateX(-50%);
+  border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.5),transparent 72%);z-index:2}
+#pet-kb-cv{position:absolute;left:0;top:0;width:160px;height:160px;z-index:4;pointer-events:none;filter:drop-shadow(0 4px 8px rgba(0,0,0,.45))}
+
+/* ---- 按钮/开关 ---- */
+.pl-outfit-lab{font-size:12px;color:#8f8bab}
+.pl-btn.lock{opacity:.42;border-style:dashed;cursor:not-allowed}
+.pl-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+.pl-btn{background:#26233a;border:1px solid #3c3854;color:#ddd9ef;border-radius:9px;
+  padding:7px 13px;font-size:13px;cursor:pointer}
+.pl-btn:active{background:#3a3654}
+.pl-btn.on{background:#3a3564;border-color:#6b5fc0;color:#fff}
+.pl-btn small{color:#8d89a6;font-size:10px}
+.pl-sw{display:flex;align-items:center;gap:8px;background:#1d1a2c;border:1px solid #322e4a;
+  border-radius:12px;padding:7px 12px;font-size:13px;cursor:pointer;user-select:none}
+.pl-sw input{accent-color:#8ab4ff;width:18px;height:18px}
+#line{margin-top:10px;background:#1d1a2c;border:1px solid #322e4a;border-radius:10px;
+  padding:9px 13px;font-size:13px;color:#cfcbe4;min-height:1.4em}
+
+/* ---- 成长面板 ---- */
+.pl-growth{margin-top:12px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:10px 12px}
+.pl-grow-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.pl-lab{font-size:12px;color:#9a95b8;min-width:46px}
+.pl-bar{flex:1;min-width:120px;height:12px;background:#26233a;border-radius:8px;overflow:hidden}
+.pl-bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd66c,#ffb84d);transition:width .3s ease}
+.pl-bar>i.aff{background:linear-gradient(90deg,#ff8fb0,#ff5f8f)}
+.pl-val{font-family:ui-monospace,monospace;font-size:12px;color:#cfcbe4;min-width:96px;text-align:right}
+#g-info{font-size:12px;color:#8f8bab;font-family:ui-monospace,monospace;margin:6px 0 8px;white-space:pre-wrap}
+.pl-growth input[type=text]{flex:1;min-width:120px;background:#26233a;border:1px solid #3c3854;
+  color:#ddd9ef;border-radius:8px;padding:6px 9px;font-size:13px}
+.pl-growth input[type=range]{flex:1;min-width:120px;accent-color:#8ab4ff}
+.pl-growth .pl-btn{padding:5px 10px;font-size:12px}
+
+/* ---- HUD ---- */
+#hud{margin-top:12px;background:#1d1a2c;border:1px solid #322e4a;border-radius:10px;
+  padding:9px 13px;font-family:ui-monospace,monospace;font-size:12px;color:#9d99b8;white-space:pre-wrap}
+
+/* ---- 说明卡片 ---- */
+.pl-card{margin-top:12px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;
+  padding:10px 14px;font-size:13px}
+.pl-card>b{display:block;margin-bottom:6px;color:#cfcbe4;font-size:13px}
+.pl-act-row{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;padding:3px 0;
+  border-bottom:1px dashed #2a2740;font-size:12px;color:#9a95b8}
+.pl-act-row:last-child{border-bottom:0}
+.pl-act-row b{color:#cfcbe4;font-size:12px;min-width:118px}
+.pl-act-row code{color:#8ab4ff;background:#26233b;border-radius:5px;padding:0 5px}
+
+/* ============ 自建键盘（完全自带，不依赖站点 buildKeyboard） ============ */
+.pl-kb-out{width:100%;min-height:62px;resize:vertical;margin:8px 0 12px;padding:10px 12px;
+  border:1px solid #3c3854;border-radius:12px;background:#26233a;color:#ddd9ef;
+  font-size:16px;font-family:inherit}
+.pl-kb-panel{position:relative;max-width:430px;margin:0 auto;border-radius:16px;
+  overflow:hidden;box-shadow:0 12px 48px rgba(0,0,0,.5)}
+.pl-kb-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0}
+.pl-kb-bar{position:relative;z-index:2;height:32px;display:flex;align-items:center;
+  justify-content:space-between;padding:0 12px;font-size:11px;color:#2b4a72}
+.pl-kb{position:relative;z-index:2;padding-bottom:6px;background:transparent;
+  border-radius:16px}
+.pl-kb-row{display:flex;flex-wrap:nowrap;padding:3px}
+.pl-k{position:relative;height:50px;margin:3px;flex:1 1 0;min-width:0;
+  display:flex;align-items:center;justify-content:center;
+  border-radius:12px;cursor:pointer;user-select:none;-webkit-user-select:none;
+  -webkit-touch-callout:none;touch-action:manipulation;
+  color:#24486e;font-size:18px;line-height:1;
+  background:linear-gradient(155deg,rgba(255,255,255,.5),rgba(255,255,255,.5) 55%,rgba(209,209,209,.5));
+  box-shadow:0 4px 8px rgba(0,0,0,.22);transition:transform .08s;
+  opacity:.62}
+.pl-k:active{transform:translateY(1px)}
+.pl-k.func{font-size:14px;font-weight:700;color:#1f4066;
+  background:linear-gradient(155deg,rgba(217,234,249,.78),rgba(217,234,249,.78) 55%,rgba(184,206,228,.78))}
+.pl-k.accent{color:#fff;background:linear-gradient(155deg,#4a6f93,#33587f 55%,#2b4a72)}
+.pl-k.space{font-size:13px}
+.pl-k.space span.talking{font-size:10px;line-height:1.25;white-space:normal;text-align:center;padding:0 6px;max-height:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.pl-k img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:0;
+  pointer-events:none;border-radius:inherit}
+.pl-k span{position:relative;z-index:1}
+@media(max-width:560px){.pl-k{height:44px;margin:2px;font-size:16px}}
+</style>
+</head>
+<body>
+
+<h1>梦 · 星奈 <small>两只人物桌宠的实机预览 · No.111 / No.112</small></h1>
+<p class="pl-sub">
+  这一页<b>自己带全部样式和键盘</b>，只从 <code>assets/live/pet_lab.js</code> 读数据、从
+  <code>assets/live/*.webp</code> 读图集，不引 <code>style.css</code>、不调 <code>assets/app.js</code>。
+  帧格 512 原尺寸，画布 1:1 不缩。
+</p>
+<div id="boot">初始化…</div>
+
+<div class="pl-tabs" id="tabs"></div>
+
+<div class="pl-stage" id="stage">
+  <img class="pl-stage-bg" id="stage-bg" src="" alt="" style="display:none">
+  <div class="pl-stage-veil"></div>
+  <div id="floor"></div>
+  <canvas id="pet-cv" width="512" height="512"></canvas>
+</div>
+
+<div class="pl-row" id="outfits"></div>
+<div class="pl-row" id="acts"></div>
+
+<div class="pl-row">
+  <label class="pl-sw"><input type="checkbox" id="opt-auto" checked> 自动节奏</label>
+  <label class="pl-sw"><input type="checkbox" id="opt-speak" checked> 动作带台词</label>
+  <label class="pl-sw">性格 <select id="pers-sel" style="background:#221f33;color:#e8e6f2;border:1px solid #322e4a;border-radius:8px;padding:4px 8px;font-size:13px"></select></label>
+</div>
+
+<div class="pl-row">
+  <button class="pl-btn" id="btn-feed">🍬 投喂</button>
+  <button class="pl-btn" id="btn-state">🔎 状态台词</button>
+  <button class="pl-btn" id="btn-say">💬 说一句</button>
+  <button class="pl-btn" id="btn-rel">👋 看关系台词</button>
+  <button class="pl-btn" id="btn-pat">✋ 摸头</button>
+</div>
+<div id="line">—</div>
+
+<div class="pl-growth">
+  <div class="pl-grow-row">
+    <span class="pl-lab">饱食度</span>
+    <div class="pl-bar"><i id="bar-sat"></i></div>
+    <span class="pl-val" id="sat-v">0%</span>
+  </div>
+  <div class="pl-grow-row">
+    <span class="pl-lab">好感度</span>
+    <div class="pl-bar"><i id="bar-aff" class="aff"></i></div>
+    <span class="pl-val" id="aff-v">0.300 · new</span>
+  </div>
+  <div id="g-info">—</div>
+  <div class="pl-grow-row">
+    <span class="pl-lab">帧速</span>
+    <input id="speed" type="range" min="0.15" max="2" step="0.05" value="0.45">
+    <span class="pl-val" id="speed-v">0.45×</span>
+  </div>
+  <div class="pl-grow-row">
+    <input id="type-box" type="text" placeholder="在这儿随便打点字…">
+    <button class="pl-btn" id="btn-type">⌨️ 计入</button>
+    <button class="pl-btn" id="btn-type100">+100</button>
+    <button class="pl-btn" id="btn-type500">+500</button>
+    <button class="pl-btn" id="btn-type1000">+1000</button>
+    <button class="pl-btn" id="btn-reset">↺ 清空存档</button>
+  </div>
+</div>
+
+<div class="pl-row" id="bg-row" style="display:none">
+  <label class="pl-sw">互动背景 <select id="bg-sel" style="background:#221f33;color:#e8e6f2;border:1px solid #322e4a;border-radius:8px;padding:4px 8px;font-size:13px"></select></label>
+</div>
+<div id="hud">载入中…</div>
+
+<div class="pl-card" id="kb-card">
+  <b>虚拟键盘（点键 ⇢ 桌宠计入字数、播 TYPING，2.6 秒后回待机）</b>
+  <textarea class="pl-kb-out" id="kb-out" rows="2" placeholder="在这里试打…"></textarea>
+  <div class="pl-kb-panel" id="kb-panel">
+    <canvas id="pet-kb-cv" width="512" height="512"></canvas>
+    <img class="pl-kb-bg" id="kb-bg" src="backgrounds/bg-rem.webp" alt="">
+    <div class="pl-kb-bar">
+      <span>雷姆 · 键帽配色</span>
+      <span>点键计入字数</span>
+    </div>
+    <div class="pl-kb" id="kb"></div>
+  </div>
+  <p class="pl-sub" style="margin:8px 0 0">
+    键盘是本页自写的（不是站点 <code>assets/app.js</code> 那套）：4 排 33 键，背景图
+    <code>backgrounds/bg-rem.webp</code> + 配色 + 键帽图 <code>keycaps/rem/</code>，全走相对路径，file:// 也能加载。
+  </p>
+</div>
+
+<div class="pl-card" id="actions-card">
+  <b>动作表（从 manifest 读，不写死）</b>
+  <div id="act-table"></div>
+</div>
+
+<script src="assets/live/pet_lab.js"></script>
+<script>
+(function(){
+"use strict";
+
+/* ---------- 0. 启动自检 ---------- */
+var bootEl = document.getElementById("boot");
+function boot(msg, bad){
+  bootEl.textContent = msg;
+  bootEl.style.color = bad ? "#ff9b9b" : "#8f8bab";
+}
+
+var LAB = window.PET_LAB;
+if(!LAB || !Object.keys(LAB).length){
+  boot("❌ 没读到 window.PET_LAB —— assets/live/pet_lab.js 没加载成功（检查文件路径，或换 http:// 打开）", true);
+  return;
+}
+var IDS = Object.keys(LAB);
+boot("✓ pet_lab.js 已读：" + IDS.length + " 套（" + IDS.join(", ") + "）");
+
+/* ---------- 1. 全局 ---------- */
+var cv = document.getElementById("pet-cv");
+var ctx = cv.getContext("2d");
+var SPEED = 0.45;
+var S = null;
+var recent = [];
+
+/* ---------- 2. 帧播放器 ---------- */
+function Pet(manifest, atlasSrc){
+  this.anims = manifest.animations || {};
+  this.img = new Image();
+  this.loaded = false;
+  this.failed = false;
+  var self = this;
+  this.img.onload = function(){ self.loaded = true; };
+  this.img.onerror = function(){ self.failed = true; };
+  this.img.src = atlasSrc;
+  this.frames = null; this.i = 0; this.t = 0; this.loop = true; this.done = false;
+  this.anim = null;
+}
+Pet.prototype.play = function(name, loop){
+  var a = this.anims[name];
+  if(!a || !a.frames || !a.frames.length) return false;
+  this.anim = name;
+  this.frames = a.frames;
+  this.loop = (loop === undefined) ? !!a.loop : !!loop;
+  this.i = 0; this.t = 0; this.done = false;
+  return true;
+};
+Pet.prototype.tick = function(dt){
+  if(!this.frames || !this.frames.length) return;
+  var f = this.frames[this.i];
+  var ms = (f && f[4]) || 100;
+  this.t += dt;
+  var guard = 0;
+  while(this.t >= ms && guard++ < 60){
+    this.t -= ms;
+    this.i++;
+    if(this.i >= this.frames.length){
+      if(this.loop) this.i = 0;
+      else { this.i = this.frames.length - 1; this.done = true; break; }
+    }
+    f = this.frames[this.i];
+    ms = (f && f[4]) || 100;
+  }
+};
+Pet.prototype.draw = function(c){
+  if(!this.loaded || !this.frames) return;
+  var f = this.frames[this.i];
+  if(!f) return;
+  c.clearRect(0, 0, cv.width, cv.height);
+  c.imageSmoothingEnabled = true;
+  c.drawImage(this.img, f[0], f[1], f[2], f[3], 0, 0, cv.width, cv.height);
+};
+
+/* ---------- 3. 存档 ---------- */
+function dayStr(){
+  var d = new Date();
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+function loadGS(id, G){
+  var g = null;
+  try{ g = JSON.parse(localStorage.getItem("petlab_v2_" + id) || "null"); }catch(e){ g = null; }
+  if(!g || typeof g !== "object"){
+    g = { day: dayStr(), todayChars: 0, total: 0, fills: 0, lastFill: 0 };
+  }
+  if(g.day !== dayStr()){ g.day = dayStr(); g.todayChars = 0; g.fills = 0; g.lastFill = 0; }
+  if(typeof g.affinity !== "number") g.affinity = (G && G.affinityStart) || 0.3;
+  if(typeof g.mood !== "number") g.mood = 0.62;
+  if(typeof g.energy !== "number") g.energy = 0.78;
+  if(typeof g.boredom !== "number") g.boredom = 0.28;
+  if(typeof g.annoyance !== "number") g.annoyance = 0.04;
+  if(typeof g.pokes !== "number") g.pokes = 0;
+  if(typeof g.pats !== "number") g.pats = 0;
+  if(typeof g.feeds !== "number") g.feeds = 0;
+  return g;
+}
+function saveGS(){
+  if(!S) return;
+  try{ localStorage.setItem("petlab_v2_" + S.id, JSON.stringify(S.gs)); }catch(e){}
+}
+
+/* ---------- 4. 会话 ---------- */
+function clamp(v, lo, hi){ return v < lo ? lo : (v > hi ? hi : v); }
+function tierOf(aff){ return aff >= 0.76 ? "close" : (aff >= 0.56 ? "familiar" : "new"); }
+function stateOf(g){
+  if(g.energy < 0.30) return "tired";
+  if(g.annoyance >= 0.34) return "annoyed";
+  if(g.boredom >= 0.70) return "restless";
+  if(g.mood >= 0.78 && g.affinity >= 0.58) return "cheerful";
+  if(g.affinity >= 0.76) return "affectionate";
+  return "steady";
+}
+
+function open(id){
+  var data = LAB[id];
+  if(!data){ boot("❌ 没有 No." + id, true); return; }
+  var man = data.manifest;
+  augmentOutfitActions(man);
+  var acts = man.actions || {};
+  var pers = (data.interact && data.interact.personalities && data.interact.personalities[0]) || "standard";
+
+  var def = null, minPri = 1e9;
+  for(var k in acts){
+    if(acts[k].pri < minPri){ minPri = acts[k].pri; def = k; }
+  }
+  if(!def) def = Object.keys(acts)[0];
+
+  /* 衣服：今天手动选过就沿用；否则按日期 + 好感解锁情况自动挑 */
+  var have = {};
+  for(var ok in acts){ var oo = outfitOfAnim(acts[ok].anim); if(oo) have[oo] = 1; }
+  var ofit = "", saved = "", savedDay = "";
+  try{
+    saved = localStorage.getItem("petlab_outfit_" + id) || "";
+    savedDay = localStorage.getItem("petlab_outfitday_" + id) || "";
+  }catch(e){}
+  var pickList = OUTFITS.filter(function(o){ return have[o.key]; });
+  if(saved && have[saved] && savedDay === dayStr()){
+    var need = needOf(saved);
+    if(!need || (gs.affinity >= need)) ofit = saved;
+  }
+  if(!ofit) ofit = dateOutfitPick(pickList);
+  if(!ofit) ofit = outfitOfAnim((acts[def] || {}).anim);
+  if(ofit) def = defaultForOutfit(acts, ofit);
+
+  var atlas = "assets/live/" + (data.atlas || man.imagePath || "");
+  var pet = new Pet(man, atlas);
+  var G = data.growth || {};
+  var gs = loadGS(id, G);
+  recent = [];
+
+  S = { id:id, data:data, MAN:man, ACT:acts, DLG:data.dialog || {}, G:G, gs:gs,
+        pet:pet, PERS:pers, DEFAULT:def, cur:def, curStart:performance.now(), atlas:atlas,
+        outfit:ofit, unlockedSet:unlockedKeys(gs.affinity), dayTag:dayStr() };
+
+  pet.play(acts[def].anim, true);
+  setupBg(data);
+  if(S) S.bgSig = bgSigOf();
+
+  var tb = document.querySelectorAll("#tabs button");
+  for(var i = 0; i < tb.length; i++) tb[i].classList.toggle("on", tb[i].dataset.id === id);
+
+  buildPersSel();
+  buildOutfitBar();
+  buildActButtons();
+  buildActTable();
+  renderGrowth();
+  document.getElementById("line").textContent = "—";
+}
+
+/* ---------- 4b. 换装：一次只穿一套，动作不串台 ---------- */
+var OUTFITS = [
+  { key:"daily",  label:"日常白纱裙", need:0     },
+  { key:"pajama", label:"小猫睡衣",   need:0.45 },
+  { key:"gothic", label:"哥特蕾丝",   need:0.60 },
+  { key:"outing", label:"出门洋装",   need:0.78 }
+];
+function needOf(key){
+  for(var i = 0; i < OUTFITS.length; i++) if(OUTFITS[i].key === key) return OUTFITS[i].need || 0;
+  return 0;
+}
+function labelOf(key){
+  for(var i = 0; i < OUTFITS.length; i++) if(OUTFITS[i].key === key) return OUTFITS[i].label;
+  return key;
+}
+function unlockedKeys(aff){
+  var out = [];
+  for(var i = 0; i < OUTFITS.length; i++) if(aff >= (OUTFITS[i].need || 0)) out.push(OUTFITS[i].key);
+  return out;
+}
+/* 按日期选：周末穿洋装（解锁的话）；平日 日常/睡衣/哥特 按日号轮换 */
+function dateOutfitPick(list){
+  if(!S || !list || !list.length) return "";
+  var aff = S.gs.affinity, ok = {}, i;
+  for(i = 0; i < list.length; i++) if(aff >= (list[i].need || 0)) ok[list[i].key] = 1;
+  var d = new Date(), wd = d.getDay(), want;
+  if(wd === 0 || wd === 6){
+    want = "outing";
+  }else{
+    var rot = ["daily", "pajama", "gothic"];
+    want = rot[d.getDate() % rot.length];
+  }
+  if(ok[want]) return want;
+  if(ok["daily"]) return "daily";
+  for(var j = 0; j < list.length; j++) if(ok[list[j].key]) return list[j].key;
+  return "";
+}
+function unlocked(list, key){
+  var need = needOf(key);
+  return !need || (S.gs.affinity >= need);
+}
+function outfitOfAnim(anim){
+  anim = anim || "";
+  for(var i = 0; i < OUTFITS.length; i++){
+    var k = OUTFITS[i].key;
+    if(anim.indexOf(k + "_") === 0 || anim.indexOf("o134_" + k + "_") === 0) return k;
+  }
+  return "";
+}
+function outfitOfAct(name){
+  if(!S) return "";
+  var a = S.ACT[name];
+  return a ? outfitOfAnim(a.anim) : "";
+}
+function outfitsInPack(){
+  if(!S) return [];
+  var seen = {};
+  for(var k in S.ACT){ var o = outfitOfAct(k); if(o) seen[o] = 1; }
+  return OUTFITS.filter(function(o){ return seen[o.key]; });
+}
+function actInOutfit(name){
+  if(!S) return false;
+  if(!S.outfit) return true;                     /* 星奈这种没有分套的包：不限制 */
+  return outfitOfAct(name) === S.outfit;
+}
+function defaultForOutfit(acts, outfit){
+  var def = null, minPri = 1e9;
+  for(var k in acts){
+    if(outfit && outfitOfAnim(acts[k].anim) !== outfit) continue;
+    if(acts[k].pri < minPri){ minPri = acts[k].pri; def = k; }
+  }
+  return def || Object.keys(acts)[0];
+}
+/* 只补衣服内部的“反应类”动作（打字/挥手/害羞/高兴/犯困/走路），数据仍从 manifest 的 animations 里来 */
+var REACT_PRI = { typing:31, sleepy:20, doze:20, walk:25, wave:40, shy:45, happy:60 };
+function augmentOutfitActions(man){
+  var acts = man.actions || (man.actions = {});
+  var anims = man.animations || {};
+  var used = {}, k;
+  for(k in acts) used[acts[k].anim] = 1;
+  for(var a in anims){
+    if(used[a]) continue;
+    var m = /^(?:o134_)?(daily|gothic|pajama|outing)_(.+)$/.exec(a);
+    if(!m) continue;
+    var ofit = m[1], rest = m[2], kind = "";
+    for(var t in REACT_PRI){ if(rest.indexOf(t) === 0){ kind = t; break; } }
+    if(!kind) continue;
+    var key = rest.toUpperCase() + "_" + ofit.toUpperCase();
+    if(acts[key]) key = ofit.toUpperCase() + "_" + rest.toUpperCase();
+    if(acts[key]) continue;
+    acts[key] = { anim:a, dur:0, pri:REACT_PRI[kind], inter:true, desc:rest + "（" + ofit + "）" };
+  }
+}
+function happyAct(){
+  if(!S) return "HAPPY";
+  for(var k in S.ACT){ if(actInOutfit(k) && /happy/i.test(S.ACT[k].anim || "")) return k; }
+  return S.ACT["HAPPY"] ? "HAPPY" : S.DEFAULT;
+}
+function patAct(){
+  if(!S) return "HAPPY";
+  for(var k in S.ACT){
+    if(actInOutfit(k) && /pat|head|hair|brush/i.test(S.ACT[k].anim || "")) return k;
+  }
+  return happyAct();
+}
+function setOutfit(outfit){
+  if(!S || outfit === S.outfit) return;
+  if(!unlocked(null, outfit)){
+    setSpaceLine("好感 " + needOf(outfit).toFixed(2) + " 才解锁" );
+    return;
+  }
+  S.outfit = outfit;
+  S.DEFAULT = defaultForOutfit(S.ACT, outfit);
+  S.cur = S.DEFAULT;
+  S.busyUntil = 0;
+  S.pet.play(S.ACT[S.DEFAULT].anim, true);
+  try{
+    localStorage.setItem("petlab_outfit_" + S.id, outfit);
+    localStorage.setItem("petlab_outfitday_" + S.id, dayStr());
+  }catch(e){}
+  buildOutfitBar(); buildActButtons(); buildActTable();
+  if(!say("outfit", "switch", true)) say("idle", "idle", true);
+}
+function buildOutfitBar(){
+  var box = document.getElementById("outfits");
+  if(!box) return;
+  box.textContent = "";
+  if(!S) return;
+  var list = outfitsInPack();
+  if(list.length < 2){ box.style.display = "none"; return; }
+  box.style.display = "flex";
+  var lab = document.createElement("span");
+  lab.className = "pl-outfit-lab";
+  lab.textContent = "衣服";
+  box.appendChild(lab);
+  list.forEach(function(o){
+    var ok = unlocked(null, o.key);
+    var b = document.createElement("button");
+    b.className = "pl-btn" + (o.key === S.outfit ? " on" : "") + (ok ? "" : " lock");
+    b.textContent = o.label + (ok ? "" : " · 好感 " + (o.need || 0).toFixed(2));
+    if(!ok) b.disabled = true;
+    b.addEventListener("click", function(){ setOutfit(o.key); });
+    box.appendChild(b);
+  });
+}
+
+/* ---------- 5. 状态机 ---------- */
+function canStart(name){
+  if(!S) return false;
+  if(!actInOutfit(name)) return false;            /* 别的衣服的动作不接 */
+  if(!S.cur) return true;
+  if(name === S.cur) return false;
+  var na = S.ACT[name], ca = S.ACT[S.cur];
+  if(!na || !ca) return true;
+  if(ca.inter === false) return false;
+  return (na.pri || 0) >= (ca.pri || 0);
+}
+function backToDefault(){
+  if(!S) return;
+  S.cur = S.DEFAULT;
+  S.busyUntil = 0;
+  S.pet.play(S.ACT[S.DEFAULT].anim, true);
+}
+function animMs(animName){
+  var an = (S.MAN.animations || {})[animName];
+  if(!an || !an.frames) return 800;
+  var t = 0;
+  for(var i = 0; i < an.frames.length; i++) t += (an.frames[i][4] || 100);
+  return Math.max(400, t);
+}
+function busy(){
+  if(!S) return false;
+  return S.cur !== S.DEFAULT && performance.now() < S.busyUntil;
+}
+function play(name, force){
+  if(!S) return false;
+  var a = S.ACT[name];
+  if(!a) return false;
+  if(!actInOutfit(name)) return false;            /* 换装：不串台 */
+  if(busy() && !force) return false;          /* 动作正在播：等它演完（手动点击才打断） */
+  if(!force && !canStart(name)) return false;
+  if(name === S.cur && S.cur !== S.DEFAULT) return false;
+  var ms = animMs(a.anim);
+  if(a.dur > 0) ms = Math.min(ms, a.dur);
+  S.pet.play(a.anim, false);                  /* 只播一遍，不夹循环 */
+  S.cur = name; S.curStart = performance.now();
+  S.busyUntil = performance.now() + ms;
+  return true;
+}
+
+/* ---------- 6. 台词 ---------- */
+var PERS_NAME = { standard:"标准", sharp:"锋利", gentle:"温柔", community:"同人" };
+function buildPersSel(){
+  var sel = document.getElementById("pers-sel");
+  if(!sel || !S) return;
+  var list = (S.data.interact && S.data.interact.personalities) || ["standard"];
+  sel.textContent = "";
+  list.forEach(function(p){
+    var o = document.createElement("option");
+    o.value = p; o.textContent = PERS_NAME[p] || p;
+    sel.appendChild(o);
+  });
+  if(list.indexOf(S.PERS) < 0) S.PERS = list[0];
+  sel.value = S.PERS;
+  sel.onchange = function(){ S.PERS = sel.value; say("idle", "idle", true); };
+}
+
+function pickLine(arr){
+  if(!arr || !arr.length) return "";
+  var pool = [], i;
+  for(i = 0; i < arr.length; i++) if(recent.indexOf(arr[i]) < 0) pool.push(arr[i]);
+  if(!pool.length){
+    for(i = 0; i < arr.length; i++) if(arr[i] !== recent[recent.length - 1]) pool.push(arr[i]);
+  }
+  if(!pool.length) pool = arr;
+  var s = pool[Math.floor(Math.random() * pool.length)];
+  recent.push(s);
+  if(recent.length > 12) recent.shift();
+  return s;
+}
+function say(scene, key, force){
+  if(!S) return false;
+  if(!force && !document.getElementById("opt-speak").checked) return false;
+  var d = S.DLG[scene];
+  if(!d || !d[key]) return false;
+  var byPers = d[key];
+  var arr = byPers[S.PERS] || byPers[Object.keys(byPers)[0]];
+  if(!arr || !arr.length) return false;
+  var s = pickLine(arr);
+  S.lastLine = s;
+  setSpaceLine(s);
+  document.getElementById("line").textContent = scene + "/" + key + " —— " + s;
+  return true;
+}
+
+/* ---------- 7. 成长 ---------- */
+/* 好感只认「饱食度」：一天把格子填满，算 1 天；天天填满 → 14 天满好感。
+   每成功填一格（fills++）就解个锁。低强度（一天只填 1 格）自然拖到约一个月。 */
+var AFF_FULL_DAYS = 14;
+function affPerFill(){
+  var G = (S && S.G) || {};
+  var span = (G.affinityMax || 1) - (G.affinityStart || 0.3);
+  if(!(span > 0)) span = 0.7;
+  var perDay = Math.max(1, G.fillsPerDay || 1);
+  return span / AFF_FULL_DAYS / perDay;
+}
+function addChars(n){
+  if(!S || !(n > 0)) return;
+  var g = S.gs, G = S.G;
+  var need = G.charsPerFill || 1000;
+  var before = Math.floor(g.todayChars / need);
+  g.todayChars += n;
+  g.total += n;
+  var after = Math.floor(g.todayChars / need);
+  for(var i = before; i < after; i++){
+    var now = Date.now();
+    if(g.fills < (G.fillsPerDay || 1) && (now - g.lastFill) >= (G.cooldownMs || 0)){
+      g.fills++;
+      g.lastFill = now;
+      g.affinity = Math.min(G.affinityMax || 1, g.affinity + affPerFill());   /* 吃一格 → 涨一点好感 */
+      say("daily", "lines", true);
+      play("HAPPY", true);
+    }else{
+      say("state", "restless", true);
+    }
+  }
+  saveGS(); renderGrowth();
+}
+function checkBgUnlock(){
+  if(!S || !bgList.length) return false;
+  var sig = bgSigOf();
+  if(sig === S.bgSig) return false;
+  S.bgSig = sig;
+  buildBgSelect();
+  if(!say("bg", "unlock", true)) setSpaceLine("新背景解锁了");
+  return true;
+}
+function renderGrowth(){
+  if(!S) return;
+  /* 好感过线 → 新衣服解锁，在空格键上说一句并重画衣服栏 */
+  if(S.unlockedSet){
+    var now = unlockedKeys(S.gs.affinity), fresh = [];
+    for(var ui = 0; ui < now.length; ui++) if(S.unlockedSet.indexOf(now[ui]) < 0) fresh.push(now[ui]);
+    if(fresh.length){
+      S.unlockedSet = now;
+      buildOutfitBar();
+      var names = [];
+      for(var fi = 0; fi < fresh.length; fi++) names.push(labelOf(fresh[fi]));
+      var bgNew = checkBgUnlock();
+      S.unlockNames = names;
+      if(!say("outfit", "unlock", true)) setSpaceLine(names.join("、") + " 解锁了");
+    }else{
+      checkBgUnlock();
+    }
+  }
+  var g = S.gs, G = S.G;
+  var need = G.charsPerFill || 1000;
+  var perDay = Math.max(1, G.fillsPerDay || 1);
+  var prog = g.todayChars % need;
+  var pct = Math.min(100, prog / need * 100);
+  document.getElementById("bar-sat").style.width = pct.toFixed(1) + "%";
+  document.getElementById("sat-v").textContent = Math.round(pct) + "%";
+
+  var aff = clamp(g.affinity, 0, 1);
+  document.getElementById("bar-aff").style.width = (aff * 100).toFixed(1) + "%";
+  document.getElementById("aff-v").textContent = aff.toFixed(3) + " · " + tierOf(aff);
+
+  var fullDays = (G.affinityMax || 1) > g.affinity
+      ? ((G.affinityMax || 1) - g.affinity) / (affPerFill() * perDay) : 0;
+  document.getElementById("g-info").textContent = [
+    "今日 " + g.todayChars + " 字 / 累计 " + g.total,
+    "每 " + need + " 字 = 1 格，今天 " + g.fills + "/" + perDay + " 格，冷却 " + ((G.cooldownMs || 0) / 3600000) + "h",
+    "还差 " + (need - prog) + " 字填满这一格",
+    "好感：每填满 1 格 +" + affPerFill().toFixed(4) + "，天天填满 → " + AFF_FULL_DAYS + " 天满好感",
+    "按这张表还差约 " + fullDays.toFixed(1) + " 天满"
+  ].join("\\n");
+}
+/* ---------- 8. 互动 ---------- */
+function tap(){
+  if(!S) return;
+  var g = S.gs;
+  g.boredom = clamp(g.boredom - 0.018, 0, 1);
+  g.annoyance = clamp(g.annoyance + 0.012, 0, 1);
+  g.mood = clamp(g.mood + 0.005, 0, 1);
+  g.pokes++;
+  play(happyAct(), true);
+  say("interaction", "tap", true);
+  saveGS();
+}
+function patHead(){
+  if(!S) return;
+  var g = S.gs;
+  g.mood = clamp(g.mood + 0.02, 0, 1);
+  g.boredom = clamp(g.boredom - 0.03, 0, 1);
+  g.pats++;
+  play(patAct(), true);
+  say("interaction", "head", true);
+  saveGS();
+}
+function feed(){
+  if(!S) return;
+  var g = S.gs;
+  g.mood = clamp(g.mood + 0.03, 0, 1);
+  g.feeds++;
+  play(happyAct(), true);
+  say("interaction", "food", true);
+  saveGS();
+}
+
+/* ---------- 9. 打字脉冲 ---------- */
+function typingAction(){
+  if(!S) return null;
+  for(var k in S.ACT){
+    if(actInOutfit(k) && /typing/i.test(S.ACT[k].anim || "")) return k;
+  }
+  return null;
+}
+var typingTimer = 0;
+function typingPulse(){
+  if(!S) return;
+  var t = typingAction();
+  if(t && S.cur !== t) play(t, false);
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(function(){} , 0);
+}
+
+/* ---------- 9b. 语言系统（空格键说一句） ---------- */
+var spaceTalkAt = 0;
+function spaceTalk(){
+  if(!S) return;
+  var now = performance.now();
+  if(now - spaceTalkAt < 1200) return;          /* 连按不刷屏 */
+  spaceTalkAt = now;
+  var ok = say("daily", "lines", true);
+  if(!ok) ok = say("idle", "idle", true);
+  if(!ok) ok = say("state", stateOf(S.gs), true);
+  if(ok && (S.gs.mood !== undefined)){
+    S.gs.mood = clamp(S.gs.mood + 0.002, 0, 1);  /* 陪它说话，心情微涨 */
+    saveGS(); renderGrowth();
+  }
+}
+/* ---------- 10. 自建键盘 ---------- */
+var KEYCAPS = {
+  normal: "keycaps/rem/keycap-rem.webp",
+  wide:   "keycaps/rem/keycap-rem-wide.webp",
+  accent: "keycaps/rem/keycap-rem-accent.webp",
+  space:  "keycaps/rem/keycap-rem-space.webp"
+};
+var KB_ROWS = [
+  ["q","w","e","r","t","y","u","i","o","p"],
+  ["a","s","d","f","g","h","j","k","l"],
+  [{t:"⇧", k:"shift", w:1.5, cap:"wide"}, "z","x","c","v","b","n","m",
+   {t:"⌫", k:"backspace", w:1.5, cap:"wide"}],
+  [{t:"?123", k:"symbols", w:1.6, cap:"accent"}, "，",
+   {t:"空格", k:"space", w:4, cap:"space"}, "。",
+   {t:"⏎", k:"enter", w:1.6, cap:"accent"}]
+];
+var kbBuilt = false;
+var spaceKeyLab = null;
+var spaceLineTimer = 0;
+function setSpaceLine(text){
+  if(!spaceKeyLab) return;
+  spaceKeyLab.textContent = text || "空格";
+  spaceKeyLab.classList.toggle("talking", !!text);
+  clearTimeout(spaceLineTimer);
+  if(text) spaceLineTimer = setTimeout(function(){ setSpaceLine(""); }, 4200);
+}
+/* 桌宠站位：脚底落在空格键水平 1/4 处、空格键上沿（与 App 端 EnhancePetView 同一锚点）。
+   空格键不在（键盘还没建 / 被隐藏）→ 退回面板底部中央。 */
+function placePetOnSpace(kc){
+  var panel = document.getElementById("kb-panel");
+  if(!panel || !kc) return;
+  var W = 160, H = 160;
+  var sp = spaceKeyLab && spaceKeyLab.closest ? spaceKeyLab.closest(".pl-k") : null;
+  if(sp && sp.offsetWidth > 0){
+    var pr = panel.getBoundingClientRect(), sr = sp.getBoundingClientRect();
+    if(sr.width > 0){
+      var cx = (sr.left - pr.left) + sr.width * 0.25;
+      var cy = (sr.top - pr.top);
+      kc.style.left = Math.round(cx - W / 2) + "px";
+      kc.style.top  = Math.round(cy - H) + "px";
+      return;
+    }
+  }
+  kc.style.left = Math.round(panel.clientWidth / 2 - W / 2) + "px";
+  kc.style.top  = Math.round(panel.clientHeight - H - 22) + "px";
+}
+function buildKeyboard(){
+  if(kbBuilt) return;
+  var root = document.getElementById("kb");
+  var out = document.getElementById("kb-out");
+  if(!root) return;
+  root.textContent = "";
+
+  KB_ROWS.forEach(function(row){
+    var r = document.createElement("div");
+    r.className = "pl-kb-row";
+    row.forEach(function(item){
+      var it = (typeof item === "string") ? { t:item } : item;
+      var el = document.createElement("div");
+      var cls = "pl-k";
+      if(it.k && it.k !== "space") cls += " func";
+      if(it.k === "space") cls += " space";
+      if(it.cap === "accent") cls += " accent";
+      el.className = cls;
+      if(it.w) el.style.flexGrow = String(it.w);
+
+      var img = document.createElement("img");
+      img.src = KEYCAPS[it.cap || "normal"];
+      img.alt = "";
+      img.onerror = function(){ img.style.display = "none"; };
+      el.appendChild(img);
+
+      var lab = document.createElement("span");
+      lab.textContent = it.t;
+      el.appendChild(lab);
+      if(it.k === "space"){ spaceKeyLab = lab; }
+
+      el.addEventListener("click", function(){
+        var k = it.k;
+        if(!k) out.value += it.t;
+        else if(k === "space") out.value += " ";
+        else if(k === "backspace") out.value = out.value.slice(0, -1);
+        else if(k === "enter") out.value += "\n";
+        // 字母 / 标点 / 空格 → 计数 + 打字动作；功能键不计数
+        if(k === "space"){
+          addChars(1);
+          typingPulse();
+          spaceTalk();
+          out.scrollTop = out.scrollHeight;
+        }else if(!k){
+          addChars(1);
+          typingPulse();
+          out.scrollTop = out.scrollHeight;
+        }
+      });
+      r.appendChild(el);
+    });
+    root.appendChild(r);
+  });
+  kbBuilt = true;
+}
+
+function watchBg(imgId, label){
+  var img = document.getElementById(imgId);
+  if(!img) return;
+  img.addEventListener("error", function(){
+    img.style.display = "none";
+    bootEl.textContent += "\n⚠ 背景图 " + label + "（" + img.getAttribute("src") + "）没加载到";
+  });
+}
+
+/* ---------- 11. 主循环 ---------- */
+var lastT = performance.now();
+var hudAcc = 0;
+function frame(now){
+  var dt = now - lastT;
+  lastT = now;
+  if(dt > 200) dt = 200;
+
+  if(S){
+    S.pet.tick(dt * SPEED);
+
+    if(S.cur !== S.DEFAULT && performance.now() >= S.busyUntil) backToDefault();
+
+    try{ S.pet.draw(ctx); }catch(e){ /* 画不了就留上一帧 */ }
+    try{
+      var kc = document.getElementById("pet-kb-cv");
+      if(kc){
+        var kx = kc.getContext("2d");
+        S.pet.draw(kx);
+        placePetOnSpace(kc);
+      }
+    }catch(e){}
+
+    hudAcc += dt;
+    if(hudAcc > 180){ hudAcc = 0; renderHUD(); }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function renderHUD(){
+  if(!S) return;
+  var a = S.ACT[S.cur] || {};
+  var f = (S.pet.frames && S.pet.frames[S.pet.i]) || [0,0,0,0,0];
+  var g = S.gs;
+  var atlasState = S.pet.loaded
+      ? "已载入 " + S.pet.img.naturalWidth + "×" + S.pet.img.naturalHeight
+      : (S.pet.failed ? "❌ 加载失败（" + S.atlas + "）" : "加载中…");
+  document.getElementById("hud").textContent = [
+    "主题=" + S.data.name + "（No." + S.id + "）　衣服=" + (S.outfit || "-") + "　动作=" + S.cur + "　动画=" + (a.anim || "-") +
+      "　优先级=" + (a.pri === undefined ? "-" : a.pri) + "　可打断=" + (a.inter === false ? "否" : "是"),
+    "帧=" + f.slice(0, 4).join(",") + "　单帧=" + (f[4] || 0) + "ms　帧格=[" + S.MAN.cell.join(",") + "]" +
+      "　动画数=" + Object.keys(S.MAN.animations || {}).length + "　动作数=" + Object.keys(S.ACT).length,
+    "图集=" + atlasState + "　帧速=" + SPEED.toFixed(2) + "×",
+    "状态=" + stateOf(g) + "　好感=" + g.affinity.toFixed(3) + "（" + tierOf(g.affinity) + "）" +
+      "　mood=" + g.mood.toFixed(2) + " energy=" + g.energy.toFixed(2) +
+      " boredom=" + g.boredom.toFixed(2) + " annoyance=" + g.annoyance.toFixed(2),
+    "摸头=" + g.pats + "　戳=" + g.pokes + "　投喂=" + g.feeds
+  ].join("\n");
+}
+
+/* ---------- 12. 动作按钮 / 动作表 ---------- */
+function buildActButtons(){
+  var box = document.getElementById("acts");
+  box.textContent = "";
+  if(!S) return;
+  Object.keys(S.ACT).filter(function(n){ return actInOutfit(n); }).forEach(function(name){
+    var a = S.ACT[name];
+    var b = document.createElement("button");
+    b.className = "pl-btn";
+    var tail = a.dur > 0 ? (a.dur + "ms") : "loop";
+    if(a.inter === false) tail += " · 不可打断";
+    b.innerHTML = name + " <small>" + tail + "</small>";
+    b.addEventListener("click", function(){ play(name, true); });
+    box.appendChild(b);
+  });
+}
+function buildActTable(){
+  var box = document.getElementById("act-table");
+  box.textContent = "";
+  if(!S) return;
+  Object.keys(S.ACT).filter(function(n){ return actInOutfit(n); }).forEach(function(name){
+    var a = S.ACT[name];
+    var an = (S.MAN.animations || {})[a.anim] || {};
+    var row = document.createElement("div");
+    row.className = "pl-act-row";
+    row.innerHTML = "<b>" + name + "</b><code>" + a.anim + "</code>" +
+      "<span>pri " + a.pri + " · " + (a.inter === false ? "不可打断" : "可打断") +
+      " · " + ((an.frames || []).length) + " 帧 / " +
+      (a.dur > 0 ? ("播完 " + a.dur + "ms 回 " + S.DEFAULT) : "loop") +
+      (a.desc ? " · " + a.desc : "") + "</span>";
+    box.appendChild(row);
+  });
+}
+
+/* ---------- 13. 交互绑定 ---------- */
+var downY = null, maxMove = 0;
+cv.addEventListener("pointerdown", function(e){
+  downY = e.clientY; maxMove = 0;
+  if(cv.setPointerCapture){ try{ cv.setPointerCapture(e.pointerId); }catch(err){} }
+});
+cv.addEventListener("pointermove", function(e){
+  if(downY === null) return;
+  maxMove = Math.max(maxMove, Math.abs(e.clientY - downY));
+});
+cv.addEventListener("pointerup", function(e){
+  if(downY === null) return;
+  var dy = downY - e.clientY;
+  downY = null;
+  if(dy > 40) patHead();
+  else if(maxMove < 14) tap();
+});
+cv.addEventListener("pointercancel", function(){ downY = null; });
+
+document.getElementById("btn-feed").addEventListener("click", feed);
+document.getElementById("btn-pat").addEventListener("click", patHead);
+document.getElementById("btn-state").addEventListener("click", function(){
+  if(S) say("state", stateOf(S.gs), true);
+});
+document.getElementById("btn-say").addEventListener("click", function(){
+  if(!S) return;
+  if(!say("daily", "lines", true)) say("idle", "idle", true);
+});
+document.getElementById("btn-rel").addEventListener("click", function(){
+  if(S) say("relationship", tierOf(S.gs.affinity), true);
+});
+document.getElementById("btn-type").addEventListener("click", function(){
+  var box = document.getElementById("type-box");
+  var n = (box.value || "").length;
+  if(n > 0){ addChars(n); typingPulse(); box.value = ""; }
+});
+document.getElementById("btn-type100").addEventListener("click", function(){ addChars(100); typingPulse(); });
+document.getElementById("btn-type500").addEventListener("click", function(){ addChars(500); typingPulse(); });
+document.getElementById("btn-type1000").addEventListener("click", function(){ addChars(1000); typingPulse(); });
+document.getElementById("btn-reset").addEventListener("click", function(){
+  if(!S) return;
+  try{ localStorage.removeItem("petlab_v2_" + S.id); }catch(e){}
+  S.gs = loadGS(S.id, S.G);
+  S.gs.todayChars = 0; S.gs.total = 0; S.gs.fills = 0; S.gs.lastFill = 0;
+  S.gs.affinity = S.G.affinityStart || 0.3;
+  saveGS(); renderGrowth();
+  document.getElementById("line").textContent = "—（存档已清空）";
+});
+
+var speedEl = document.getElementById("speed");
+speedEl.addEventListener("input", function(){
+  SPEED = parseFloat(speedEl.value);
+  document.getElementById("speed-v").textContent = SPEED.toFixed(2) + "×" +
+    (SPEED < 1 ? "（慢 " + (1 / SPEED).toFixed(1) + " 倍）" : "");
+});
+
+var autoTimer = 0;
+function checkDayOutfit(){
+  if(!S) return;
+  var today = dayStr();
+  if(S.dayTag === today) return;
+  S.dayTag = today;
+  var saved = "";
+  try{ saved = localStorage.getItem("petlab_outfit_" + S.id) || ""; }catch(e){}
+  if(saved && S.outfit === saved) return;          /* 今天手动选过，不自动换 */
+  var list = outfitsInPack();
+  var pick = dateOutfitPick(list);
+  if(pick && pick !== S.outfit) setOutfit(pick);
+}
+function autoTick(){
+  checkDayOutfit();
+  if(S && document.getElementById("opt-auto").checked && S.cur === S.DEFAULT && !busy()){
+    var pool = Object.keys(S.ACT).filter(function(k){ return k !== S.DEFAULT && actInOutfit(k); });
+    if(pool.length) play(pool[Math.floor(Math.random() * pool.length)], true);
+    if(Math.random() < 0.5){
+      if(!say("daily", "lines", true)) say("idle", "idle", true);
+    }else{
+      if(!say("idle", "idle", true)) say("daily", "lines", true);
+    }
+  }
+  autoTimer = setTimeout(autoTick, 4200 + Math.random() * 3200);
+}
+
+/* ---------- 13b. 互动背景（好感解锁·与衣服同源） ---------- */
+/* 背景不是按序号均匀摊开，而是“这张画配哪套衣服”：
+     daily 0.00 → pajama 0.45 → gothic 0.60 → outing 0.78，
+   超出衣服线的（书房之后的高阶场景）再往上加档。 */
+var BG_RULES = [
+  { re:/study|light[-_ ]?particles|晨光|书桌|茶会/,   need:0.00 },  /* 起始就有 */
+  { re:/keyboard|键盘/,                                 need:0.30 },  /* 打字陪伴，最先解锁 */
+  { re:/bedroom|卧室/,                                  need:0.45 },  /* 跟小猫睡衣同步 */
+  { re:/gothic|candlelit|tea[-_ ]?room|烛光|哥特/,       need:0.60 },  /* 跟哥特同步 */
+  { re:/library|图书/,                                  need:0.66 },
+  { re:/rainy|雨/,                                      need:0.72 },
+  { re:/outing|street|街|洋装/,                         need:0.78 },  /* 跟出门洋装同步 */
+  { re:/garden|花园/,                                   need:0.85 },
+  { re:/舞台/,                                          need:0.66 },  /* 星奈的主场: 展示就是她的本业 */
+  { re:/starry|cloud|星海|极光/,                          need:0.95 }   /* 终极场景 */
+];
+var curBg = "";
+var bgList = [];
+function bgStart(){
+  var G = (S && S.G) || {};
+  return G.affinityStart || 0.3;
+}
+function bgNeedRaw(b, i, n){
+  var tag = (b.file || "") + " " + (b.name || "");
+  for(var r = 0; r < BG_RULES.length; r++){
+    if(BG_RULES[r].re.test(tag)) return BG_RULES[r].need;
+  }
+  return n <= 1 ? 0 : Math.round((i / (n - 1)) * 0.95 * 100) / 100;   /* 没规矩的退回均匀摊 */
+}
+function bgNeedOf(i, b, n){
+  var need = bgNeedRaw(b || bgList[i] || {}, i, n || bgList.length);
+  return Math.round(need * 100) / 100;
+}
+/* 下拉的展示顺序 = 解锁顺序（好感门槛升序），跟衣服一条线 */
+function bgOrdered(){
+  var rows = [];
+  for(var i = 0; i < bgList.length; i++){
+    rows.push({ b: bgList[i], i: i, need: bgNeedOf(i, bgList[i], bgList.length) });
+  }
+  rows.sort(function(x, y){ return (x.need - y.need) || (x.i - y.i); });
+  return rows;
+}
+function bgNeedFor(file){
+  for(var k = 0; k < bgList.length; k++) if(bgList[k].file === file) return bgNeedOf(k, bgList[k], bgList.length);
+  return 0;
+}
+function bgUnlocked(file){
+  if(!S) return true;
+  return S.gs.affinity >= bgNeedFor(file);
+}
+function bgSigOf(){
+  if(!S || !bgList.length) return "";
+  var out = [];
+  for(var i = 0; i < bgList.length; i++) out.push(bgNeedOf(i, bgList[i], bgList.length) <= S.gs.affinity ? 1 : 0);
+  return out.join("");
+}
+function setupBg(data){
+  var row = document.getElementById("bg-row");
+  bgList = (data.interact && data.interact.backgrounds) || [];
+  if(!bgList.length){ row.style.display = "none"; curBg = ""; return; }
+  row.style.display = "flex";
+  buildBgSelect();
+}
+function buildBgSelect(){
+  var sel = document.getElementById("bg-sel");
+  if(!sel || !bgList.length) return;
+  sel.textContent = "";
+  var o0 = document.createElement("option"); o0.value = ""; o0.textContent = "默认（无背景）";
+  sel.appendChild(o0);
+  bgOrdered().forEach(function(row){
+    var b = row.b, need = row.need;
+    var ok = !S || S.gs.affinity >= need;
+    var o = document.createElement("option");
+    o.value = b.file;
+    o.textContent = (b.name || b.file) + (ok ? "" : " · 好感 " + need.toFixed(2));
+    if(!ok) o.disabled = true;
+    sel.appendChild(o);
+  });
+  var legal = curBg && bgList.some(function(b){ return b.file === curBg; }) && bgUnlocked(curBg);
+  if(!legal) curBg = "";
+  sel.value = curBg;
+  applyBg(sel.value);
+  sel.onchange = function(){
+    var v = sel.value;
+    if(v && !bgUnlocked(v)){
+      setSpaceLine("好感 " + bgNeedFor(v).toFixed(2) + " 才解锁，你 " + S.gs.affinity.toFixed(2));
+      sel.value = curBg;
+      return;
+    }
+    curBg = v;
+    applyBg(v);
+    if(!say("bg", "switch", true)) say("idle", "idle", true);
+  };
+}
+function applyBg(file){
+  var img = document.getElementById("stage-bg");
+  if(!file){
+    img.style.display = "none";
+    var kb0 = document.getElementById("kb-bg");
+    if(kb0){ kb0.style.display = ""; kb0.src = "backgrounds/bg-rem.webp"; }
+    return;
+  }
+  img.style.display = "";
+  img.src = "meng/bg-live/" + file;
+  var kb = document.getElementById("kb-bg");
+  if(kb){ kb.style.display = ""; kb.src = "meng/bg-live/" + file; }
+  boot("✓ 互动背景：" + file);
+}
+/* ---------- 14. 路由 ---------- */
+var tabsEl = document.getElementById("tabs");
+IDS.forEach(function(id){
+  var b = document.createElement("button");
+  b.dataset.id = id;
+  b.textContent = "No." + id + " · " + (LAB[id].name || id);
+  b.addEventListener("click", function(){
+    location.hash = "#/pet/" + id;
+    open(id);
+  });
+  tabsEl.appendChild(b);
+});
+function route(){
+  var m = /#\/pet\/(\d+)/.exec(location.hash || "");
+  var id = (m && LAB[m[1]]) ? m[1] : IDS[0];
+  open(id);
+}
+window.addEventListener("hashchange", route);
+
+/* ---------- 15. 启动 ---------- */
+buildKeyboard();
+watchBg("kb-bg", "键盘背景");
+watchBg("stage-bg", "舞台背景");
+route();
+autoTick();
+boot("✓ pet_lab.js " + IDS.length + " 套 · 键盘 " + document.querySelectorAll("#kb .pl-k").length +
+     " 键 · 动作表已生成");
+
+window.__petlab = { get S(){ return S; }, play: play, addChars: addChars, spaceTalk: spaceTalk, say: say, autoTick: autoTick, setOutfit: setOutfit };
+
+})();
+</script>
+</body>
+</html>

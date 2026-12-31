@@ -1,0 +1,388 @@
+{
+  "frameRate": 24,
+  "name": "px_pet",
+  "version": "5.5",
+  "compatibleVersion": "5.5",
+  "armature": [
+    {
+      "type": "Armature",
+      "frameRate": 24,
+      "name": "px_pet",
+      "aabb": {
+        "x": -8,
+        "y": -8,
+        "width": 16,
+        "height": 16
+      },
+      "bone": [
+        {
+          "name": "root"
+        },
+        {
+          "name": "body",
+          "parent": "root",
+          "length": 8,
+          "transform": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "name": "head",
+          "parent": "body",
+          "length": 8,
+          "transform": {
+            "x": 0,
+            "y": 0
+          }
+        }
+      ],
+      "slot": [
+        {
+          "name": "body",
+          "parent": "body"
+        },
+        {
+          "name": "face",
+          "parent": "head"
+        }
+      ],
+      "skin": [
+        {
+          "name": "",
+          "slot": [
+            {
+              "name": "body",
+              "display": [
+                {
+                  "name": "body_img",
+                  "type": "image",
+                  "transform": {
+                    "x": 0,
+                    "y": 0
+                  }
+                }
+              ]
+            },
+            {
+              "name": "face",
+              "display": [
+                {
+                  "name": "face_normal",
+                  "type": "image",
+                  "transform": {
+                    "x": 0,
+                    "y": 0
+                  }
+                },
+                {
+                  "name": "face_blink",
+                  "type": "image",
+                  "transform": {
+                    "x": 0,
+                    "y": 0
+                  }
+                },
+                {
+                  "name": "face_happy",
+                  "type": "image",
+                  "transform": {
+                    "x": 0,
+                    "y": 0
+                  }
+                },
+                {
+                  "name": "face_sad",
+                  "type": "image",
+                  "transform": {
+                    "x": 0,
+                    "y": 0
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "animation": [
+        {
+          "name": "idle",
+          "duration": 48,
+          "playTimes": 0,
+          "bone": [
+            {
+              "name": "body",
+              "scaleFrame": [
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "x": 1.07,
+                  "y": 0.94
+                },
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "x": 0.94,
+                  "y": 1.07
+                }
+              ]
+            }
+          ],
+          "slot": [
+            {
+              "name": "face",
+              "displayFrame": [
+                {
+                  "duration": 44,
+                  "value": 0
+                },
+                {
+                  "duration": 4,
+                  "value": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "blink",
+          "duration": 8,
+          "playTimes": 0,
+          "slot": [
+            {
+              "name": "face",
+              "displayFrame": [
+                {
+                  "duration": 2,
+                  "value": 0
+                },
+                {
+                  "duration": 6,
+                  "value": 1
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "happy",
+          "duration": 24,
+          "playTimes": 0,
+          "bone": [
+            {
+              "name": "body",
+              "translateFrame": [
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": -2
+                },
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": 1
+                },
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": -1
+                },
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": 0
+                }
+              ],
+              "scaleFrame": [
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "x": 1.06,
+                  "y": 0.96
+                },
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "x": 1.0,
+                  "y": 1.0
+                }
+              ]
+            }
+          ],
+          "slot": [
+            {
+              "name": "face",
+              "displayFrame": [
+                {
+                  "duration": 24,
+                  "value": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "pat",
+          "duration": 32,
+          "playTimes": 0,
+          "bone": [
+            {
+              "name": "head",
+              "rotateFrame": [
+                {
+                  "duration": 8,
+                  "tweenEasing": 0,
+                  "rotate": 8
+                },
+                {
+                  "duration": 8,
+                  "tweenEasing": 0,
+                  "rotate": -8
+                },
+                {
+                  "duration": 8,
+                  "tweenEasing": 0,
+                  "rotate": 6
+                },
+                {
+                  "duration": 8,
+                  "tweenEasing": 0,
+                  "rotate": 0
+                }
+              ]
+            }
+          ],
+          "slot": [
+            {
+              "name": "face",
+              "displayFrame": [
+                {
+                  "duration": 32,
+                  "value": 2
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "sad",
+          "duration": 36,
+          "playTimes": 0,
+          "bone": [
+            {
+              "name": "body",
+              "translateFrame": [
+                {
+                  "duration": 18,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": 1
+                },
+                {
+                  "duration": 18,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": 0
+                }
+              ],
+              "rotateFrame": [
+                {
+                  "duration": 36,
+                  "tweenEasing": 0,
+                  "rotate": 0
+                }
+              ]
+            }
+          ],
+          "slot": [
+            {
+              "name": "face",
+              "displayFrame": [
+                {
+                  "duration": 36,
+                  "value": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "walk",
+          "duration": 24,
+          "playTimes": 0,
+          "bone": [
+            {
+              "name": "body",
+              "translateFrame": [
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": -1.5
+                },
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": 0
+                },
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": -1.5
+                },
+                {
+                  "duration": 6,
+                  "tweenEasing": 0,
+                  "x": 0,
+                  "y": 0
+                }
+              ],
+              "rotateFrame": [
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "rotate": 4
+                },
+                {
+                  "duration": 12,
+                  "tweenEasing": 0,
+                  "rotate": -4
+                }
+              ]
+            }
+          ],
+          "slot": [
+            {
+              "name": "face",
+              "displayFrame": [
+                {
+                  "duration": 24,
+                  "value": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "defaultArmature": "px_pet"
+}

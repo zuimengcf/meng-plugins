@@ -215,6 +215,16 @@ main { padding-top: 24px; padding-bottom: 48px; }
 .swatch span { font-size: 10px; color: var(--muted); word-break: break-all; }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 12px 0 0; }
 
+/* 自带增强：声效 / 动画 / 互动 三枚标签 */
+.detail-enhance { display: flex; flex-wrap: wrap; gap: 10px; }
+.enh-chip {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 7px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-2);
+}
+.enh-chip b { font-size: 13px; font-weight: 600; color: var(--text); }
+.enh-chip i { font-style: normal; font-size: 11px; color: var(--muted); }
+
 /* trial keyboard (layout aligned with keyboard-sim) */
 .kb-output {
   width: 100%; min-height: 64px; resize: vertical; margin-bottom: 14px; padding: 12px 14px;
@@ -370,6 +380,9 @@ body { transition: background-color .6s ease; }
 .detail-bg-fade.on { opacity: 1; }
 .detail-bg-wrap:hover .detail-bg { transform: scale(1.015); }
 .detail-bg { transition: transform .8s ease; }
+/* 视频背景主题：静态图之上盖一层循环视频（铺满同裁切），播不了就只剩图 */
+.detail-bg-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.detail-bg-video[hidden] { display: none; }
 
 /* 键帽与色卡错峰浮现、悬停抬升 */
 .detail-keycaps figure { animation: pop-in .45s cubic-bezier(.2,.8,.25,1) both; animation-delay: var(--d, 0ms); transition: transform .25s ease; }
@@ -1366,3 +1379,8 @@ body { transition: background-color .6s ease; }
   .kb-press-fx:not(.pfx-shatter):not(.pfx-wavecrash) { display: none !important; }
   .kb-press-fx .pfx2-warp, .kb-press-fx [class*="pfx3-"] { animation: none !important; }
 }
+
+/* 增强包详情里的「在桌宠预览里试」入口（app.js 按 enh 列表动态插） */
+.enh-lab-link{display:inline-block;margin-top:8px;font-size:13px;color:#8ab4ff;
+  text-decoration:none;border-bottom:1px dashed rgba(138,180,255,.5)}
+.enh-lab-link:hover{color:#a9c8ff}

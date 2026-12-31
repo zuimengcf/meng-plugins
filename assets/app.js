@@ -5,6 +5,10 @@
   var PAGE = 36;
   var themes = [], byId = {}, filtered = [], rendered = 0;
   var category = "全部";
+  if (!document.getElementById("grid")) {
+    // 非首页（tri-lab 等试验页）：没有列表/详情 DOM，首页接线全部跳过，
+    // 只保留工具函数与 buildKeyboard 导出（见各 isIndex 分支与 load 段）。
+  }
   function heatOf(t) { var v = Number(t.heat); return isFinite(v) && v > 0 ? v : 0; }
   var lastRandomId = null, randomTimer = null;
   function randomTheme(btn) {
@@ -32,6 +36,8 @@
   var sortSelect = document.getElementById("sort");
   var tabs = document.getElementById("category-tabs");
   var count = document.getElementById("result-count");
+  // 非首页（如 tri-lab 试验页）没有这些节点：跳过首页 UI 接线，键盘能力照常导出
+  var isIndex = !!(grid && document.getElementById("detail"));
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -87,6 +93,7 @@
     return "radial-gradient(circle " + r + "px at " + x + " " + y + "," + out.join(",") + ")";
   }
   function setAmbient(rgb, strength) {
+    if (!ambientLayers || ambientLayers.length < 2) return;
     ambientFlip = !ambientFlip;
     var on = ambientLayers[ambientFlip ? 1 : 0], off = ambientLayers[ambientFlip ? 0 : 1];
     var rgb2 = [rgb[2], rgb[0], rgb[1]]; // 通道轮换出第二团光，层次更丰富
@@ -142,7 +149,9 @@
       card.appendChild(badge);
       var info = el("div", "card-info");
       info.appendChild(el("div", "card-name", t.name));
-      info.appendChild(el("div", "card-meta", [t.effect, t.backgroundSecond ? "含第二背景" : ""].filter(Boolean).join(" · ")));
+      info.appendChild(el("div", "card-meta", [t.effect,
+        t.backgroundSecond ? (t.backgroundThird ? "含三背景" : "含第二背景") : ""
+      ].filter(Boolean).join(" · ")));
       card.appendChild(info);
       var heatBox = el("div", "card-heat");
       var heatVal = el("span", "heat-val", String(heatOf(t)));
@@ -158,29 +167,37 @@
     rendered += slice.length;
   }
 
-  new IntersectionObserver(function (entries) {
-    if (entries[0].isIntersecting && rendered < filtered.length) renderMore();
-  }, { rootMargin: "600px" }).observe(document.getElementById("sentinel"));
+  if (isIndex) {
+    new IntersectionObserver(function (entries) {
+      if (entries[0].isIntersecting && rendered < filtered.length) renderMore();
+    }, { rootMargin: "600px" }).observe(document.getElementById("sentinel"));
 
-  search.addEventListener("input", applyFilter);
-  sortSelect.addEventListener("change", applyFilter);
-  document.getElementById("random-theme").addEventListener("click", function () { randomTheme(this); });
-  document.getElementById("detail-random").addEventListener("click", function () { randomTheme(this); });
+    search.addEventListener("input", applyFilter);
+    sortSelect.addEventListener("change", applyFilter);
+    document.getElementById("random-theme").addEventListener("click", function () { randomTheme(this); });
+    document.getElementById("detail-random").addEventListener("click", function () { randomTheme(this); });
+  }
 
   // ---------- detail ----------
   var detail = document.getElementById("detail");
   var detailBg = document.getElementById("detail-bg");
+  var detailBgVideo = document.getElementById("detail-bg-video");
   var bgMain = document.getElementById("bg-main");
   var bgSecond = document.getElementById("bg-second");
+  var bgThird = document.getElementById("bg-third");
   var currentTheme = null, currentSecond = false;
-
   var detailBgFade = document.getElementById("detail-bg-fade"), bgSeq = 0;
-  function setBg(second, instant) {
-    currentSecond = second;
-    var src = second ? currentTheme.backgroundSecond : currentTheme.background;
+  /** 背景切换：0 = 主背景、1 = 第二背景、2 = 第三背景。
+   *  第三背景是 2.11 新增的（五套主题多带一张备选版），老主题没有就隐藏按钮。 */
+  function setBg(slot, instant) {
+    var n = Number(slot) || 0;
+    currentSecond = n === 1;
+    var src = n === 2 ? currentTheme.backgroundThird
+            : (n === 1 ? currentTheme.backgroundSecond : currentTheme.background);
     var seq = ++bgSeq;
-    bgMain.classList.toggle("active", !second);
-    bgSecond.classList.toggle("active", second);
+    bgMain.classList.toggle("active", n === 0);
+    bgSecond.classList.toggle("active", n === 1);
+    bgThird.classList.toggle("active", n === 2);
     if (window.__kbSetBg) window.__kbSetBg(src);
     if (instant || !detailBg.getAttribute("src")) {
       detailBg.src = src; detailBgFade.classList.remove("on"); detailBgFade.removeAttribute("src"); return;
@@ -202,15 +219,31 @@
     };
     pre.src = src;
   }
-  bgMain.addEventListener("click", function () { setBg(false); });
-  bgSecond.addEventListener("click", function () { setBg(true); });
-  document.getElementById("detail-back").addEventListener("click", function () { location.hash = "#/"; });
+  /** 视频背景主题（t.video）：在静态底图上叠一层静音循环视频。
+   *  没有 video 字段 → 把 video 清掉藏起来（否则上一套的视频会残留在新主题上）。 */
+  function setVideoBg(t) {
+    if (!detailBgVideo) return;
+    if (t && t.video) {
+      if (detailBgVideo.getAttribute("src") !== t.video) detailBgVideo.src = t.video;
+      detailBgVideo.hidden = false;
+      var p = detailBgVideo.play();
+      if (p && p.catch) p.catch(function () {});
+    } else {
+      try { detailBgVideo.pause(); } catch (e) {}
+      detailBgVideo.removeAttribute("src");
+      detailBgVideo.hidden = true;
+    }
+  }
+  if (isIndex) bgMain.addEventListener("click", function () { setBg(0); });
+  if (isIndex) bgSecond.addEventListener("click", function () { setBg(1); });
+  if (isIndex) bgThird.addEventListener("click", function () { setBg(2); });
+  if (isIndex) document.getElementById("detail-back").addEventListener("click", function () { location.hash = "#/"; });
 
   // 告示：右上角图标 → 弹窗
   (function () {
     var modal = document.getElementById("notice");
     var fab = document.getElementById("notice-fab");
-    if (!modal || !fab) return;
+    if (!modal || !fab || !isIndex) return;
     function open() { modal.hidden = false; }
     function close() { modal.hidden = true; }
     fab.addEventListener("click", open);
@@ -223,7 +256,7 @@
     });
   })();
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && !detail.hidden) location.hash = "#/";
+    if (isIndex && e.key === "Escape" && detail && !detail.hidden) location.hash = "#/";
   });
 
   var COLOR_LABELS = {
@@ -321,10 +354,23 @@
       infoBox.hidden = true;
     }
     bgSecond.hidden = !t.backgroundSecond;
+    bgThird.hidden = !t.backgroundThird;
     detailBg.alt = t.name;
 
     var kc = document.getElementById("detail-keycaps");
     kc.textContent = "";
+    // 增强包不带键帽（keycaps 为空）：整块面板连同标题一起藏掉，别留个空框
+    var kcPanel = kc.parentNode;
+    var hasKeycaps = !!(t.keycaps && t.keycaps.length);
+    if (kcPanel) kcPanel.hidden = !hasKeycaps;
+    // 纯增强包（无配色 / 无背景 / 无键帽）：这三块整块藏掉，页面只剩增强说明
+    var hasColors = !!(t.colors && Object.keys(t.colors).length);
+    var bgPanel = document.getElementById("detail-bg-panel");
+    var kbPanel = document.getElementById("detail-kb-panel");
+    var colPanel = (document.getElementById("detail-colors") || {}).parentNode;
+    if (bgPanel) bgPanel.hidden = !t.background;
+    if (kbPanel) kbPanel.hidden = !hasColors;
+    if (colPanel) colPanel.hidden = !hasColors;
     ["字母键", "宽键", "强调键", "空格键"].forEach(function (label, i) {
       if (!t.keycaps[i]) return;
       var fig = el("figure");
@@ -335,6 +381,35 @@
       fig.appendChild(el("figcaption", null, label));
       kc.appendChild(fig);
     });
+
+    // 自带增强（sfx 声效 / anim 动画 / interact 互动）：三件互相独立，可选叠加
+    var enhBox = document.getElementById("detail-enhance");
+    var enhPanel = document.getElementById("detail-enhance-panel");
+    if (enhBox) {
+      enhBox.textContent = "";
+      var ENH_LABEL = {
+        sfx: ["声效", "按键声音"],
+        anim: ["动画", "动态资源"],
+        interact: ["互动", "桌宠 / 效果等行为"]
+      };
+      var enh = t.enhance || [];
+      enh.forEach(function (k) {
+        var pair = ENH_LABEL[k] || [k, ""];
+        var chip = el("span", "enh-chip");
+        chip.appendChild(el("b", null, pair[0]));
+        if (pair[1]) chip.appendChild(el("i", null, pair[1]));
+        enhBox.appendChild(chip);
+      });
+      if (enhPanel) enhPanel.hidden = !enh.length;
+      // interact 带桌宠的包：给一个直通 pet-lab 的入口（能真播帧、能点、能打字喂）
+      if (enhBox && enh.indexOf("interact") !== -1) {
+        var labLink = el("a", "enh-lab-link", "在桌宠预览里试 →");
+        labLink.href = "pet-lab.html#/pet/" + t.id;
+        labLink.target = "_blank";
+        labLink.rel = "noopener";
+        enhBox.appendChild(labLink);
+      }
+    }
 
     var colors = document.getElementById("detail-colors");
     colors.textContent = "";
@@ -357,8 +432,11 @@
     detail.hidden = false;
     detail.classList.remove("closing", "opening"); void detail.offsetWidth; detail.classList.add("opening");
     detail.querySelector(".detail-scroll").scrollTop = 0;
-    buildKeyboard(document.getElementById("kb-root"), t);
-    setBg(false, true);
+    if (hasColors) buildKeyboard(document.getElementById("kb-root"), t);
+    else document.getElementById("kb-root").textContent = "";
+    if (t.background) setBg(0, true);
+    else { detailBg.removeAttribute("src"); detailBgFade.removeAttribute("src"); detailBgFade.classList.remove("on"); }
+    setVideoBg(t);
   }
 
   // ---- 随机抽一套（给 README 的链接用：/ 站 + #/random）----
@@ -379,11 +457,12 @@
     else if (!detail.hidden) {
       detail.classList.remove("opening"); detail.classList.add("closing");
       setAmbient(DEFAULT_GLOW, .5);
+      setVideoBg(null);   // 关详情：视频停播，别在后台一直跑
       setTimeout(function () { detail.hidden = true; detail.classList.remove("closing"); }, 190);
       currentTheme = null;
     }
   }
-  window.addEventListener("hashchange", route);
+  if (isIndex) window.addEventListener("hashchange", route);
 
   // ---------- colors ----------
   function argbToCss(hex) { // #AARRGGBB -> rgba()
@@ -2331,6 +2410,7 @@
 
     function press(key) {
       closePopup();
+      try { window.dispatchEvent(new CustomEvent("mengkey", { detail: { action: key.action, label: key.label, type: key.type } })); } catch (e) {}
       switch (key.action) {
         case "backspace": {
           var s = output.selectionStart, e2 = output.selectionEnd;
@@ -2394,6 +2474,7 @@
           }
 
           var longTimer = null, holdTimer = null, repeatTimer = null, longFired = false, repeated = false;
+          var sfxHoldT = null;
           var pressLayers = [], pressSeq = 0, longLayer = null;
           function syncFxOn() {
             k.classList.toggle("kb-fx-on", pressLayers.length > 0 || !!longLayer);
@@ -2442,6 +2523,7 @@
             // 160ms 进入 holding 长按动画（比 420ms 弹窗早 260ms 扩散）
             holdTimer = setTimeout(function () {
               k.classList.add("kb-holding", "kb-fx-on");
+              try { window.dispatchEvent(new CustomEvent("mengkey", { detail: { action: "hold", label: key.label, type: key.type } })); } catch (e2) {}
               var longName = t.longPressEffect || t.pressEffect;
               longLayer = makeLongFxLayer(longName, c, true, (t.effects || {})[longName]);
               if (longLayer) { k.appendChild(longLayer); syncFxOn(); }
@@ -2470,11 +2552,17 @@
     }
     renderKeys();
   }
+  // 供 tri-lab 等试验页复用站点键盘
+  window.mengBuildKeyboard = buildKeyboard;
 
   // ---------- load ----------
   fetch("themes.json")
     .then(function (r) { return r.json(); })
     .then(function (data) {
+      themes = data.themes || [];
+      themes.forEach(function (t) { byId[t.id] = t; });
+      try { window.mengThemeList = themes; window.dispatchEvent(new Event("mengthemes")); } catch (e) {}
+      if (!isIndex) return; // 非首页到此为止，主题列表已可供试验页取用
       if (data.title) {
         document.title = data.title;
         document.getElementById("site-title").textContent = data.title;
@@ -2485,9 +2573,7 @@
       dlAll.hidden = !data.downloadAll;
       if (data.downloadAll) dlAll.href = data.downloadAll;
 
-      themes = data.themes || [];
-      themes.forEach(function (t) { byId[t.id] = t; });
-      ["全部", "编号主题", "内置"].forEach(function (cat) {
+      ["全部", "编号主题", "视频主题", "增强主题", "内置"].forEach(function (cat) {
         var b = el("button", cat === category ? "active" : "", cat);
         b.type = "button";
         b.addEventListener("click", function () {
@@ -2501,7 +2587,9 @@
       route();   // #/random 在 route() 里就地抽一套并改写 hash
     })
     .catch(function () {
-      empty.hidden = false;
-      empty.textContent = "themes.json 加载失败";
+      if (isIndex) {
+        empty.hidden = false;
+        empty.textContent = "themes.json 加载失败";
+      }
     });
 })();

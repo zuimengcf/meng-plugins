@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>梦键盘主题</title>
-<meta name="description" content="108 套输入法主题：在线看、在线试、一套一个 .meng 下载。">
+<meta name="description" content="115 套输入法主题：在线看、在线试、一套一个 .meng 下载。">
 <meta name="theme-color" content="#0e0e13">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%238a5fe8'/%3E%3Crect x='7' y='9' width='5' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='13.5' y='9' width='5' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='20' y='9' width='5' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='7' y='18' width='11' height='5' rx='1.5' fill='%23fff'/%3E%3Crect x='20' y='18' width='5' height='5' rx='1.5' fill='%23cfc2ff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -39,6 +39,8 @@
 <footer class="site-footer"><p id="footer-text"></p>
   <p class="footer-links">
     <a href="fx-lab.html">按键特效</a>
+    <span class="footer-dot" aria-hidden="true">·</span>
+    <a href="pet-lab.html">桌宠预览</a>
     <span class="footer-dot" aria-hidden="true">·</span>
     <a href="https://github.com/zuimengcf/meng-plugins/issues" target="_blank" rel="noopener">留言反馈 · GitHub Issues</a>
   </p>
@@ -131,16 +133,23 @@
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" id="detail-bg-panel">
         <h3>背景图</h3>
-        <div class="detail-bg-wrap"><img id="detail-bg" class="detail-bg" alt=""><img id="detail-bg-fade" class="detail-bg-fade" alt=""></div>
+        <div class="detail-bg-wrap"><img id="detail-bg" class="detail-bg" alt=""><img id="detail-bg-fade" class="detail-bg-fade" alt=""><video id="detail-bg-video" class="detail-bg detail-bg-video" muted loop playsinline autoplay preload="metadata" hidden></video></div>
         <div class="bg-switch">
           <button id="bg-main" type="button">主背景</button>
           <button id="bg-second" type="button" hidden>第二背景</button>
+          <button id="bg-third" type="button" hidden>第三背景</button>
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" id="detail-enhance-panel" hidden>
+        <h3>自带增强（可选叠加）</h3>
+        <div id="detail-enhance" class="detail-enhance"></div>
+        <p class="hint">声效 / 动画 / 互动三件互相独立，可单独叠加到任意主题；本包自带的只是它们的默认数据。</p>
+      </section>
+
+      <section class="panel" id="detail-kb-panel">
         <h3>试用输入</h3>
         <div id="kb-root"></div>
         <p class="hint">点键直接上屏；长按字母键展开下标符号；?123 切数字符号，地球键切中/英。</p>

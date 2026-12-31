@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>像素笑脸 · DragonBones 骨架试验场</title>
+<style>
+body{background:#14121f;color:#e8e6f2;font:15px/1.6 system-ui,"Noto Sans SC",sans-serif;margin:0;padding:16px 14px 40px}
+h1{font-size:20px;margin:.2em 0}
+.sub{color:#9a95b8;font-size:13px}
+.stage{position:relative;height:260px;margin-top:14px;border-radius:14px;background:
+  radial-gradient(circle at 50% 40%,#2a2740,#1b1927 70%);border:1px solid #322e4a;overflow:hidden}
+#px-cv{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);image-rendering:pixelated;
+  width:192px;height:192px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.55))}
+#floor{position:absolute;left:50%;bottom:14px;width:130px;height:16px;transform:translateX(-50%);
+  border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.5),transparent 72%)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{background:#26233a;border:1px solid #3c3854;color:#ddd9ef;border-radius:9px;
+  padding:7px 13px;font-size:13px;cursor:pointer}
+button:active{background:#3a3654}
+button small{color:#8d89a6;font-size:10px}
+.hud{margin-top:12px;background:#1d1a2c;border:1px solid #322e4a;border-radius:10px;padding:9px 13px;
+  font-family:ui-monospace,monospace;font-size:12px;color:#9d99b8;white-space:pre-wrap}
+.rules{margin-top:12px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:10px 14px;font-size:13px}
+.rules>b{display:block;margin-bottom:6px;color:#cfcbe4;font-size:13px}
+.rule{color:#9a95b8;padding:2px 0}
+.rule code{color:#8ab4ff;background:#26233b;border-radius:6px;padding:1px 7px;font-size:12px}
+.switches{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.sw{display:flex;align-items:center;gap:8px;background:#1d1a2c;border:1px solid #322e4a;
+  border-radius:12px;padding:7px 12px;font-size:13px;cursor:pointer;user-select:none}
+.sw input{accent-color:#8ab4ff;width:18px;height:18px}
+#bubble{position:absolute;left:50%;top:10px;transform:translateX(-50%) scale(.94);max-width:290px;
+  background:#f6f1df;color:#3a2c22;border-radius:12px;padding:7px 12px;font-size:13px;line-height:1.45;
+  box-shadow:0 4px 12px rgba(0,0,0,.4);opacity:0;transition:opacity .16s,transform .16s;pointer-events:none;text-align:center}
+#bubble.on{opacity:1;transform:translateX(-50%) scale(1)}
+.face-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px;
+  background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:8px 12px;font-size:13px}
+.face-row select{background:#26233a;color:#ddd9ef;border:1px solid #3c3854;border-radius:8px;padding:4px 8px;font-size:13px}
+.face-row input[type=range]{accent-color:#8ab4ff;width:120px;vertical-align:middle}
+.face-row .tag{color:#8ab4ff;font-family:ui-monospace,monospace;font-size:12px}
+#line{margin-top:10px;background:#1d1a2c;border:1px solid #322e4a;border-radius:10px;padding:9px 13px;
+  font-size:13px;color:#cfcbe4;min-height:1.4em}
+#line b{color:#ffd66c;font-weight:600}
+/* 成长条：饱食度 / 好感度 */
+.growth{margin-top:12px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:10px 12px}
+.g-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.g-lab{font-size:12px;color:#9a95b8;min-width:46px}
+.bar{flex:1;min-width:120px;height:12px;background:#26233a;border-radius:8px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd66c,#ffb84d);
+  transition:width .3s ease}
+.bar>i.aff{background:linear-gradient(90deg,#ff8fb0,#ff5f8f)}
+.g-val{font-family:ui-monospace,monospace;font-size:12px;color:#cfcbe4;min-width:96px;text-align:right}
+.g-info{font-size:12px;color:#8f8bab;font-family:ui-monospace,monospace;margin:6px 0 8px;white-space:pre-wrap}
+.growth input[type=text]{flex:1;min-width:120px;background:#26233a;border:1px solid #3c3854;
+  color:#ddd9ef;border-radius:8px;padding:6px 9px;font-size:13px}
+.growth button{padding:5px 10px;font-size:12px}
+</style>
+</head>
+<body>
+<h1>像素笑脸 <span class="sub">逐帧精灵 · 16×16 像素格 · 烘焙成帧</span></h1>
+<p class="sub">骨架只当「作画工具」——已把每帧烘焙成静态帧，运行时只做「换图 + 计时」，不需要骨架解析器。
+  manifest 描述一切，代码里不出现任何动画名；换套图换套数据就能播。</p>
+
+<div class="stage">
+  <div id="floor"></div>
+  <canvas id="px-cv" width="192" height="192"></canvas>
+  <div id="bubble"></div>
+</div>
+
+<div class="btns" id="act-btns"></div>
+
+<div class="switches">
+  <label class="sw"><input type="checkbox" id="opt-pixel" checked> 像素最近邻（关掉看糊边）</label>
+  <label class="sw"><input type="checkbox" id="opt-auto" checked> 自动节奏（随机插微动作）</label>
+  <label class="sw"><input type="checkbox" id="opt-speak" checked> 动作带台词</label>
+</div>
+
+<div class="face-row">
+  <label>性格
+    <select id="persona">
+      <option value="standard">standard 标准</option>
+      <option value="sharp">sharp 毒舌</option>
+      <option value="gentle">gentle 温柔</option>
+      <option value="community">community 社区梗</option>
+    </select>
+  </label>
+  <button id="btn-feed">🍬 投喂</button>
+  <button id="btn-state">🔎 状态台词</button>
+  <button id="btn-say">💬 说一句</button>
+  <button id="btn-rel">👋 看关系台词</button>
+</div>
+<div id="line">—</div>
+
+<div class="growth" id="growth">
+  <div class="g-row">
+    <span class="g-lab">饱食度</span>
+    <div class="bar"><i id="bar-sat"></i></div>
+    <span class="g-val" id="sat-v">0%</span>
+  </div>
+  <div class="g-row">
+    <span class="g-lab">好感度</span>
+    <div class="bar"><i id="bar-aff" class="aff"></i></div>
+    <span class="g-val" id="aff-v">0.42 · new</span>
+  </div>
+  <div class="g-info" id="g-info">—</div>
+  <div class="g-row">
+    <input id="type-box" type="text" placeholder="在这儿随便打点字…">
+    <button id="btn-type">⌨️ 计入</button>
+    <button id="btn-type100">+100</button>
+    <button id="btn-type500">+500</button>
+    <button id="btn-type1000">+1000</button>
+    <button id="btn-reset">↺ 清空存档</button>
+  </div>
+</div>
+
+<div class="hud" id="hud">载入中…</div>
+
+<div class="rules">
+  <b>动作表（从 manifest 读，不写死）</b>
+  <div id="act-rules"></div>
+</div>
+
+<div class="rules">
+  <b>台词 / 好感度 / 性格（复刻 ds-local-pet 的 dialogue 与 pet/state.py）</b>
+  <div class="rule"><b>性格</b> 4 种：<code>standard</code> <code>sharp</code> <code>gentle</code> <code>community</code>；某 key 若缺该人格则回退 <code>standard</code></div>
+  <div class="rule"><b>去重</b> recent 队列 12 条：优先挑没在历史里的；全挑过就只避开最后一条</div>
+  <div class="rule"><b>关系台词</b> 按好感度分三档：<code>close</code> ≥ 0.76 · <code>familiar</code> ≥ 0.56 · 其余 <code>new</code></div>
+  <div class="rule"><b>动作 → 台词</b> HAPPY→interaction/tap · PAT→interaction/head · SAD→state/sad · WALK→daily/lines · BLINK→idle/idle</div>
+  <div class="rule"><b>好感变化</b> 只看「打了多少字」：每字 +0.00002（1000 字 = +0.02），跨日不回退 · 摸头/投喂不再涨好感</div>
+  <div class="rule"><b>可见状态</b> <code>visible_condition()</code>：energy&lt;0.30→tired · annoyance≥0.34→annoyed · boredom≥0.70→restless · mood≥0.78 且 affinity≥0.58→cheerful · affinity≥0.76→affectionate · 否则 steady</div>
+</div>
+
+<div class="rules">
+  <b>成长曲线（饱食度 / 好感度 锚定在字数上）</b>
+  <div class="rule"><code>1000 字 = 1 格饱食度</code>　每天最多 <code>2 格</code>　第一次填满后 <code>冷却 2 小时</code></div>
+  <div class="rule"><b>冷却中</b>：字数照记（charsToday 仍涨），但饱食度与好感度不再涨</div>
+  <div class="rule"><b>每天刷新</b>：跨日清零 satiety / fills / charsToday / 冷却；<b>好感度保留</b>（长期积累）</div>
+  <div class="rule"><b>投喂按钮</b> = 直接填满一格，同样吃冷却与每日次数</div>
+  <div class="rule"><b>存档</b>：localStorage <code>pxlab_growth_v1</code>，每次打字写回</div>
+</div>
+
+<script src="assets/live/frameplayer.js"></script>
+<script src="assets/live/px_frames.js"></script>
+<script src="assets/live/px_growth.js"></script>
+<script src="assets/live/px_dialog.js"></script>
+<script>
+(function(){
+"use strict";
+var cv=document.getElementById("px-cv"), ctx=cv.getContext("2d");
+var hud=document.getElementById("hud"), bubble=document.getElementById("bubble");
+var MAN=window.PX_PET_FRAMES||{};          // manifest：动画 + 动作表 + 帧坐标全在里面
+var ACT=MAN.actions||{};
+var pet=null, cur=null, curStart=0, petRunning=false, autoTimer=0;
+var img=document.getElementById("opt-pixel"), autoCb=document.getElementById("opt-auto"),
+    speakCb=document.getElementById("opt-speak");
+var actBtns=document.getElementById("act-btns"), actRules=document.getElementById("act-rules");
+
+/* ============ 成长系统：饱食度 / 好感度锚定在打字字数上 ============ */
+var SAVE_KEY="pxlab_growth_v1";
+function readSave(){ try{ return JSON.parse(localStorage.getItem(SAVE_KEY)||"null"); }catch(e){ return null; } }
+function writeSave(){ try{ localStorage.setItem(SAVE_KEY,JSON.stringify(G.dump())); }catch(e){} }
+var G=window.PxGrowth.create({saved:readSave()});
+var EL={
+  satV:document.getElementById("sat-v"), affV:document.getElementById("aff-v"),
+  barSat:document.getElementById("bar-sat"), barAff:document.getElementById("bar-aff"),
+  info:document.getElementById("g-info"), typeBox:document.getElementById("type-box")
+};
+function fmtCool(ms){
+  var s=Math.max(1,Math.ceil(ms/1000)), m=Math.floor(s/60), h=Math.floor(m/60);
+  var out="";
+  if(h) out+=h+"时";
+  if(h||m) out+=(m%60)+"分";
+  out+=(s%60)+"秒";
+  return out;
+}
+var lastDate="";
+function syncGrowth(){
+  var s=G.snapshot(Date.now());
+  // 跨日刷新过 → 马上落盘，别让存档里的 date 停在昨天
+  if(s.date!==lastDate){ lastDate=s.date; writeSave(); }
+  EL.barSat.style.width=s.satietyPct+"%";
+  EL.satV.textContent=s.satietyPct+"%";
+  EL.barAff.style.width=Math.round(s.affinity*100)+"%";
+  EL.affV.textContent=s.affinity.toFixed(3)+" · "+relTier(s.affinity);
+  var tail;
+  if(s.blocked==="cool") tail="冷却中 "+fmtCool(s.coolRemain)+"（打字仍记字数，但不再涨饱食度）";
+  else if(s.blocked==="done") tail="今天两次都填满了，明天 0 点刷新";
+  else tail="还差 "+s.charsToFill+" 字填满这一格 · 今天已填 "+s.fills+"/"+s.config.fillsPerDay+" 次";
+  EL.info.textContent="字数 今日 "+s.charsToday+" / 累计 "+s.totalChars+
+    "　每 "+s.config.charsPerFill+" 字 = 1 格　每天 "+s.config.fillsPerDay+" 格"+
+    "　首次填满冷却 "+Math.round(s.config.cooldownMs/3600000)+"h\n"+tail;
+  return s;
+}
+// 打字：唯一入口。返回事件数组
+function addChars(n){
+  var ev=G.addText(n,Date.now());
+  writeSave();
+  var s=syncGrowth();
+  ev.forEach(function(e){
+    if(e.type==="fill"){ say("daily","lines",true); play("HAPPY"); }
+    else if(e.type==="cool"){ say("state","restless",true); }
+    else if(e.type==="done"){ say("state","cheerful",true); play("PAT"); }
+  });
+  return ev;
+}
+document.getElementById("btn-type").addEventListener("click",function(){
+  var t=EL.typeBox.value||""; var n=t.replace(/\s/g,"").length;
+  if(n>0){ addChars(n); EL.typeBox.value=""; }
+});
+document.getElementById("btn-type100").addEventListener("click",function(){ addChars(100); });
+document.getElementById("btn-type500").addEventListener("click",function(){ addChars(500); });
+document.getElementById("btn-type1000").addEventListener("click",function(){ addChars(1000); });
+document.getElementById("btn-reset").addEventListener("click",function(){
+  try{ localStorage.removeItem(SAVE_KEY); }catch(e){}
+  G=window.PxGrowth.create({});
+  syncGrowth();
+  say("idle","idle",true);
+});
+
+// 默认动作：manifest 里 pri 最低的那条（不写死叫 "IDLE"）
+var DEFAULT_ACT=(function(){
+  var best=null,bp=1e9;
+  Object.keys(ACT).forEach(function(k){ if((ACT[k].pri||0)<bp){bp=ACT[k].pri||0;best=k;} });
+  return best;
+})();
+
+function loadImg(src){return new Promise(function(res,rej){var i=new Image();i.onload=function(){res(i)};i.onerror=rej;i.src=src;});}
+Promise.all([loadImg("assets/live/"+(MAN.imagePath||"px_pet_frames.webp"))]).then(function(a){
+  if(!MAN.animations) throw new Error("px_frames.js 未加载");
+  pet=window.FramePlayer.create(MAN, a[0], {pixel:true});
+  pet.play(ACT[DEFAULT_ACT].anim);
+  cur=DEFAULT_ACT; curStart=performance.now();
+  buildUI();
+  say("idle","idle");          // 开场一句
+}).catch(function(e){
+  hud.textContent="载入失败："+(e&&e.message||e);
+  console.warn(e);
+});
+
+/* ============ 按钮 / 规则牌：全部按 manifest 生成，不写死 ============ */
+function buildUI(){
+  // 按钮顺序：按 pri 升序
+  var names=Object.keys(ACT).sort(function(x,y){return (ACT[x].pri||0)-(ACT[y].pri||0);});
+  actBtns.innerHTML="";
+  names.forEach(function(n){
+    var a=ACT[n], b=document.createElement("button");
+    b.dataset.act=n;
+    var info=[];
+    if(a.dur>0) info.push(a.dur+"ms");
+    if(a.inter===false) info.push("不可打断");
+    if(!a.dur) info.push("loop");
+    b.innerHTML=n+' <small>'+(info.join(" · ")||"")+'</small>';
+    b.addEventListener("click",function(){ trigger(n); });
+    actBtns.appendChild(b);
+  });
+  // 规则牌
+  actRules.innerHTML="";
+  names.forEach(function(n){
+    var a=ACT[n], anim=MAN.animations[a.anim]||{}, fr=anim.frames||[];
+    var total=fr.reduce(function(s,f){return s+(f[4]||0);},0);
+    var d=document.createElement("div"); d.className="rule";
+    d.innerHTML="<code>"+n+"</code> pri "+(a.pri||0)+" · "+
+      (a.inter===false?"不可打断":"可打断")+" · 动画 <code>"+a.anim+"</code> "+
+      fr.length+" 帧 / "+Math.round(total)+"ms"+(a.dur?" · 播完 "+a.dur+"ms 回 "+DEFAULT_ACT:" · loop");
+    actRules.appendChild(d);
+  });
+}
+
+/* ============ 状态机：只认 manifest 的 pri / inter / dur ============ */
+function canStart(name){
+  if(!cur) return true;
+  if(name===cur) return false;
+  var na=ACT[name], ca=ACT[cur];
+  if(!na||!ca) return true;
+  if(ca.inter===false) return false;
+  return (na.pri||0) >= (ca.pri||0);
+}
+function trigger(name){
+  var n=name||cur;
+  if(n==="PAT") petHead();
+  else if(n==="HAPPY") st.mood=clamp(st.mood+0.02);
+  else if(n==="SAD") st.mood=clamp(st.mood-0.05);
+  play(n);
+}
+
+/* ================= 台词：复刻 dialogue/local_rules.py =================
+   - 4 人格（standard/sharp/gentle/community），缺该人格则回退 standard
+   - recent deque 长度 12，优先挑没在历史里的；全都挑过就避开最后一条
+   - 关系台词按好感度分三档：close ≥0.76 / familiar ≥0.56 / 其余 new
+   - 「动作 → 台词」映射照 pet/window.py */
+var DLG=window.PX_DIALOGUE||{};
+var recent=[];
+var persona="standard";
+function pickNamed(file,key){
+  var payload=DLG[file]; if(!payload) return null;
+  var choices=payload[key]; if(!choices||typeof choices!=="object") return null;
+  var lines=(choices[persona]||choices["standard"]||[]).filter(function(s){
+    return typeof s==="string"&&s.trim();
+  });
+  if(!lines.length) return null;
+  var fresh=lines.filter(function(s){return recent.indexOf(s)<0;});
+  if(!fresh.length&&recent.length) fresh=lines.filter(function(s){return s!==recent[recent.length-1];});
+  var pool=fresh.length?fresh:lines;
+  var sel=pool[Math.floor(Math.random()*pool.length)];
+  recent.push(sel); if(recent.length>12) recent.shift();
+  return sel;
+}
+function relTier(a){ return a>=0.76?"close":(a>=0.56?"familiar":"new"); }
+var bt=0;
+function say(file,key,keep){
+  var line=pickNamed(file,key);
+  if(!line) return null;
+  if(bubble) { bubble.textContent=line; bubble.classList.add("on"); }
+  var el=document.getElementById("line");
+  if(el) el.innerHTML="<b>"+persona+"</b> · "+file+"/"+key+" —— "+line;
+  clearTimeout(bt);
+  bt=setTimeout(function(){ if(bubble) bubble.classList.remove("on"); }, keep?3200:2200);
+  return line;
+}
+/* 动作 → 台词 key（对照 pet/window.py 的映射） */
+var ACT_LINE={
+  HAPPY:["interaction","tap"],
+  PAT:["interaction","head"],
+  SAD:["state","sad"],
+  WALK:["daily","lines"],
+  BLINK:["idle","idle"]
+};
+function lineForAction(name){
+  var m=ACT_LINE[name]; if(!m||!speakCb.checked) return;
+  say(m[0],m[1]);
+}
+
+/* ================= 好感度 / 状态：复刻 pet/state.py =================
+   好感度（affinity）改由 PxGrowth 管：锚定在「打了多少字」上，跨日保留。
+   其余 mood / energy / boredom / annoyance 还在本文件，照 pet/state.py 的加减。 */
+function clamp(v){ return Math.max(0,Math.min(1,v)); }
+var st={ mood:0.62, energy:0.78, boredom:0.28, annoyance:0.04,
+         pats:0, pokes:0, feeds:0 };
+// 好感度 = 成长系统里的那一个数（单一来源，别再存一份）
+function affinity(){ return G.snapshot(Date.now()).affinity; }
+var visibleCondition=function(){
+  var aff=affinity();
+  if(st.energy<0.30) return "tired";
+  if(st.annoyance>=0.34) return "annoyed";
+  if(st.boredom>=0.70) return "restless";
+  if(st.mood>=0.78&&aff>=0.58) return "cheerful";
+  if(aff>=0.76) return "affectionate";
+  return "steady";
+};
+/* pet/state.py 的交互（好感度已改由打字驱动，这里只动别的项） */
+function petHead(){ st.mood=clamp(st.mood+0.035);
+  st.annoyance=clamp(st.annoyance-0.025); st.pats++; }
+function feed(){ st.energy=clamp(st.energy+0.12); st.mood=clamp(st.mood+0.06);
+  st.boredom=clamp(st.boredom-0.08); st.feeds++; }
+function tap(){ st.boredom=clamp(st.boredom-0.018); st.annoyance=clamp(st.annoyance+0.012);
+  st.pokes++; }
+/* 时间流逝（简化版 advance，按秒算） */
+function decay(dt){
+  var h=dt/3600;
+  st.energy=clamp(st.energy-h*0.025);
+  st.boredom=clamp(st.boredom+h*(cur===DEFAULT_ACT?0.10:0.02));
+  st.annoyance=clamp(st.annoyance-h*0.035);
+  st.mood=clamp(st.mood+(affinity()-0.5)*h*0.01);
+}
+
+/* ================= 播一个动作 ================= */
+function play(name){
+  var a=ACT[name]; if(!a) return false;
+  if(!canStart(name)){
+    if(bubble){ bubble.textContent="🔒 "+name+" 被 "+cur+" 挡住（不可打断）"; bubble.classList.add("on");
+      clearTimeout(bt); bt=setTimeout(function(){bubble.classList.remove("on")},900); }
+    return false;
+  }
+  pet.play(a.anim, true);
+  cur=name; curStart=performance.now();
+  if(a.dur>0) setTimeout(function(){
+    if(cur===name){ cur=DEFAULT_ACT; curStart=performance.now();
+      pet.play(ACT[DEFAULT_ACT].anim, true); }
+  }, a.dur);
+  lineForAction(name);
+  return true;
+}
+/* 直接点宠物 = tap（对应 interaction.tap） */
+cv.addEventListener("pointerdown",function(){
+  tap(); st.mood=clamp(st.mood+0.005);
+  play("HAPPY");
+  say("interaction","tap");
+});
+img.addEventListener("change",function(){
+  if(pet) pet.opts.pixel = img.checked;
+  ctx.imageSmoothingEnabled = img.checked;
+});
+document.getElementById("persona").addEventListener("change",function(e){
+  persona=e.target.value;
+  say("relationship",relTier(affinity()));
+});
+document.getElementById("btn-say").addEventListener("click",function(){ say("daily","lines"); });
+document.getElementById("btn-feed").addEventListener("click",function(){
+  var ev=G.fillNow(Date.now());         // 投喂 = 直接填满一格，同样吃冷却和每日次数
+  writeSave(); syncGrowth();
+  if(!ev.length){
+    say("state",G.blocked(Date.now())==="cool"?"restless":"annoyed",true);
+    return;
+  }
+  st.energy=clamp(st.energy+0.12); st.mood=clamp(st.mood+0.06);
+  st.boredom=clamp(st.boredom-0.08); st.feeds++;
+  play("HAPPY"); say("interaction","food");
+});
+document.getElementById("btn-state").addEventListener("click",function(){
+  say("state",visibleCondition(),true);
+});
+document.getElementById("btn-rel").addEventListener("click",function(){
+  say("relationship",relTier(affinity()),true);
+});
+syncGrowth();
+
+var lastNow=0, gs=0;
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt=(now-(lastNow||now)); lastNow=now;
+  if(dt<0||dt>400) dt=16;              // 切后台回来别一下跳太多
+  decay(dt/1000);
+  ctx.clearRect(0,0,cv.width,cv.height);
+  if(!pet){ return; }
+  pet.tick(dt);                        // 播放器按「经过的毫秒」推进
+  // 192px 画布 / 24px 帧 = 8 倍，整数放大
+  var scale = img.checked ? 8 : 7;
+  ctx.imageSmoothingEnabled = !img.checked;
+  pet.draw(ctx, cv.width/2, cv.height/2 + 8, scale);
+
+  var a=ACT[cur]||{}, f=pet.frame();
+  hud.textContent="动作="+cur+"  动画="+pet.animName()+"  优先级="+(a.pri||0)+
+    "  可打断="+(a.inter!==false?"是":"否")+"\n帧="+(f?[f.x,f.y,f.w,f.h].join(","):"-")+
+    "  单帧="+(f?f.dur+"ms":"-")+"  动画数="+Object.keys(MAN.animations||{}).length+
+    "  动作数="+Object.keys(ACT).length+"  总帧数="+
+    Object.keys(MAN.animations||{}).reduce(function(s,k){return s+MAN.animations[k].frames.length;},0)+
+    "\n性格="+persona+"  状态="+visibleCondition()+"  好感="+affinity().toFixed(3)+"（"+relTier(affinity())+"）"+
+    "  mood="+st.mood.toFixed(2)+"  energy="+st.energy.toFixed(2)+
+    "  boredom="+st.boredom.toFixed(2)+"  annoyance="+st.annoyance.toFixed(2)+
+    "\n摸头="+st.pats+"  戳="+st.pokes+"  投喂="+st.feeds+"  台词去重历史="+recent.length+"/12";
+  // 每 ~20 帧刷一次成长条（冷却倒计时得走动）
+  if((gs=(gs+1)%20)===0) syncGrowth();
+}
+requestAnimationFrame(frame);
+
+// 自动节奏：静息态时从 manifest 的动作表里随机挑一条（不含默认动作）
+function tick(){
+  if(autoCb.checked && cur===DEFAULT_ACT){
+    var pool=Object.keys(ACT).filter(function(k){return k!==DEFAULT_ACT;});
+    // 权重：短动作多来几次
+    if(pool.length){
+      pool=pool.concat(pool.filter(function(k){return (ACT[k].dur||0)<=400;}));
+      play(pool[Math.floor(Math.random()*pool.length)]);
+    }
+  }
+  autoTimer=setTimeout(tick, 2200+Math.random()*1800);
+}
+tick();
+})();
+</script>
+</body>
+</html>

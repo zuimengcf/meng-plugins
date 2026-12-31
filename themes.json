@@ -1,6 +1,6 @@
 {
   "title": "梦键盘主题",
-  "subtitle": "108 套输入法主题 · 99 套编号主题 + 9 套内置",
+  "subtitle": "115 套输入法主题 · 99 套编号主题 + 4 套视频主题 + 3 套增强主题 + 9 套内置",
   "footer": "主题包为 .meng 格式，下载后在输入法主题设置中导入。",
   "downloadAll": "",
   "themes": [
@@ -93,7 +93,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/1"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 2,
@@ -192,7 +195,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/2"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 3,
@@ -291,7 +297,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/3"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 4,
@@ -386,7 +395,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/4"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 5,
@@ -477,7 +489,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/5"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 6,
@@ -568,7 +583,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/6"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 7,
@@ -652,7 +670,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/7"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 8,
@@ -743,7 +764,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/8"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 9,
@@ -834,7 +858,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/9"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 10,
@@ -916,7 +943,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/10"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 11,
@@ -999,7 +1029,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/11"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 12,
@@ -1082,7 +1115,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/12"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 13,
@@ -1173,7 +1209,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/13"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 14,
@@ -1258,7 +1297,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/14"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 15,
@@ -1342,7 +1384,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/15"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 16,
@@ -1425,7 +1470,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/16"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 17,
@@ -1509,7 +1557,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/17"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 18,
@@ -1592,7 +1643,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/18"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 19,
@@ -1684,7 +1738,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/19"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 20,
@@ -1774,7 +1831,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/20"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 21,
@@ -1858,7 +1918,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/21"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 22,
@@ -1942,7 +2005,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/22"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 23,
@@ -1959,7 +2025,7 @@
       "brightness": 100,
       "thumb": "thumbs/023.webp",
       "background": "backgrounds/bg-renge.webp",
-      "backgroundSecond": null,
+      "backgroundSecond": "backgrounds/bg-renge-alt.webp",
       "keycaps": [
         "keycaps/renge/keycap-renge.webp",
         "keycaps/renge/keycap-renge-wide.webp",
@@ -2026,7 +2092,11 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/23"
-      }
+      },
+      "backgroundThird": "backgrounds/bg-renge-alt2.webp",
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 24,
@@ -2110,7 +2180,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/24"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 25,
@@ -2194,7 +2267,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/25"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 26,
@@ -2276,7 +2352,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/26"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 27,
@@ -2367,7 +2446,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/27"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 28,
@@ -2456,7 +2538,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/28"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 29,
@@ -2538,7 +2623,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/29"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 30,
@@ -2621,7 +2709,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/30"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 31,
@@ -2711,7 +2802,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/31"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 32,
@@ -2801,7 +2895,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/32"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 33,
@@ -2885,7 +2982,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/33"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 34,
@@ -2969,7 +3069,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/34"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 35,
@@ -3051,7 +3154,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/35"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 36,
@@ -3135,7 +3241,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/36"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 37,
@@ -3224,7 +3333,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/37"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 38,
@@ -3308,7 +3420,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/38"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 39,
@@ -3390,7 +3505,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/39"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 40,
@@ -3474,7 +3592,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/40"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 41,
@@ -3558,7 +3679,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/41"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 42,
@@ -3648,7 +3772,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/42"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 43,
@@ -3731,7 +3858,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/43"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 44,
@@ -3815,7 +3945,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/44"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 45,
@@ -3899,7 +4032,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/45"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 46,
@@ -3982,7 +4118,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/46"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 47,
@@ -3999,7 +4138,7 @@
       "brightness": 100,
       "thumb": "thumbs/047.webp",
       "background": "backgrounds/bg-adashima.webp",
-      "backgroundSecond": null,
+      "backgroundSecond": "backgrounds/bg-adashima-alt.webp",
       "keycaps": [
         "keycaps/adashima/keycap-adashima.webp",
         "keycaps/adashima/keycap-adashima-wide.webp",
@@ -4065,7 +4204,11 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/47"
-      }
+      },
+      "backgroundThird": "backgrounds/bg-adashima-alt2.webp",
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 48,
@@ -4148,7 +4291,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/48"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 49,
@@ -4240,7 +4386,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/49"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 50,
@@ -4323,7 +4472,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/50"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 51,
@@ -4406,7 +4558,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/51"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 53,
@@ -4423,7 +4578,7 @@
       "brightness": 100,
       "thumb": "thumbs/053.webp",
       "background": "backgrounds/bg-mio.webp",
-      "backgroundSecond": null,
+      "backgroundSecond": "backgrounds/bg-mio-alt.webp",
       "keycaps": [
         "keycaps/mio/keycap-mio.webp",
         "keycaps/mio/keycap-mio-wide.webp",
@@ -4490,7 +4645,11 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/53"
-      }
+      },
+      "backgroundThird": "backgrounds/bg-mio-alt2.webp",
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 54,
@@ -4579,7 +4738,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/54"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 55,
@@ -4663,7 +4825,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/55"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 56,
@@ -4752,7 +4917,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/56"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 57,
@@ -4841,7 +5009,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/57"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 58,
@@ -4923,7 +5094,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/58"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 59,
@@ -5012,7 +5186,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/59"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 60,
@@ -5100,7 +5277,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/60"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 61,
@@ -5189,7 +5369,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/61"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 62,
@@ -5271,7 +5454,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/62"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 63,
@@ -5354,7 +5540,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/63"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 64,
@@ -5443,7 +5632,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/64"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 65,
@@ -5526,7 +5718,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/65"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 66,
@@ -5615,7 +5810,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/66"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 67,
@@ -5697,7 +5895,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/67"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 68,
@@ -5780,7 +5981,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/68"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 69,
@@ -5861,7 +6065,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/69"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 70,
@@ -5950,7 +6157,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/70"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 71,
@@ -6038,7 +6248,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/71"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 72,
@@ -6122,7 +6335,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/72"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 73,
@@ -6204,7 +6420,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/73"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 74,
@@ -6287,7 +6506,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/74"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 75,
@@ -6371,7 +6593,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/75"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 76,
@@ -6461,7 +6686,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/76"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 77,
@@ -6544,7 +6772,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/77"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 78,
@@ -6627,7 +6858,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/78"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 79,
@@ -6711,7 +6945,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/79"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 80,
@@ -6794,7 +7031,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/80"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 81,
@@ -6876,7 +7116,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/81"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 82,
@@ -6959,7 +7202,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/82"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 83,
@@ -7042,7 +7288,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/83"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 84,
@@ -7124,7 +7373,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/84"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 85,
@@ -7207,7 +7459,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/85"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 86,
@@ -7290,7 +7545,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/86"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 87,
@@ -7372,7 +7630,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/87"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 88,
@@ -7462,7 +7723,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/88"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 89,
@@ -7545,7 +7809,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/89"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 90,
@@ -7629,7 +7896,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/90"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 91,
@@ -7646,7 +7916,7 @@
       "brightness": 100,
       "thumb": "thumbs/091.webp",
       "background": "backgrounds/bg-origami.webp",
-      "backgroundSecond": null,
+      "backgroundSecond": "backgrounds/bg-origami-alt.webp",
       "keycaps": [
         "keycaps/origami/keycap-origami.webp",
         "keycaps/origami/keycap-origami-wide.webp",
@@ -7713,7 +7983,11 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/91"
-      }
+      },
+      "backgroundThird": "backgrounds/bg-origami-alt2.webp",
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 92,
@@ -7803,7 +8077,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/92"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 93,
@@ -7887,7 +8164,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/93"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 94,
@@ -7970,7 +8250,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/94"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 95,
@@ -8052,7 +8335,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/95"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 96,
@@ -8135,7 +8421,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/96"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 97,
@@ -8218,7 +8507,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/97"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 98,
@@ -8301,7 +8593,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/98"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 99,
@@ -8318,7 +8613,7 @@
       "brightness": 100,
       "thumb": "thumbs/099.webp",
       "background": "backgrounds/bg-beatrice.webp",
-      "backgroundSecond": null,
+      "backgroundSecond": "backgrounds/bg-beatrice-alt.webp",
       "keycaps": [
         "keycaps/beatrice/keycap-beatrice.webp",
         "keycaps/beatrice/keycap-beatrice-wide.webp",
@@ -8384,7 +8679,11 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/99"
-      }
+      },
+      "backgroundThird": "backgrounds/bg-beatrice-alt2.webp",
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 100,
@@ -8467,7 +8766,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/100"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 101,
@@ -8579,7 +8881,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/101"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 102,
@@ -8679,7 +8984,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/102"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 103,
@@ -8764,7 +9072,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/103"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 104,
@@ -8855,7 +9166,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/104"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 105,
@@ -8937,7 +9251,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/105"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 106,
@@ -9019,7 +9336,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/106"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 107,
@@ -9103,7 +9423,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/107"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 108,
@@ -9194,7 +9517,10 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/108"
-      }
+      },
+      "enhance": [
+        "sfx"
+      ]
     },
     {
       "id": 109,
@@ -9306,6 +9632,407 @@
         "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
         "reserved": {},
         "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/109"
+      }
+    },
+    {
+      "id": 110,
+      "name": "像素笑脸",
+      "category": "增强主题",
+      "builtin": false,
+      "enhance": [
+        "interact"
+      ],
+      "tags": [
+        "像素笑脸",
+        "增强包 · 互动桌宠"
+      ],
+      "effect": "蛋黄笑脸 · 逐帧像素桌宠",
+      "keycapLabel": "无外观（纯增强包）",
+      "isDark": true,
+      "brightness": 100,
+      "thumb": "thumbs/110.webp",
+      "background": null,
+      "backgroundSecond": null,
+      "keycaps": [],
+      "download": "meng/110-meng_px_smile.meng",
+      "downloadSize": 7799,
+      "colors": {},
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "110",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "像素笑脸增强包：自带互动模块（逐帧像素桌宠），叠到任意主题上——一只 16×16 的像素小脸，随打字喂饱它、攒好感；四种性格、二百二十句台词。",
+        "version": "1.0.0",
+        "minAppVersion": "1.1.0",
+        "license": "仅限个人非商业使用",
+        "note": "增强包：不含背景、配色、键帽、音效，只带互动模块（桌宠动画算在互动里）；可单独开关。",
+        "remark": "",
+        "updatedAt": "2026-12-28",
+        "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/110"
+      }
+    },
+    {
+      "id": 111,
+      "name": "梦 · 桌宠",
+      "category": "增强主题",
+      "builtin": false,
+      "enhance": [
+        "interact"
+      ],
+      "tags": [
+        "梦",
+        "增强包 · 互动桌宠",
+        "四套衣服"
+      ],
+      "effect": "梦桌宠增强包",
+      "keycapLabel": "无外观（纯增强包）",
+      "isDark": true,
+      "brightness": 100,
+      "thumb": "thumbs/111.webp",
+      "background": null,
+      "backgroundSecond": null,
+      "keycaps": [],
+      "download": "meng/111-meng_dream.meng",
+      "downloadSize": 17290225,
+      "colors": {},
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "111",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "梦桌宠增强包：梦输入法精灵「梦」，四套衣服（日常白纱裙 / 哥特蕾丝洛丽塔 / 小猫连体睡衣 / 出门连身洋装）合成一只桌宠 —— 待机、打字、走路、喝茶、看书、弹琴、撑伞、许愿、转圈、喝热牛奶、被摸头；叠到任意主题上，随打字喂饱她、攒好感。",
+        "version": "1.0.0",
+        "minAppVersion": "1.1.0",
+        "license": "仅限个人非商业使用",
+        "note": "增强包：不含背景、配色、键帽、音效，只带互动模块（桌宠动画算在互动里）；可单独开关。",
+        "remark": "",
+        "updatedAt": "2026-12-29",
+        "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/111"
+      }
+    },
+    {
+      "id": 112,
+      "name": "星奈 · 桌宠",
+      "category": "增强主题",
+      "builtin": false,
+      "enhance": [
+        "interact"
+      ],
+      "tags": [
+        "星奈",
+        "增强包 · 互动桌宠",
+        "星光极光裙"
+      ],
+      "effect": "星奈桌宠增强包",
+      "keycapLabel": "无外观（纯增强包）",
+      "isDark": true,
+      "brightness": 100,
+      "thumb": "thumbs/112.webp",
+      "background": null,
+      "backgroundSecond": null,
+      "keycaps": [],
+      "download": "meng/112-meng_xingnai.meng",
+      "downloadSize": 7860105,
+      "colors": {},
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "112",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "星奈桌宠增强包：主题展示精灵「星奈」—— 洛丽塔、星光极光裙、星星睡衣三套衣服，20 个动作：待机眨眼、打字办公、比耶、比心撒星星、品茶、读书、跳舞转圈、伸懒腰、抱星星枕晚安；叠到任意主题上，抽我抽我。",
+        "version": "1.0.0",
+        "minAppVersion": "1.1.0",
+        "license": "仅限个人非商业使用",
+        "note": "增强包：不含背景、配色、键帽、音效，只带互动模块（桌宠动画算在互动里）；可单独开关。",
+        "remark": "",
+        "updatedAt": "2026-12-29",
+        "feedbackUrl": "https://github.com/zuimengcf/meng-plugins/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/112"
+      }
+    },
+    {
+      "id": 113,
+      "name": "梦 · 视频·日常",
+      "category": "视频主题",
+      "builtin": false,
+      "tags": [
+        "梦",
+        "视频背景",
+        "日常白纱裙喝茶"
+      ],
+      "effect": "循环视频背景 · 日常白纱裙喝茶",
+      "keycapLabel": "玻璃透明键",
+      "isDark": false,
+      "brightness": 94,
+      "thumb": "thumbs/113.webp",
+      "background": "backgrounds/bg-video-daily.webp",
+      "backgroundSecond": null,
+      "video": "video/113.mp4",
+      "keycaps": [],
+      "download": "meng/113-meng_dream_video_daily.meng",
+      "downloadSize": 2574695,
+      "colors": {
+        "backgroundColor": "#FFE8DFD0",
+        "barColor": "#FFEFE6D6",
+        "keyboardColor": "#FFE6DCCB",
+        "keyBackgroundColor": "#99FFFFFF",
+        "keyTextColor": "#FF3A2F28",
+        "candidateTextColor": "#FF3A2F28",
+        "candidateLabelColor": "#FFB07A44",
+        "candidateCommentColor": "#FF7A6450",
+        "altKeyBackgroundColor": "#80FFF7EC",
+        "altKeyTextColor": "#FF7A6450",
+        "accentKeyBackgroundColor": "#FFC48B54",
+        "accentKeyTextColor": "#FFFFFBF4",
+        "keyPressHighlightColor": "#1F000000",
+        "keyShadowColor": "#33000000",
+        "popupBackgroundColor": "#FFFFFDF8",
+        "popupTextColor": "#FF3A2F28",
+        "spaceBarColor": "#99FFFFFF",
+        "dividerColor": "#66FFF0DC",
+        "clipboardEntryColor": "#99FFFFFF",
+        "genericActiveBackgroundColor": "#FFC48B54",
+        "genericActiveForegroundColor": "#FFFFFBF4"
+      },
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "113",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "梦 · 视频背景主题：横版 1.5:1 的静音循环视频作键盘背景（日常白纱裙喝茶），按键透明玻璃感、文字高对比，视频解不了时自动退回静态底图。",
+        "version": "1.0.0",
+        "minAppVersion": "1.2.0",
+        "license": "仅限个人非商业使用",
+        "note": "视频背景需输入法 1.2.0+ 才播；旧版本只显示静态底图。",
+        "remark": "",
+        "updatedAt": "2026-12-29",
+        "feedbackUrl": "https://github.com/zuimengcf/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/113"
+      }
+    },
+    {
+      "id": 114,
+      "name": "梦 · 视频·哥特",
+      "category": "视频主题",
+      "builtin": false,
+      "tags": [
+        "梦",
+        "视频背景",
+        "哥特蕾丝洛丽塔"
+      ],
+      "effect": "循环视频背景 · 哥特蕾丝洛丽塔",
+      "keycapLabel": "玻璃透明键",
+      "isDark": true,
+      "brightness": 82,
+      "thumb": "thumbs/114.webp",
+      "background": "backgrounds/bg-video-gothic.webp",
+      "backgroundSecond": null,
+      "video": "video/114.mp4",
+      "keycaps": [],
+      "download": "meng/114-meng_dream_video_gothic.meng",
+      "downloadSize": 4204827,
+      "colors": {
+        "backgroundColor": "#FF0E131B",
+        "barColor": "#CC0E131B",
+        "keyboardColor": "#CC0B0F16",
+        "keyBackgroundColor": "#66202630",
+        "keyTextColor": "#FFE8EAF5",
+        "candidateTextColor": "#FFE8EAF5",
+        "candidateLabelColor": "#FF9E92E8",
+        "candidateCommentColor": "#FF9AA3BC",
+        "altKeyBackgroundColor": "#4D1A2028",
+        "altKeyTextColor": "#FF9AA3BC",
+        "accentKeyBackgroundColor": "#FF7C6BD9",
+        "accentKeyTextColor": "#FFF4F2FF",
+        "keyPressHighlightColor": "#40FFFFFF",
+        "keyShadowColor": "#33000000",
+        "popupBackgroundColor": "#EE161B26",
+        "popupTextColor": "#FFE8EAF5",
+        "spaceBarColor": "#66202630",
+        "dividerColor": "#333A4458",
+        "clipboardEntryColor": "#66202630",
+        "genericActiveBackgroundColor": "#FF7C6BD9",
+        "genericActiveForegroundColor": "#FFF4F2FF"
+      },
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "114",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "梦 · 视频背景主题：横版 1.5:1 的静音循环视频作键盘背景（哥特蕾丝洛丽塔），按键透明玻璃感、文字高对比，视频解不了时自动退回静态底图。",
+        "version": "1.0.0",
+        "minAppVersion": "1.2.0",
+        "license": "仅限个人非商业使用",
+        "note": "视频背景需输入法 1.2.0+ 才播；旧版本只显示静态底图。",
+        "remark": "",
+        "updatedAt": "2026-12-29",
+        "feedbackUrl": "https://github.com/zuimengcf/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/114"
+      }
+    },
+    {
+      "id": 115,
+      "name": "梦 · 视频·睡衣",
+      "category": "视频主题",
+      "builtin": false,
+      "tags": [
+        "梦",
+        "视频背景",
+        "小猫睡衣趴床翘脚"
+      ],
+      "effect": "循环视频背景 · 小猫睡衣趴床翘脚",
+      "keycapLabel": "玻璃透明键",
+      "isDark": true,
+      "brightness": 86,
+      "thumb": "thumbs/115.webp",
+      "background": "backgrounds/bg-video-pajama.webp",
+      "backgroundSecond": null,
+      "video": "video/115.mp4",
+      "keycaps": [],
+      "download": "meng/115-meng_dream_video_pajama.meng",
+      "downloadSize": 3861636,
+      "colors": {
+        "backgroundColor": "#FF0F151C",
+        "barColor": "#CC101720",
+        "keyboardColor": "#CC0D131A",
+        "keyBackgroundColor": "#66202A3A",
+        "keyTextColor": "#FFEDF0FA",
+        "candidateTextColor": "#FFEDF0FA",
+        "candidateLabelColor": "#FF9CBCE8",
+        "candidateCommentColor": "#FFA8B0C4",
+        "altKeyBackgroundColor": "#4D1A2230",
+        "altKeyTextColor": "#FFA8B0C4",
+        "accentKeyBackgroundColor": "#FF7CA3D9",
+        "accentKeyTextColor": "#FFF6F9FF",
+        "keyPressHighlightColor": "#40FFFFFF",
+        "keyShadowColor": "#33000000",
+        "popupBackgroundColor": "#EE182130",
+        "popupTextColor": "#FFEDF0FA",
+        "spaceBarColor": "#66202A3A",
+        "dividerColor": "#33384A63",
+        "clipboardEntryColor": "#66202A3A",
+        "genericActiveBackgroundColor": "#FF7CA3D9",
+        "genericActiveForegroundColor": "#FFF6F9FF"
+      },
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "115",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "梦 · 视频背景主题：横版 1.5:1 的静音循环视频作键盘背景（小猫睡衣趴床翘脚），按键透明玻璃感、文字高对比，视频解不了时自动退回静态底图。",
+        "version": "1.0.0",
+        "minAppVersion": "1.2.0",
+        "license": "仅限个人非商业使用",
+        "note": "视频背景需输入法 1.2.0+ 才播；旧版本只显示静态底图。",
+        "remark": "",
+        "updatedAt": "2026-12-29",
+        "feedbackUrl": "https://github.com/zuimengcf/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/115"
+      }
+    },
+    {
+      "id": 116,
+      "name": "梦 · 视频·洋装",
+      "category": "视频主题",
+      "builtin": false,
+      "tags": [
+        "梦",
+        "视频背景",
+        "出门洋装挽发回首"
+      ],
+      "effect": "循环视频背景 · 出门洋装挽发回首",
+      "keycapLabel": "玻璃透明键",
+      "isDark": false,
+      "brightness": 94,
+      "thumb": "thumbs/116.webp",
+      "background": "backgrounds/bg-video-outing.webp",
+      "backgroundSecond": null,
+      "video": "video/116.mp4",
+      "keycaps": [],
+      "download": "meng/116-meng_dream_video_outing.meng",
+      "downloadSize": 8346600,
+      "colors": {
+        "backgroundColor": "#FFEBE4DC",
+        "barColor": "#FFF0EAE4",
+        "keyboardColor": "#FFE9E2DB",
+        "keyBackgroundColor": "#99FFFFFF",
+        "keyTextColor": "#FF33313A",
+        "candidateTextColor": "#FF33313A",
+        "candidateLabelColor": "#FFC25F74",
+        "candidateCommentColor": "#FF6E6B78",
+        "altKeyBackgroundColor": "#80FFF6F2",
+        "altKeyTextColor": "#FF6E6B78",
+        "accentKeyBackgroundColor": "#FFD9788E",
+        "accentKeyTextColor": "#FFFFF6F8",
+        "keyPressHighlightColor": "#1F000000",
+        "keyShadowColor": "#33000000",
+        "popupBackgroundColor": "#FFFFFBF7",
+        "popupTextColor": "#FF33313A",
+        "spaceBarColor": "#99FFFFFF",
+        "dividerColor": "#66FFF0E8",
+        "clipboardEntryColor": "#99FFFFFF",
+        "genericActiveBackgroundColor": "#FFD9788E",
+        "genericActiveForegroundColor": "#FFFFF6F8"
+      },
+      "keycapOpacity": 0,
+      "heat": 0,
+      "pressEffect": "",
+      "longPressEffect": "",
+      "effects": {},
+      "info": {
+        "themeId": "116",
+        "author": "官方",
+        "authorAvatar": "assets/avatar-official.jpg",
+        "authorUrl": "https://github.com/zuimengcf",
+        "description": "梦 · 视频背景主题：横版 1.5:1 的静音循环视频作键盘背景（出门洋装挽发回首），按键透明玻璃感、文字高对比，视频解不了时自动退回静态底图。",
+        "version": "1.0.0",
+        "minAppVersion": "1.2.0",
+        "license": "仅限个人非商业使用",
+        "note": "视频背景需输入法 1.2.0+ 才播；旧版本只显示静态底图。",
+        "remark": "",
+        "updatedAt": "2026-12-29",
+        "feedbackUrl": "https://github.com/zuimengcf/issues",
+        "reserved": {},
+        "sourceUrl": "https://zuimengcf.github.io/meng-plugins/#/theme/116"
       }
     }
   ]

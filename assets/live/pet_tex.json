@@ -1,0 +1,22 @@
+{
+  "name": "pet",
+  "imagePath": "pet_tex.png",
+  "width": 128,
+  "height": 128,
+  "SubTexture": [
+    {
+      "name": "body_img",
+      "x": 0,
+      "y": 0,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "name": "face_img",
+      "x": 64,
+      "y": 0,
+      "width": 64,
+      "height": 64
+    }
+  ]
+}

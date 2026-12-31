@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>梦键盘主题 · 三功能试验场</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+body{background:#14121f;color:#e8e6f2;font:15px/1.6 system-ui,"Noto Sans SC",sans-serif;margin:0;padding:16px 14px 130px}
+h1{font-size:20px;margin:.2em 0}
+.sub{color:#9a95b8;font-size:13px}
+/* 开关 */
+.switches{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.sw{display:flex;align-items:center;gap:8px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:8px 12px;cursor:pointer;user-select:none}
+.sw input{accent-color:#8ab4ff;width:18px;height:18px}
+.sw b{font-size:14px}
+.sw .tag{font-size:11px;color:#77729a}
+.sw.on{border-color:#8ab4ff}
+.status{margin-top:12px;font-size:13px;color:#9a95b8;background:#1d1a2c;border-radius:12px;padding:10px 14px;min-height:20px}
+.status b{color:#8ab4ff}
+/* 互动规则表 */
+.rules{margin-top:14px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:10px 14px;font-size:13px}
+.rules>b{display:block;margin-bottom:6px;color:#cfcbe4;font-size:13px}
+.rule{color:#9a95b8;padding:2px 0}
+.rule code{color:#8ab4ff;background:#26233b;border-radius:6px;padding:1px 7px;font-size:12px}
+.rule em{color:#ffd9a8;font-style:normal;font-size:12px}
+/* 动态素材面板 */
+.live-lab{margin-top:14px;background:#1d1a2c;border:1px solid #322e4a;border-radius:12px;padding:10px 14px;font-size:13px;display:none}
+body.live-on .live-lab{display:block}
+.live-lab>b{display:block;margin-bottom:8px;color:#cfcbe4}
+.live-row{display:flex;align-items:center;gap:12px;margin:8px 0}
+.ltag{font-size:11px;color:#8ab4ff;min-width:110px}
+.lmeta{font-size:11px;color:#7f7b9b}
+#live-webp{width:190px;height:105px;border-radius:10px;object-fit:cover;border:1px solid #3a3653}
+/* 花瓣雨 */
+#rain{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:98;display:none}
+#rain.on{display:block}
+#rain i{position:absolute;top:-30px;font-size:20px;color:#ffb7d5;opacity:.85;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(340deg);opacity:0}}
+/* ===== DragonBones 桌宠：独立浮层，跟着空格键出生，可以跑满整个键盘 =====
+   关键：它挂在 body 上（position:fixed），不在 .kb-panel 里。
+   面板会跑 tri-hit（filter:brightness）和 tri-glow，filter 动画会强制子树
+   重新栅格化，宠物在里面就会跟着闪。挪出去后键盘再怎么变都不会闪到它。 */
+#pet-db{position:fixed;left:0;top:0;width:42px;height:42px;z-index:95;display:none;
+  pointer-events:none;
+  transition:transform .7s cubic-bezier(.34,1.15,.5,1)}
+#pet-db.running{transition:transform .42s linear}
+#pet-db.on{display:block}
+#pet-db canvas{width:100%;height:100%;display:block}
+#pet-db.happy canvas{animation:pet-bob .5s ease-in-out 2}
+@keyframes pet-bob{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-4px) scale(1.08)}}
+#pet-db.sad canvas{animation:pet-sad .75s ease}
+@keyframes pet-sad{0%,100%{transform:rotate(0)}30%{transform:rotate(-10deg) translateY(2px)}70%{transform:rotate(7deg)}}
+/* 开着互动时把空格键的「中州韵」字样右推一点，别被宠物压住 */
+body.pet-on #kb-root .k.space .label{padding-left:38px}
+/* ===== 动态作用到键盘 ===== */
+body.live-on #kb-root .kb-panel{animation:tri-glow 3.6s ease-in-out infinite}
+@keyframes tri-glow{
+  0%,100%{box-shadow:0 12px 48px rgba(0,0,0,.5)}
+  50%{box-shadow:0 12px 48px rgba(0,0,0,.5),0 0 36px 8px rgba(138,180,255,.55)}
+}
+body.live-on #kb-root .k::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.26),transparent 72%);
+  animation:tri-kp 2.4s ease-in-out infinite;animation-delay:var(--d,0ms);
+}
+@keyframes tri-kp{0%,100%{opacity:.1}50%{opacity:.85}}
+/* ===== 互动命中键盘的反馈 ===== */
+#kb-root .kb-panel.tri-hit{animation:tri-hit .5s ease-out}
+@keyframes tri-hit{0%{filter:brightness(1)}30%{filter:brightness(1.35) saturate(1.25)}100%{filter:brightness(1)}}
+#kb-root .kb-panel.tri-tint{filter:hue-rotate(38deg) brightness(1.08);transition:filter .35s ease}
+@keyframes tri-kf{to{width:64px;height:64px;margin:-32px;opacity:0}}
+/* toast */
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:30px;background:#2a2740;border:1px solid #8ab4ff;border-radius:20px;
+  padding:8px 18px;font-size:13px;z-index:100;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){#pet-db canvas,#rain i{animation:none!important}}
+</style>
+</head>
+<body>
+<h1>三功能试验场 <span class="sub">音效 · 动态 · 互动</span></h1>
+<p class="sub">三个开关默认全关。音效：点击=click / 长按(160ms)=hold / 退格=delete / 回车=send；双击状态条可切音色。</p>
+
+<div class="switches">
+  <label class="sw" id="sw-sound"><input type="checkbox" id="opt-sound"><b>🔊 按键音效</b><span class="tag">点击/长按/删除/发送</span></label>
+  <label class="sw" id="sw-live"><input type="checkbox" id="opt-live"><b>✨ 动态 Live</b><span class="tag">键盘发光 + 键帽呼吸 + WebP 背景</span></label>
+  <label class="sw" id="sw-pet"><input type="checkbox" id="opt-pet"><b>🐱 互动</b><span class="tag">骨骼桌宠 + 规则表 + 按键涟漪</span></label>
+</div>
+
+<div class="status" id="status">正在加载主题与键盘…</div>
+
+<div class="rules">
+  <b>互动规则表（事件 × 动作，载体自由：特效 / 背景 / 角色 / 计数）</b>
+  <div class="rule"><code>tap:enter</code> → <em>do:fx-rain</em> 花瓣雨特效</div>
+  <div class="rule"><code>tap:lang</code> → <em>do:toggle-bg</em> 键盘背景 / 色调切换</div>
+  <div class="rule"><code>hold:any</code> → <em>do:pet-emoji</em> 空格键里的骨骼桌宠开心</div>
+  <div class="rule"><code>type:count:8</code> → <em>do:pet-move</em> 打满 8 键，桌宠跑出去（键区内随机落点，跑动时不重叠反应）</div>
+</div>
+
+<div class="live-lab" id="live-lab">
+  <b>动态素材（1+2 路线）</b>
+  <div class="live-row"><span class="ltag">WebP 动画背景</span><img id="live-webp" src="assets/live/bg_flow.webp" alt="动态 WebP 背景"></div>
+  <div class="live-row"><span class="ltag">DragonBones 骨架</span><span class="lmeta" id="db-meta">载入中…</span></div>
+</div>
+
+<!-- 站点原生键盘（assets/app.js buildKeyboard 渲染） -->
+<div id="kb-root" style="margin-top:12px"></div>
+
+<!-- 骨骼桌宠：DragonBones 渲染到 canvas；JS 会把它塞进空格键（.k.space）里 -->
+<div id="pet-db">
+  <canvas id="pet-cv" width="200" height="200"></canvas>
+</div>
+
+<div id="rain" aria-hidden="true"></div>
+<div class="toast" id="toast"></div>
+
+<script src="assets/app.js"></script>
+<script src="assets/live/dbruntime.js"></script>
+<script src="assets/live/pet_data.js"></script>
+<script>
+(function(){
+"use strict";
+var FAMS=["01_velvet","02_bubble","03a_snow","03b_ice","10_dragon"];
+var famIdx=0;
+var opt={sound:false,live:false,pet:false};
+var lastDelete=0, REPEAT_MS=110;
+
+/* ============ 基础 ============ */
+function playAct(action){
+  var a=new Audio("assets/sfx/"+FAMS[famIdx]+"/"+action+".wav");
+  a.volume=.9; a.play().catch(function(){});
+}
+function toast(msg){
+  var t=document.getElementById("toast");t.textContent=msg;t.classList.add("show");
+  clearTimeout(toast._h);toast._h=setTimeout(function(){t.classList.remove("show")},1800);
+}
+function setStatus(html){document.getElementById("status").innerHTML=html;}
+function q(sel){return document.querySelector(sel);}
+
+/* ============ DragonBones 桌宠：独立浮层（body 上，fixed），家是空格键 ============ */
+var petDB=null, petEl=document.getElementById("pet-db"), petCv=document.getElementById("pet-cv");
+var PET_W=42, PET_H=42;
+var petPos={x:0,y:0}, petPlaced=false;
+/* 宠物挂在 body 上、position:fixed，坐标 = 视口坐标。
+   绝不进 .kb-panel：面板的 tri-hit(brightness) / tri-glow 都是 filter 动画，
+   filter 会把整个子树强制重栅格化 → 宠物在里面就会闪。 */
+function mountPet(){
+  if(petEl.parentNode!==document.body) document.body.appendChild(petEl);
+  return true;
+}
+/* 空格键在视口里的位置 + 整个键盘面板的范围（跑动边界） */
+function spaceSpot(){
+  var panel=q("#kb-root .kb-panel"), sp=q("#kb-root .k.space");
+  if(!panel||!sp) return null;
+  var pr=panel.getBoundingClientRect(), sr=sp.getBoundingClientRect();
+  return {
+    x: sr.left+8,
+    y: sr.top+(sr.height-PET_H)/2,
+    sw: sr.width, sh: sr.height,
+    bx: pr.left, by: pr.top, pw: pr.width, ph: pr.height
+  };
+}
+function petPlace(x,y){
+  petPos.x=x; petPos.y=y;
+  petEl.style.transform="translate3d("+x+"px,"+y+"px,0)";
+}
+/* 开机 / 切回键盘：回到空格键里待命 */
+function petHome(){
+  var s=spaceSpot(); if(!s) return;
+  petEl.classList.remove("running");
+  petPlace(s.x,s.y);
+}
+/* 页面滚动/旋转屏幕时，fixed 的宠物要跟着键盘走，否则会飘到别处 */
+window.addEventListener("scroll",function(){ if(opt.pet && !petRunning) petHome(); },{passive:true});
+window.addEventListener("resize",function(){ if(opt.pet && !petRunning) petHome(); });
+function initPet(){
+  var ctx=petCv.getContext("2d");
+  function loadImg(src){return new Promise(function(res,rej){var i=new Image();i.onload=function(){res(i)};i.onerror=rej;i.src=src;});}
+  Promise.all([
+    Promise.resolve(window.PET_SKE),
+    Promise.resolve(window.PET_TEX),
+    loadImg("assets/live/pet_tex.png")
+  ]).then(function(a){
+    if(!a[0]||!a[1]) throw new Error("pet_data.js 未加载");
+    petDB=window.DBR.create(a[0],a[1],a[2]);
+    var meta=document.getElementById("db-meta");
+    if(meta) meta.textContent="已载入 · "+petDB.arm.bone.length+" 根骨骼 · 动画 "+petDB.anim.name;
+    window.__triPet=petDB;
+  }).catch(function(e){
+    console.warn("桌宠素材加载失败:",e&&e.message);
+    var meta=document.getElementById("db-meta"); if(meta) meta.textContent="载入失败："+(e&&e.message||e);
+  });
+  (function loop(){
+    if(opt.pet){
+      if(!petPlaced && mountPet()){ petHome(); petPlaced=true; }  // 只挂一次，别每帧重排
+      ctx.clearRect(0,0,petCv.width,petCv.height);
+      if(petDB) petDB.draw(ctx, petCv.width/2, petCv.height/2+16, 1.5);
+    }
+    requestAnimationFrame(loop);
+  })();
+}
+initPet();
+
+function petReact(kind){
+  if(!opt.pet || petRunning) return;   // 跑动中不接反应，免得又闪又跳
+  petEl.classList.remove("happy","sad");
+  void petEl.offsetWidth;
+  petEl.classList.add(kind);
+  setTimeout(function(){petEl.classList.remove(kind)},1000);
+}
+
+/* ============ 键盘反馈 ============ */
+function kbHit(){
+  var p=q("#kb-root .kb-panel"); if(!p) return;
+  p.classList.remove("tri-hit"); void p.offsetWidth; p.classList.add("tri-hit");
+  setTimeout(function(){p.classList.remove("tri-hit")},520);
+}
+function toggleBg(){
+  var p=q("#kb-root .kb-panel");
+  var on=p&&p.classList.contains("tri-tint");
+  if(p) p.classList.toggle("tri-tint",!on);
+  var t=window.__triTheme;
+  if(t&&t.backgroundSecond&&window.__kbSetBg){
+    window.__kbSetBg(on?t.background:t.backgroundSecond);
+  }
+  kbHit();
+  toast(on?"互动：背景切回":"互动：背景已切换");
+}
+function fxRain(){
+  var rain=document.getElementById("rain");
+  rain.classList.add("on"); rain.innerHTML="";
+  for(var i=0;i<28;i++){
+    var p=document.createElement("i");p.textContent="❀";
+    p.style.left=Math.random()*100+"%";
+    p.style.animationDuration=(2.2+Math.random()*2.5)+"s";
+    p.style.animationDelay=(Math.random()*.7)+"s";
+    p.style.fontSize=(14+Math.random()*16)+"px";
+    rain.appendChild(p);
+  }
+  setTimeout(function(){rain.classList.remove("on");rain.innerHTML=""},5200);
+}
+/* 跑位：可以跑出空格键，在整个键盘范围内随便跑（不飞出键盘） */
+var petRunning=false, petRunTimer=null;
+function petMove(){
+  var s=spaceSpot();
+  if(!s){ return; }
+  // 视口坐标下在键盘面板范围内取随机落点（含其他键上方），留 6px 内边距
+  var tx=s.bx+6+Math.random()*Math.max(1,s.pw-PET_W-12);
+  var ty=s.by+6+Math.random()*Math.max(1,s.ph-PET_H-12);
+  petRunning=true;
+  petEl.classList.add("running");           // 匀速直线，无弹跳
+  petPlace(tx,ty);
+  clearTimeout(petRunTimer);
+  petRunTimer=setTimeout(function(){
+    petRunning=false;
+    petEl.classList.remove("running");
+    toast("互动：桌宠跑完了，点它没反应～");
+  },460);
+}
+
+/* ============ 互动规则表 ============ */
+var typeCount=0;
+var RULES=[
+  {on:"tap:enter",    do:"fx-rain"},
+  {on:"tap:lang",     do:"toggle-bg"},
+  {on:"hold:any",     do:"pet-emoji"},
+  {on:"type:count:8", do:"pet-move"}
+];
+function runRules(ev){
+  RULES.forEach(function(r){
+    var fire=false;
+    if(r.on==="tap:enter"&&ev==="enter") fire=true;
+    if(r.on==="tap:lang"&&ev==="lang") fire=true;
+    if(r.on==="hold:any"&&ev==="hold") fire=true;
+    if(r.on.indexOf("type:count:")===0&&ev==="type"){
+      typeCount++;
+      var n=Number(r.on.split(":")[2])||8;
+      if(typeCount%n===0) fire=true;
+    }
+    if(!fire) return;
+    switch(r.do){
+      case "fx-rain": fxRain(); kbHit(); break;
+      case "toggle-bg": toggleBg(); break;
+      case "pet-emoji": petReact("happy"); kbHit(); break;
+      case "pet-move": petMove(); kbHit(); break;
+    }
+  });
+}
+
+/* ============ 键盘事件（app.js 派发 mengkey） ============ */
+window.addEventListener("mengkey",function(e){
+  var d=e.detail||{}, a=d.action||d.type, now=Date.now();
+  if(a==="hold"){ if(opt.sound) playAct("hold"); runRules("hold"); return; }
+  if(a==="backspace"){
+    if(opt.sound&&now-lastDelete>=REPEAT_MS){ playAct("delete"); lastDelete=now; }
+    return;
+  }
+  if(a==="enter"){
+    if(opt.sound) playAct("send");
+    toast("发送！");
+    runRules("enter");
+    return;
+  }
+  if(a==="lang"){ runRules("lang"); }
+  else if(a==="letter"||a==="punct"||a==="space"){ runRules("type"); }
+  if(opt.sound) playAct("click");
+});
+
+/* ============ 互动：按键涟漪（落在被按的键上） ============ */
+document.getElementById("kb-root").addEventListener("pointerdown",function(e){
+  if(!opt.pet) return;
+  var k=e.target&&e.target.closest?e.target.closest(".k"):null;
+  if(!k) return;
+  var f=document.createElement("span");
+  f.className="tri-kf";
+  f.style.cssText="position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px;border-radius:50%;"+
+    "border:2px solid rgba(255,255,255,.75);pointer-events:none;z-index:6;animation:tri-kf .45s ease-out forwards";
+  k.appendChild(f);
+  setTimeout(function(){f.remove()},480);
+},true);
+
+/* ============ 开关 ============ */
+function applyLive(){
+  document.body.classList.toggle("live-on",opt.live);
+  // 动态背景：开着就把 WebP 动图铺到键盘面板上，关掉换回主题静态背景图
+  var t=window.__triTheme;
+  if(window.__kbSetBg){
+    if(opt.live) window.__kbSetBg("assets/live/bg_flow.webp");
+    else if(t&&t.background) window.__kbSetBg(t.background);
+  }
+  if(opt.live){ kbHit(); toast("动态：键盘换成 WebP 动图背景 + 外发光 + 键帽呼吸"); }
+}
+function applyPet(){
+  petEl.classList.toggle("on",opt.pet);
+  document.body.classList.toggle("pet-on",opt.pet);
+  if(opt.pet){
+    petRunning=false; clearTimeout(petRunTimer);
+    petEl.classList.remove("running","happy","sad");
+    petPlaced=false;                       // 让 rAF 重新挂载并归位到空格键
+  }
+}
+function bindSwitch(id,key,onTxt,offTxt,after){
+  var cb=document.getElementById("opt-"+id), sw=document.getElementById("sw-"+id);
+  cb.addEventListener("change",function(){
+    opt[key]=cb.checked;
+    sw.classList.toggle("on",cb.checked);
+    toast(cb.checked?onTxt:offTxt);
+    if(after) after();
+    var s=(opt.sound?"<b>🔊</b> ":"")+(opt.live?"<b>✨</b> ":"")+(opt.pet?"<b>🐱</b> ":"");
+    setStatus(s||"开关全关。");
+  });
+}
+bindSwitch("sound","sound","音效已开：点=click 长按=hold ⌫=delete 回车=send","音效已关");
+bindSwitch("live","live","动态已开：键盘发光 + 键帽呼吸 + WebP 背景","动态已关",applyLive);
+bindSwitch("pet","pet","互动已上线：骨骼桌宠 + 规则表 + 按键涟漪","互动已关",applyPet);
+
+/* ============ 双击状态条切音色 ============ */
+document.getElementById("status").addEventListener("dblclick",function(){
+  famIdx=(famIdx+1)%FAMS.length;
+  toast("音色："+FAMS[famIdx]);
+});
+
+/* ============ 载入主题 → 渲染站点键盘 ============ */
+var booted=false;
+var FALLBACK_THEME={name:"合成主题（无图兜底）",category:"",keycapLabel:"",effect:"",
+  keycaps:[null,null,null,null],colors:{},keycapOpacity:0};
+function boot(themes){
+  if(booted) return; booted=true;
+  var t=(themes&&themes.length)&&(themes.filter(function(x){return x.builtin&&x.keycaps&&x.keycaps[0]})[0]||themes[0]);
+  if(!t) return;
+  window.__triTheme=t;
+  if(window.mengBuildKeyboard) window.mengBuildKeyboard(document.getElementById("kb-root"),t);
+  // 详情页是 buildKeyboard 之后 setBg(0,true) 调 __kbSetBg 铺背景图——
+  // 这里同样要补这一步，否则键盘面板背景是空的
+  if(window.__kbSetBg && t.background) window.__kbSetBg(t.background);
+  setStatus("已载入主题 <b>"+(t.name||"?")+"</b> · 站点键盘（"+themes.length+" 套主题）。开个开关试试。");
+}
+if(window.mengThemeList&&window.mengThemeList.length) boot(window.mengThemeList);
+else window.addEventListener("mengthemes",function(){ boot(window.mengThemeList); });
+setTimeout(function(){
+  if(booted) return;
+  if(window.mengThemeList&&window.mengThemeList.length){ boot(window.mengThemeList); return; }
+  booted=true;
+  window.__triTheme=FALLBACK_THEME;
+  if(window.mengBuildKeyboard) window.mengBuildKeyboard(document.getElementById("kb-root"),FALLBACK_THEME);
+  setStatus("themes.json 未加载（file:// 下有 CORS 限制），已用合成配色渲染键盘。");
+},1200);
+})();
+</script>
+</body>
+</html>

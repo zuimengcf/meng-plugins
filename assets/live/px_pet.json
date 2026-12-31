@@ -1,0 +1,43 @@
+{
+  "name": "px_pet",
+  "imagePath": "px_pet.webp",
+  "width": 80,
+  "height": 16,
+  "SubTexture": [
+    {
+      "name": "body_img",
+      "x": 0,
+      "y": 0,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "face_normal",
+      "x": 16,
+      "y": 0,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "face_blink",
+      "x": 32,
+      "y": 0,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "face_happy",
+      "x": 48,
+      "y": 0,
+      "width": 16,
+      "height": 16
+    },
+    {
+      "name": "face_sad",
+      "x": 64,
+      "y": 0,
+      "width": 16,
+      "height": 16
+    }
+  ]
+}

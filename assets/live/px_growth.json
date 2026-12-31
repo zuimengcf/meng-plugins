@@ -1,0 +1,8 @@
+{
+  "charsPerFill": 1000,
+  "fillsPerDay": 2,
+  "cooldownMs": 7200000,
+  "affinityStart": 0.42,
+  "affinityPerChar": 2e-05,
+  "affinityMax": 1
+}
